@@ -76,7 +76,12 @@ router.get("/games/:id/events", async (req, res): Promise<void> => {
       ),
     )
     .orderBy(asc(gameEventsTable.seq));
-  res.json({ events: rows.map((r) => ({ seq: r.seq, ...(r.payload as object) })) });
+  // `type` lives in its own column, so it has to be put back: without it
+  // the browser gets {seq, call, …} with no discriminant, the replay's
+  // switch matches nothing, and every synced tap silently disappears.
+  res.json({
+    events: rows.map((r) => ({ seq: r.seq, type: r.type, ...(r.payload as object) })),
+  });
 });
 
 /**

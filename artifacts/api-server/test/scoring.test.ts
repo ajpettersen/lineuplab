@@ -234,4 +234,18 @@ const last = s.playByPlay[s.playByPlay.length - 1]!;
 assert.equal(last.half, "bottom", "their half is labelled");
 assert.equal(last.ours, false, "and marked as not ours");
 
+// ── the failure that looked like nothing happening ───────────────────
+// A stored event whose `type` column wasn't merged back on read arrives
+// as {seq, call, …}. The switch matched nothing and the tap vanished.
+const typeless = [{ seq: 1, call: "ball", pitcherId: 9 } as unknown as GameEvent];
+s = replay(typeless, AWAY);
+assert.equal(s.balls, 0, "a typeless event still can't be scored");
+assert.deepEqual(s.problems, [{ seq: 1, reason: "event arrived with no type" }], "but it's reported rather than ignored");
+
+s = replay([{ seq: 2, type: "gibberish" } as unknown as GameEvent], AWAY);
+assert.equal(s.problems[0]?.reason, 'unknown event "gibberish"', "so is an unrecognised type");
+
+s = replay([pitch("ball")], AWAY);
+assert.deepEqual(s.problems, [], "normal play reports nothing");
+
 console.log("scoring: all assertions passed");

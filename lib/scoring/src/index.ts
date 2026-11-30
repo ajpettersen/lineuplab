@@ -76,7 +76,16 @@ export type GameEvent =
 type DistributiveOmit<T, K extends PropertyKey> = T extends unknown ? Omit<T, K> : never;
 export type GameEventInput = DistributiveOmit<GameEvent, "seq">;
 
+/** Events the replay couldn't use — a typeless or unknown event. */
+export type ScoringProblem = { seq: number; reason: string };
+
 export type ScoringState = {
+  /**
+   * Anything the replay had to skip. Empty in normal play; non-empty
+   * means events are reaching the browser in a shape the engine doesn't
+   * understand, which otherwise looks exactly like taps doing nothing.
+   */
+  problems: ScoringProblem[];
   inning: number;
   half: Half;
   outs: number;
@@ -247,6 +256,7 @@ export type PlayLine = {
 
 export function emptyState(): ScoringState {
   return {
+    problems: [],
     pitcherId: null,
     order: [],
     substituted: [],
@@ -483,6 +493,16 @@ export function replay(
             ? `${inName} comes in for ${outName}${e.position ? ` at ${e.position}` : ""}.`
             : `${inName} enters the game${e.position ? ` at ${e.position}` : ""}.`,
         );
+        break;
+      }
+      default: {
+        // Not a known event. Record it rather than ignoring it: a silent
+        // skip here is indistinguishable from a broken button.
+        const unknown = e as { seq?: number; type?: string };
+        state.problems.push({
+          seq: unknown.seq ?? -1,
+          reason: unknown.type ? `unknown event "${unknown.type}"` : "event arrived with no type",
+        });
         break;
       }
       case "pitcher_change": {

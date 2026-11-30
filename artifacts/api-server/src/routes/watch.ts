@@ -117,11 +117,13 @@ router.get("/watch/:token", async (req, res): Promise<void> => {
     .where(eq(teamSettingsTable.userId, game.userId));
 
   const rows = await db
-    .select({ seq: gameEventsTable.seq, payload: gameEventsTable.payload })
+    .select({ seq: gameEventsTable.seq, type: gameEventsTable.type, payload: gameEventsTable.payload })
     .from(gameEventsTable)
     .where(eq(gameEventsTable.gameId, game.id))
     .orderBy(asc(gameEventsTable.seq));
-  const events = rows.map((r) => ({ seq: r.seq, ...(r.payload as object) })) as GameEvent[];
+  // Same as the scorekeeper's reader: the type column has to be merged
+  // back in or every event replays as a no-op.
+  const events = rows.map((r) => ({ seq: r.seq, type: r.type, ...(r.payload as object) })) as GameEvent[];
 
   // Roster for the batting order and the play-by-play. When the coach
   // hasn't allowed names, players are announced by number instead.
