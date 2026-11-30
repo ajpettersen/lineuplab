@@ -84,7 +84,7 @@ import {
   SelectTrigger,
   SelectValue,
 } from "@/components/ui/select";
-import { ArrowLeft, GripVertical, Wand2, Save, Trophy, CalendarDays, ClipboardCopy, X, Sparkles, Copy as CopyIcon, History, Image as ImageIcon, Upload, Lock as LockIcon, Plus, Printer, Camera, Eye, Trash2, Users, Tv, AlertCircle, MousePointerClick, Pencil, Settings2, ChevronDown, ChevronLeft, ChevronRight } from "lucide-react";
+import { ArrowLeft, GripVertical, Wand2, Save, Trophy, CalendarDays, ClipboardCopy, X, Sparkles, Copy as CopyIcon, History, Image as ImageIcon, Upload, Lock as LockIcon, Plus, Printer, Camera, Eye, Trash2, Users, Tv, AlertCircle, MousePointerClick, Pencil, Settings2, ChevronDown, ChevronLeft, ChevronRight, ClipboardList } from "lucide-react";
 import { format } from "date-fns";
 import { useToast } from "@/hooks/use-toast";
 import { toastError } from "@/lib/toast-error";
@@ -3030,6 +3030,20 @@ export default function GameDetail() {
               >
                 <Tv className="h-4 w-4 sm:mr-1.5" />
                 <span className="hidden sm:inline">Field Display</span>
+              </Button>
+              {/* Scorekeeping is its own screen, for the person keeping
+                  the book rather than the iPad on the fence. */}
+              <Button
+                variant="outline"
+                size="sm"
+                onClick={() => window.open(`${BASE}/games/${id}/score`, "_blank", "noopener")}
+                data-testid="button-open-scorekeeper"
+                className="no-print"
+                aria-label="Score game"
+                title="Score this game pitch by pitch (feeds the dugout display and the share link)"
+              >
+                <ClipboardList className="h-4 w-4 sm:mr-1.5" />
+                <span className="hidden sm:inline">Score Game</span>
               </Button>
               {/* Single Export menu — replaces the prior pair of "Copy
                   for Sheets" + "Print" buttons. Same actions, half the

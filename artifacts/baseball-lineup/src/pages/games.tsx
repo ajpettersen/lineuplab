@@ -31,6 +31,7 @@ import {
   Tv,
   FileText,
   MoreVertical,
+  ClipboardList,
 } from "lucide-react";
 import {
   DropdownMenu,
@@ -276,6 +277,23 @@ export default function Games() {
                 data-testid={`button-game-display-${g.id}`}
               >
                 <Tv className="h-4 w-4" />
+              </Button>
+            )}
+            {/* Baseball/softball only: scoring a basketball game lives on
+                the court display, which has its own scoreboard. */}
+            {!isBasketball && g.type !== "practice" && g.type !== "other" && g.status !== "cancelled" && (
+              <Button
+                variant="ghost"
+                size="icon"
+                className="h-9 w-9 text-muted-foreground hover:text-primary"
+                onClick={(e) => {
+                  e.preventDefault();
+                  window.open(`${BASE}/games/${g.id}/score`, "_blank", "noopener");
+                }}
+                title="Score this game pitch by pitch"
+                data-testid={`button-game-score-${g.id}`}
+              >
+                <ClipboardList className="h-4 w-4" />
               </Button>
             )}
             {/* Desktop-only: keep the original "view box score" + "edit"
