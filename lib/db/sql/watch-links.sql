@@ -9,3 +9,6 @@ ALTER TABLE games
 -- A token identifies exactly one game; only set rows take part.
 CREATE UNIQUE INDEX IF NOT EXISTS games_watch_token_uidx
   ON games (watch_token) WHERE watch_token IS NOT NULL;
+
+-- Optional code families type to open the watch page (scrypt hash).
+ALTER TABLE games ADD COLUMN IF NOT EXISTS watch_code_hash text;

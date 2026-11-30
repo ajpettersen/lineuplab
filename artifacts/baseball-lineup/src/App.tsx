@@ -76,6 +76,7 @@ const Admin = lazy(() => import("@/pages/admin"));
 const AdminTeamDetail = lazy(() => import("@/pages/admin-team-detail"));
 const Join = lazy(() => import("@/pages/join"));
 const Landing = lazy(() => import("@/pages/landing"));
+const Watch = lazy(() => import("@/pages/watch"));
 const Onboarding = lazy(() => import("@/pages/onboarding"));
 const NotFound = lazy(() => import("@/pages/not-found"));
 
@@ -666,6 +667,8 @@ function AuthProviderWithRoutes() {
               <Route path="/set-password" component={SetPasswordPage} />
               <Route path="/forgot-password" component={ForgotPasswordPage} />
               <Route path="/join/:token" component={Join} />
+              {/* Public scoreboard families open; no sign-in by design. */}
+              <Route path="/watch/:token" component={Watch} />
               <Route component={ProtectedApp} />
             </Switch>
             </Suspense>

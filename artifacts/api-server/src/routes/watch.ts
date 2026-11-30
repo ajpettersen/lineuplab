@@ -1,7 +1,9 @@
+import { createHmac, timingSafeEqual } from "node:crypto";
 import { Router, type IRouter } from "express";
 import { and, asc, eq, isNull } from "drizzle-orm";
 import { db, gameEventsTable, gamesTable, lineupEntriesTable, playersTable, teamSettingsTable } from "@workspace/db";
 import { replay, type GameEvent } from "@workspace/scoring";
+import { verifyPassword } from "../lib/passwords";
 
 /**
  * Public, read-only scoreboard for one game — the link a coach shares with
@@ -17,6 +19,61 @@ import { replay, type GameEvent } from "@workspace/scoring";
  *     are children and links get forwarded.
  */
 const router: IRouter = Router();
+
+/**
+ * Proof that this browser typed the code, as an HttpOnly cookie. Derived
+ * from the stored hash and a server secret, so it can be checked without
+ * keeping any session state, and it stops being valid the moment the
+ * coach changes the code or revokes the link.
+ */
+const passCookie = (token: string) => `lineuplab_watch_${token.slice(0, 12)}`;
+
+function passValue(token: string, codeHash: string): string {
+  const secret = process.env.SESSION_SECRET ?? process.env.DATABASE_URL ?? "lineup-lab";
+  return createHmac("sha256", secret).update(`${token}:${codeHash}`).digest("hex");
+}
+
+function readCookie(header: string | undefined, name: string): string | undefined {
+  for (const part of (header ?? "").split(";")) {
+    const separator = part.indexOf("=");
+    if (separator > 0 && part.slice(0, separator).trim() === name) return part.slice(separator + 1).trim();
+  }
+  return undefined;
+}
+
+function hasPass(header: string | undefined, token: string, codeHash: string): boolean {
+  const given = readCookie(header, passCookie(token));
+  if (!given) return false;
+  const want = passValue(token, codeHash);
+  const a = Buffer.from(given);
+  const b = Buffer.from(want);
+  return a.length === b.length && timingSafeEqual(a, b);
+}
+
+/** POST /watch/:token/open — { code }: check the code and remember this browser. */
+router.post("/watch/:token/open", async (req, res): Promise<void> => {
+  const token = String(req.params.token ?? "");
+  const [game] = await db
+    .select({ codeHash: gamesTable.watchCodeHash })
+    .from(gamesTable)
+    .where(and(eq(gamesTable.watchToken, token), isNull(gamesTable.deletedAt)));
+  if (!game?.codeHash) {
+    res.status(404).json({ error: "Not found" });
+    return;
+  }
+  const code = typeof req.body?.code === "string" ? req.body.code.trim() : "";
+  if (!code || !(await verifyPassword(code, game.codeHash))) {
+    res.status(401).json({ error: "That code doesn't match." });
+    return;
+  }
+  res.cookie(passCookie(token), passValue(token, game.codeHash), {
+    httpOnly: true,
+    sameSite: "lax",
+    secure: process.env.NODE_ENV === "production",
+    maxAge: 12 * 60 * 60 * 1000, // a long doubleheader, not forever
+  });
+  res.json({ ok: true });
+});
 
 router.get("/watch/:token", async (req, res): Promise<void> => {
   const token = String(req.params.token ?? "");
@@ -37,6 +94,7 @@ router.get("/watch/:token", async (req, res): Promise<void> => {
       ourScore: gamesTable.ourScore,
       opponentScore: gamesTable.opponentScore,
       showNames: gamesTable.watchShowNames,
+      codeHash: gamesTable.watchCodeHash,
       streamUrl: gamesTable.streamUrl,
       streamDelaySeconds: gamesTable.streamDelaySeconds,
     })
@@ -44,6 +102,12 @@ router.get("/watch/:token", async (req, res): Promise<void> => {
     .where(and(eq(gamesTable.watchToken, token), isNull(gamesTable.deletedAt)));
   if (!game) {
     res.status(404).json({ error: "Not found" });
+    return;
+  }
+
+  // A code-protected link gives nothing away until the code is typed.
+  if (game.codeHash && !hasPass(req.headers.cookie, token, game.codeHash)) {
+    res.status(401).json({ needsCode: true });
     return;
   }
 

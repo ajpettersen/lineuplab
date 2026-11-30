@@ -8,6 +8,7 @@ import { useLiveScoring } from "@/lib/use-live-scoring";
 import { usePermission } from "@/hooks/use-permission";
 import { formatOpponentForMatchup, shortenTeamName } from "@/lib/team-name";
 import { useTeamSettings } from "@/hooks/use-team-settings";
+import { WatchLinkPanel } from "@/components/watch-link-panel";
 
 /**
  * Pitch-by-pitch scorekeeper. Deliberately its own page rather than part
@@ -182,6 +183,14 @@ export default function Scorekeeper() {
             corrections are coming.
           </p>
         </>
+      )}
+
+      {can("full") && (
+        <WatchLinkPanel
+          gameId={gameId}
+          initialToken={(game as { watchToken?: string | null }).watchToken ?? null}
+          initialStreamUrl={(game as { streamUrl?: string | null }).streamUrl ?? null}
+        />
       )}
     </div>
   );

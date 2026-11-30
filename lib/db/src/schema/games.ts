@@ -134,6 +134,12 @@ export const gamesTable = pgTable(
     watchToken: text("watch_token"),
     watchShowNames: boolean("watch_show_names").notNull().default(false),
     /**
+     * Scrypt hash of the code families type to open the watch page. Null
+     * means the link alone is enough. Hashed rather than stored plainly
+     * because coaches reuse codes, even ones this low-stakes.
+     */
+    watchCodeHash: text("watch_code_hash"),
+    /**
      * Where the game is being streamed (YouTube Live, Facebook Live). We
      * never host video: this is a link we show a Watch button for, and
      * embed on the watch page alongside the live score.
