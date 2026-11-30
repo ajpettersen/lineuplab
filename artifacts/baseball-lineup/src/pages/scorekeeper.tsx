@@ -80,7 +80,7 @@ export default function Scorekeeper() {
     return [...bySlot.entries()].sort((a, b) => a[0] - b[0]).map(([, playerId]) => playerId);
   }, [lineup]);
 
-  const { state, pending, loaded, record, undoLast } = useLiveScoring({ gameId, weAreHome, innings, ourOrder });
+  const { state, pending, loaded, syncError, record, undoLast } = useLiveScoring({ gameId, weAreHome, innings, ourOrder });
 
   /** Who is where this inning, for the diamond. */
   const positions = useMemo(() => {
@@ -115,6 +115,11 @@ export default function Scorekeeper() {
         <Link href={`/games/${gameId}`} className="inline-flex items-center gap-1 text-sm text-muted-foreground hover:text-foreground">
           <ArrowLeft className="h-4 w-4" /> Game
         </Link>
+        {syncError && (
+          <span className="rounded-full bg-destructive/10 px-2.5 py-1 text-xs font-medium text-destructive" data-testid="text-sync-error">
+            {syncError}
+          </span>
+        )}
         {pending > 0 && (
           <span className="inline-flex items-center gap-1.5 rounded-full bg-amber-100 px-2.5 py-1 text-xs font-medium text-amber-900">
             <WifiOff className="h-3.5 w-3.5" />

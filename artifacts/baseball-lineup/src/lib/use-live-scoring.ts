@@ -50,6 +50,8 @@ function newClientEventId(): string {
 
 export interface LiveScoring {
   state: ScoringState;
+  /** Why the last sync attempt failed, for the UI to show. */
+  syncError: string | null;
   /** Events still queued locally — shown as "N taps waiting" when offline. */
   pending: number;
   loaded: boolean;
@@ -73,13 +75,17 @@ export function useLiveScoring(opts: {
   const [confirmed, setConfirmed] = useState<GameEvent[]>([]);
   const [local, setLocal] = useState<GameEvent[]>([]);
   const [pending, setPending] = useState(() => loadQueue(gameId).length);
+  const [syncError, setSyncError] = useState<string | null>(null);
   const [loaded, setLoaded] = useState(false);
   const lastSeq = useRef(0);
   const queue = useRef<PendingEvent[]>(loadQueue(gameId));
   const draining = useRef(false);
-  // Local events get descending negative seqs so they replay after every
-  // confirmed one but keep the order they were tapped in.
-  const localSeq = useRef(-1);
+  // Local taps replay after every confirmed event, so they're numbered
+  // above any sequence the server will realistically assign. (Negative
+  // numbers sort FIRST, which applied an unsent tap to the top of the
+  // game.)
+  const LOCAL_SEQ_BASE = 1_000_000;
+  const localSeq = useRef(LOCAL_SEQ_BASE);
 
   const drain = useCallback(async () => {
     if (draining.current || queue.current.length === 0) return;
@@ -92,7 +98,14 @@ export function useLiveScoring(opts: {
           headers: { "Content-Type": "application/json" },
           body: JSON.stringify({ events: batch }),
         });
-        if (!r.ok) break; // Try again on the next tick; keep the queue intact.
+        if (!r.ok) {
+          // Say why. Swallowing this is what made a failed append look
+          // like nothing happening at all.
+          const body = (await r.json().catch(() => null)) as { error?: string } | null;
+          setSyncError(`${r.status}: ${body?.error ?? "the server refused the tap"}`);
+          break; // Keep the queue; try again on the next tick.
+        }
+        setSyncError(null);
         queue.current = queue.current.slice(batch.length);
         saveQueue(gameId, queue.current);
         setPending(queue.current.length);
@@ -101,8 +114,10 @@ export function useLiveScoring(opts: {
         const sent = new Set(batch.map((b) => b.clientEventId));
         setLocal((cur) => cur.filter((e) => !sent.has((e as unknown as { clientEventId: string }).clientEventId)));
       }
-    } catch {
-      // Offline: the queue stays on disk and drains when we reconnect.
+    } catch (err) {
+      // Offline is the common case and not worth shouting about, but a
+      // real failure (a thrown TypeError, a blocked request) must surface.
+      setSyncError(navigator.onLine ? `Couldn't send: ${(err as Error).message}` : null);
     } finally {
       draining.current = false;
     }
@@ -144,7 +159,7 @@ export function useLiveScoring(opts: {
       queue.current = [...queue.current, { clientEventId, type, payload: rest }];
       saveQueue(gameId, queue.current);
       setPending(queue.current.length);
-      setLocal((cur) => [...cur, { ...(event as object), seq: localSeq.current--, clientEventId } as unknown as GameEvent]);
+      setLocal((cur) => [...cur, { ...(event as object), seq: localSeq.current++, clientEventId } as unknown as GameEvent]);
       void drain();
     },
     [drain, gameId],
@@ -169,5 +184,5 @@ export function useLiveScoring(opts: {
     record({ type: "undo", targetSeq: target.seq });
   }, [confirmed, local, record, gameId]);
 
-  return { state, pending, loaded, record, undoLast };
+  return { state, pending, loaded, syncError, record, undoLast };
 }
