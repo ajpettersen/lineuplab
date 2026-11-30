@@ -34,10 +34,21 @@ through Replit's managed integration.
   until set); sessions in `user_sessions`, keyed by a SHA-256 of the
   `lineuplab_session` HttpOnly cookie. Schema: `lib/db/src/schema/user_accounts.ts`,
   with `lib/db/sql/own-login.sql` as the identical hand-applied version.
-- Lineup Lab sends no email. Coaches who forget a password, or who never had
-  one (everyone from the Clerk days signed in with Google), get a single-use,
-  7-day link from a master admin: Admin → Users → "Set-password link", or
-  `railway run pnpm --filter @workspace/api-server run auth password-link <email>`.
+- Coaches reset their own password: "Forgot your password?" on the sign-in
+  page emails a single-use link (1 hour) into the same /set-password flow.
+  `POST /auth/forgot-password` always answers `{sent:true}`, whatever
+  happened, so it can't be used to discover which emails have accounts.
+- Email goes through `lib/email.ts`: SMTP (`SMTP_USER` + `SMTP_PASS`) if set,
+  otherwise Resend (`RESEND_API_KEY`), otherwise it logs and skips — the app
+  runs fine with no mail provider. **Railway blocks outbound SMTP**, so the
+  SMTP path times out there; only the HTTPS path (Resend) works in
+  production, and Resend only delivers to the account owner until a domain
+  is verified. Until that's sorted, reset emails don't reach coaches.
+- A master admin can still hand out a single-use, 7-day link directly:
+  Admin → Users → "Set-password link", or the CLI. `railway run` can't reach
+  the database (it's `postgres.railway.internal`, private), so run the CLI
+  inside the service:
+  `railway ssh --service "Lineup Lab" "cd /app/artifacts/api-server && node ./scripts/run-auth-cli.mjs password-link <email>"`.
   Master admins are `MASTER_ADMIN_USER_IDS`.
 - `auth import-accounts` gives every coach with data a login: email from
   Clerk if `CLERK_SECRET_KEY` still works for them, otherwise from
