@@ -1,0 +1,134 @@
+import { Router, type IRouter } from "express";
+import { and, asc, eq, isNull } from "drizzle-orm";
+import { db, gameEventsTable, gamesTable, lineupEntriesTable, playersTable, teamSettingsTable } from "@workspace/db";
+import { replay, type GameEvent } from "@workspace/scoring";
+
+/**
+ * Public, read-only scoreboard for one game — the link a coach shares with
+ * families, and the page OBS points at to burn the score into a stream.
+ *
+ * Mounted BEFORE requireAuth: the whole point is that nobody signs in.
+ * That makes the rules here strict:
+ *   - the unguessable `watchToken` is the only key, and a coach can
+ *     revoke it by clearing the column;
+ *   - we replay server-side and return a scoreboard, never the raw event
+ *     log, so a shared link can't be mined for a team's whole history;
+ *   - player names are withheld unless the coach turned them on. These
+ *     are children and links get forwarded.
+ */
+const router: IRouter = Router();
+
+router.get("/watch/:token", async (req, res): Promise<void> => {
+  const token = String(req.params.token ?? "");
+  // Tokens are 32 base64url chars; anything else can't match a row.
+  if (token.length < 16 || token.length > 128) {
+    res.status(404).json({ error: "Not found" });
+    return;
+  }
+  const [game] = await db
+    .select({
+      id: gamesTable.id,
+      userId: gamesTable.userId,
+      opponent: gamesTable.opponent,
+      gameDate: gamesTable.gameDate,
+      location: gamesTable.location,
+      innings: gamesTable.innings,
+      status: gamesTable.status,
+      ourScore: gamesTable.ourScore,
+      opponentScore: gamesTable.opponentScore,
+      showNames: gamesTable.watchShowNames,
+      streamUrl: gamesTable.streamUrl,
+      streamDelaySeconds: gamesTable.streamDelaySeconds,
+    })
+    .from(gamesTable)
+    .where(and(eq(gamesTable.watchToken, token), isNull(gamesTable.deletedAt)));
+  if (!game) {
+    res.status(404).json({ error: "Not found" });
+    return;
+  }
+
+  const [settings] = await db
+    .select({ teamName: teamSettingsTable.teamName, teamShortName: teamSettingsTable.teamShortName })
+    .from(teamSettingsTable)
+    .where(eq(teamSettingsTable.userId, game.userId));
+
+  const rows = await db
+    .select({ seq: gameEventsTable.seq, payload: gameEventsTable.payload })
+    .from(gameEventsTable)
+    .where(eq(gameEventsTable.gameId, game.id))
+    .orderBy(asc(gameEventsTable.seq));
+  const events = rows.map((r) => ({ seq: r.seq, ...(r.payload as object) })) as GameEvent[];
+  // Home/away isn't recorded yet; see the note on the scorekeeper page.
+  const state = replay(events, { weAreHome: true, innings: game.innings });
+
+  // Scored games win over the stored totals, which only get filled in
+  // afterwards; a game nobody scored still shows its final score.
+  const scored = events.length > 0;
+  const current = scored
+    ? {
+        inning: state.inning,
+        half: state.half,
+        outs: state.outs,
+        balls: state.balls,
+        strikes: state.strikes,
+        bases: state.bases,
+        us: state.ourScore,
+        them: state.theirScore,
+        ourRuns: state.ourRuns,
+        theirRuns: state.theirRuns,
+        complete: state.complete,
+      }
+    : {
+        inning: 1,
+        half: "top" as const,
+        outs: 0,
+        balls: 0,
+        strikes: 0,
+        bases: [false, false, false] as [boolean, boolean, boolean],
+        us: game.ourScore ?? 0,
+        them: game.opponentScore ?? 0,
+        ourRuns: [],
+        theirRuns: [],
+        complete: game.status === "completed",
+      };
+
+  // Who's pitching, by name only if the coach allowed names.
+  let pitcher: string | null = null;
+  let pitcherId: number | null = null;
+  if (scored) {
+    const [entry] = await db
+      .select({ playerId: lineupEntriesTable.playerId })
+      .from(lineupEntriesTable)
+      .where(and(eq(lineupEntriesTable.gameId, game.id), eq(lineupEntriesTable.inning, state.inning), eq(lineupEntriesTable.position, "P")))
+      .limit(1);
+    if (entry) {
+      const [player] = await db
+        .select({ name: playersTable.name, number: playersTable.number })
+        .from(playersTable)
+        .where(eq(playersTable.id, entry.playerId));
+      if (player) {
+        pitcherId = entry.playerId;
+        pitcher = game.showNames ? player.name : player.number != null ? `#${player.number}` : "Pitcher";
+      }
+    }
+  }
+
+  res.set("Cache-Control", "no-store");
+  res.json({
+    teamName: settings?.teamName ?? "Our team",
+    teamShortName: settings?.teamShortName ?? "Us",
+    opponent: game.opponent,
+    gameDate: game.gameDate,
+    location: game.location,
+    innings: game.innings,
+    scored,
+    state: current,
+    pitcher,
+    // This pitcher's own count, not the game's total.
+    pitchCount: pitcherId != null ? state.pitchesByPlayer[pitcherId] ?? 0 : null,
+    streamUrl: game.streamUrl,
+    streamDelaySeconds: game.streamDelaySeconds,
+  });
+});
+
+export default router;

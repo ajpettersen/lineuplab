@@ -126,6 +126,26 @@ export const gamesTable = pgTable(
      */
     sourceUid: text("source_uid"),
     /**
+     * Public "watch this game" link: an unguessable token, null until a
+     * coach turns sharing on. The page it opens is read-only and needs no
+     * sign-in, so it deliberately shows no player names unless
+     * `watchShowNames` is set — links get forwarded, and these are kids.
+     */
+    watchToken: text("watch_token"),
+    watchShowNames: boolean("watch_show_names").notNull().default(false),
+    /**
+     * Where the game is being streamed (YouTube Live, Facebook Live). We
+     * never host video: this is a link we show a Watch button for, and
+     * embed on the watch page alongside the live score.
+     */
+    streamUrl: text("stream_url"),
+    /**
+     * Seconds to hold the scoreboard back on the watch page so it lines up
+     * with the stream, which runs 10-30s behind. Without it the score
+     * spoils the play before the video gets there.
+     */
+    streamDelaySeconds: integer("stream_delay_seconds").notNull().default(20),
+    /**
      * Set by the calendar sync when a synced upcoming game disappears from
      * the league feed and the sync cancels it (only games with no lineup).
      * Lets the sync un-cancel it if the league puts it back, without ever
@@ -158,6 +178,9 @@ export const gamesTable = pgTable(
     index("games_user_id_idx").on(table.userId),
     // Partial unique so manual rows (sourceUid IS NULL) don't conflict
     // and so the iCal upsert can use ON CONFLICT to update in place.
+    uniqueIndex("games_watch_token_uidx")
+      .on(table.watchToken)
+      .where(sql`${table.watchToken} IS NOT NULL`),
     uniqueIndex("games_user_source_uid_uidx")
       .on(table.userId, table.sourceUid)
       .where(sql`${table.sourceUid} IS NOT NULL`),

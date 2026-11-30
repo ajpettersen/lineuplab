@@ -3,6 +3,7 @@ import { Router, type IRouter } from "express";
 import { requireAuth } from "../middlewares/requireAuth";
 import { resolveTeamContext } from "../middlewares/resolveTeamContext";
 import healthRouter from "./health";
+import watchRouter from "./watch";
 import playersRouter from "./players";
 import gamesRouter from "./games";
 import calendarRouter from "./calendar";
@@ -43,6 +44,8 @@ const router: IRouter = Router();
 // Public routes — no auth required.
 router.use(healthRouter);
 router.use(authRouter);
+// Public share links — no sign-in, so they go above requireAuth.
+router.use(watchRouter);
 
 // All routes mounted below this line require an authenticated coach.
 // resolveTeamContext sets req.ownerUserId (the data scope) based on the

@@ -1,0 +1,11 @@
+-- Public watch links and stream URLs. See lib/db/src/schema/games.ts.
+-- Safe to re-run.
+ALTER TABLE games
+  ADD COLUMN IF NOT EXISTS watch_token text,
+  ADD COLUMN IF NOT EXISTS watch_show_names boolean NOT NULL DEFAULT false,
+  ADD COLUMN IF NOT EXISTS stream_url text,
+  ADD COLUMN IF NOT EXISTS stream_delay_seconds integer NOT NULL DEFAULT 20;
+
+-- A token identifies exactly one game; only set rows take part.
+CREATE UNIQUE INDEX IF NOT EXISTS games_watch_token_uidx
+  ON games (watch_token) WHERE watch_token IS NOT NULL;
