@@ -36,11 +36,14 @@ export type GameEvent =
         result: PlayResult;
         /** Our batter, or null while the opponent is batting. */
         batterId: number | null;
-        /** Runs that scored on this play, including the batter's own. */
-        runs: number;
-        outs: number;
-        /** Bases occupied after the play: [first, second, third]. */
-        bases: [boolean, boolean, boolean];
+        /**
+         * What actually happened on the bases, when it wasn't the usual.
+         * Left off, `advance()` works it out from the result; set when the
+         * scorekeeper corrects it ("he went first to third"). Storing the
+         * exception rather than the outcome is what lets a rules fix be
+         * applied to games already scored.
+         */
+        override?: { bases: [boolean, boolean, boolean]; runs: number; outs?: number };
       }
     | { type: "position"; playerId: number; position: string; inning: number }
     | { type: "inning_end" }
@@ -72,6 +75,81 @@ export type ScoringState = {
   positions: Record<number, string>;
   complete: boolean;
 };
+
+export type Bases = [boolean, boolean, boolean];
+
+/** How many bases the batter takes, and how far runners are pushed. */
+const BATTER_BASE: Partial<Record<PlayResult, number>> = {
+  single: 1,
+  double: 2,
+  triple: 3,
+  home_run: 4,
+  walk: 1,
+  hit_by_pitch: 1,
+  error: 1,
+  fielders_choice: 1,
+};
+
+const OUT_RESULTS = new Set<PlayResult>(["strikeout", "field_out", "sacrifice", "fielders_choice"]);
+
+/**
+ * Work out the bases and runs from what the batter did.
+ *
+ * Deliberately the common case only, with the awkward ones left to the
+ * scorekeeper's override: runners take as many bases as the batter on a
+ * hit, a walk pushes only forced runners, a sacrifice moves everyone up
+ * one, and a fielder's choice puts the batter on while the lead runner is
+ * out. Anything else — a runner thrown out stretching, two runs on an
+ * error, first to third on a single — is an override, because guessing
+ * would quietly put the wrong number on the scoreboard.
+ */
+export function advance(bases: Bases, result: PlayResult): { bases: Bases; runs: number; outs: number } {
+  const outs = OUT_RESULTS.has(result) ? 1 : 0;
+  if (result === "strikeout" || result === "field_out") {
+    return { bases: [...bases] as Bases, runs: 0, outs };
+  }
+
+  const take = BATTER_BASE[result] ?? 0;
+  // Positions 1..3 are the bases; 4 or more is home.
+  const occupied: number[] = [];
+  bases.forEach((on, i) => {
+    if (on) occupied.push(i + 1);
+  });
+
+  let moved: number[];
+  if (result === "walk" || result === "hit_by_pitch") {
+    // Only runners with nowhere to stay are forced along.
+    moved = [];
+    let forcedFrom = 1;
+    for (const base of occupied) {
+      if (base === forcedFrom) {
+        moved.push(base + 1);
+        forcedFrom = base + 1;
+      } else {
+        moved.push(base);
+      }
+    }
+  } else if (result === "sacrifice") {
+    moved = occupied.map((b) => b + 1);
+  } else if (result === "fielders_choice") {
+    // Lead runner retired; the rest hold.
+    const lead = occupied.length > 0 ? Math.max(...occupied) : null;
+    moved = occupied.filter((b) => b !== lead);
+  } else {
+    moved = occupied.map((b) => b + take);
+  }
+
+  const next: Bases = [false, false, false];
+  let runs = 0;
+  for (const base of moved) {
+    if (base >= 4) runs += 1;
+    else next[base - 1] = true;
+  }
+  if (take >= 4) runs += 1; // the batter's own run on a home run
+  else if (take > 0) next[take - 1] = true;
+
+  return { bases: next, runs, outs };
+}
 
 export function emptyState(): ScoringState {
   return {
@@ -165,11 +243,15 @@ export function replay(events: GameEvent[], opts: { weAreHome: boolean; innings:
         applyPitch(state, e.call, e.pitcherId);
         break;
       case "play": {
-        addRuns(state, opts.weAreHome, e.runs);
-        state.bases = [...e.bases] as [boolean, boolean, boolean];
+        const worked = advance(state.bases, e.result);
+        const bases = e.override?.bases ?? worked.bases;
+        const runs = e.override?.runs ?? worked.runs;
+        const outs = e.override?.outs ?? worked.outs;
+        addRuns(state, opts.weAreHome, runs);
+        state.bases = [...bases] as Bases;
         state.balls = 0;
         state.strikes = 0;
-        state.outs += e.outs;
+        state.outs += outs;
         if (state.outs >= 3) endHalfInning(state, opts.innings);
         break;
       }

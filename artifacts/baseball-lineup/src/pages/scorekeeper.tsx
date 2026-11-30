@@ -27,14 +27,22 @@ const PITCH_BUTTONS: Array<{ call: PitchCall; label: string; tone: string }> = [
   { call: "in_play", label: "In Play", tone: "bg-emerald-700 hover:bg-emerald-600" },
 ];
 
-/** Outcomes after a ball in play. `bases` is what the diamond looks like afterwards. */
-const PLAY_BUTTONS: Array<{ result: PlayResult; label: string; outs: number; bases: [boolean, boolean, boolean]; runs?: number }> = [
-  { result: "single", label: "Single", outs: 0, bases: [true, false, false] },
-  { result: "double", label: "Double", outs: 0, bases: [false, true, false] },
-  { result: "triple", label: "Triple", outs: 0, bases: [false, false, true] },
-  { result: "home_run", label: "Home Run", outs: 0, bases: [false, false, false], runs: 1 },
-  { result: "field_out", label: "Out", outs: 1, bases: [false, false, false] },
-  { result: "error", label: "Reached on Error", outs: 0, bases: [true, false, false] },
+/**
+ * Outcomes after a ball in play. Only the result is recorded — where the
+ * runners end up is worked out by the engine (advance()), so a rule we
+ * get wrong today can be fixed and old games recomputed.
+ */
+const PLAY_BUTTONS: Array<{ result: PlayResult; label: string }> = [
+  { result: "single", label: "Single" },
+  { result: "double", label: "Double" },
+  { result: "triple", label: "Triple" },
+  { result: "home_run", label: "Home Run" },
+  { result: "field_out", label: "Out" },
+  { result: "fielders_choice", label: "Fielder's Choice" },
+  { result: "sacrifice", label: "Sacrifice" },
+  { result: "error", label: "Reached on Error" },
+  { result: "walk", label: "Walk" },
+  { result: "strikeout", label: "Strikeout" },
 ];
 
 export default function Scorekeeper() {
@@ -137,23 +145,14 @@ export default function Scorekeeper() {
           </div>
 
           <div className="mt-5">
-            <div className="mb-2 text-xs font-semibold uppercase tracking-wide text-muted-foreground">After a ball in play</div>
+            <div className="mb-2 text-xs font-semibold uppercase tracking-wide text-muted-foreground">How the at-bat ended</div>
             <div className="grid grid-cols-2 gap-2 sm:grid-cols-3">
               {PLAY_BUTTONS.map((b) => (
                 <button
                   key={b.result}
                   type="button"
                   disabled={state.complete}
-                  onClick={() =>
-                    record({
-                      type: "play",
-                      result: b.result,
-                      batterId: null,
-                      runs: b.runs ?? 0,
-                      outs: b.outs,
-                      bases: b.bases,
-                    })
-                  }
+                  onClick={() => record({ type: "play", result: b.result, batterId: null })}
                   className="rounded-lg border border-border bg-card px-4 py-4 text-sm font-medium hover:border-primary/40 hover:bg-primary/5 disabled:opacity-40"
                   data-testid={`button-play-${b.result}`}
                 >
@@ -178,9 +177,9 @@ export default function Scorekeeper() {
           </div>
 
           <p className="mt-4 text-xs text-muted-foreground">
-            Runs, outs and bases are worked out from the taps. Runners advancing on their own, fielder's
-            choices and errors beyond "reached on error" aren't handled yet — correct those on the game page
-            afterwards.
+            Runners advance the usual way for each result. Anything unusual — first to third on a single, a
+            runner thrown out stretching, two runs on an error — needs correcting afterwards; per-play
+            corrections are coming.
           </p>
         </>
       )}
