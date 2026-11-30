@@ -65,6 +65,12 @@ export type ScoringState = {
   balls: number;
   strikes: number;
   bases: [boolean, boolean, boolean];
+  /** Who is on each base, when we know (our batters). */
+  runners: RunnerBases;
+  /** Index into the batting order we were given; only moves when we bat. */
+  atBatIndex: number;
+  /** Our batter due up, or null when we're in the field or have no order. */
+  atBat: number | null;
   /** Runs per inning, index 0 = 1st. */
   ourRuns: number[];
   theirRuns: number[];
@@ -77,6 +83,14 @@ export type ScoringState = {
 };
 
 export type Bases = [boolean, boolean, boolean];
+
+/**
+ * Who is standing on a base: one of our player ids, `null` for a runner
+ * we don't name (the opponent's — we have no roster for them), or
+ * `undefined` for an empty base.
+ */
+export type Runner = number | null | undefined;
+export type RunnerBases = [Runner, Runner, Runner];
 
 /** How many bases the batter takes, and how far runners are pushed. */
 const BATTER_BASE: Partial<Record<PlayResult, number>> = {
@@ -103,52 +117,64 @@ const OUT_RESULTS = new Set<PlayResult>(["strikeout", "field_out", "sacrifice", 
  * error, first to third on a single — is an override, because guessing
  * would quietly put the wrong number on the scoreboard.
  */
-export function advance(bases: Bases, result: PlayResult): { bases: Bases; runs: number; outs: number } {
+export function advanceRunners(
+  runners: RunnerBases,
+  result: PlayResult,
+  batter: Runner = null,
+): { runners: RunnerBases; runs: number; outs: number; scored: Runner[] } {
   const outs = OUT_RESULTS.has(result) ? 1 : 0;
   if (result === "strikeout" || result === "field_out") {
-    return { bases: [...bases] as Bases, runs: 0, outs };
+    return { runners: [...runners] as RunnerBases, runs: 0, outs, scored: [] };
   }
 
   const take = BATTER_BASE[result] ?? 0;
-  // Positions 1..3 are the bases; 4 or more is home.
-  const occupied: number[] = [];
-  bases.forEach((on, i) => {
-    if (on) occupied.push(i + 1);
+  // Positions 1..3 are the bases; 4 or more is home. Each entry keeps the
+  // runner with it so the diamond can show who is standing where.
+  const occupied: Array<{ base: number; runner: Runner }> = [];
+  runners.forEach((runner, i) => {
+    if (runner !== undefined) occupied.push({ base: i + 1, runner });
   });
 
-  let moved: number[];
+  let moved: Array<{ base: number; runner: Runner }>;
   if (result === "walk" || result === "hit_by_pitch") {
     // Only runners with nowhere to stay are forced along.
     moved = [];
     let forcedFrom = 1;
-    for (const base of occupied) {
-      if (base === forcedFrom) {
-        moved.push(base + 1);
-        forcedFrom = base + 1;
+    for (const r of occupied) {
+      if (r.base === forcedFrom) {
+        moved.push({ base: r.base + 1, runner: r.runner });
+        forcedFrom = r.base + 1;
       } else {
-        moved.push(base);
+        moved.push(r);
       }
     }
   } else if (result === "sacrifice") {
-    moved = occupied.map((b) => b + 1);
+    moved = occupied.map((r) => ({ base: r.base + 1, runner: r.runner }));
   } else if (result === "fielders_choice") {
     // Lead runner retired; the rest hold.
-    const lead = occupied.length > 0 ? Math.max(...occupied) : null;
-    moved = occupied.filter((b) => b !== lead);
+    const lead = occupied.length > 0 ? Math.max(...occupied.map((r) => r.base)) : null;
+    moved = occupied.filter((r) => r.base !== lead);
   } else {
-    moved = occupied.map((b) => b + take);
+    moved = occupied.map((r) => ({ base: r.base + take, runner: r.runner }));
   }
 
-  const next: Bases = [false, false, false];
-  let runs = 0;
-  for (const base of moved) {
-    if (base >= 4) runs += 1;
-    else next[base - 1] = true;
+  const next: RunnerBases = [undefined, undefined, undefined];
+  const scored: Runner[] = [];
+  for (const r of moved) {
+    if (r.base >= 4) scored.push(r.runner);
+    else next[r.base - 1] = r.runner;
   }
-  if (take >= 4) runs += 1; // the batter's own run on a home run
-  else if (take > 0) next[take - 1] = true;
+  if (take >= 4) scored.push(batter); // the batter's own run on a home run
+  else if (take > 0) next[take - 1] = batter;
 
-  return { bases: next, runs, outs };
+  return { runners: next, runs: scored.length, outs, scored };
+}
+
+/** Bases-only view, kept for callers that don't care who is on. */
+export function advance(bases: Bases, result: PlayResult): { bases: Bases; runs: number; outs: number } {
+  const asRunners = bases.map((on) => (on ? null : undefined)) as RunnerBases;
+  const out = advanceRunners(asRunners, result);
+  return { bases: out.runners.map((r) => r !== undefined) as Bases, runs: out.runs, outs: out.outs };
 }
 
 export function emptyState(): ScoringState {
@@ -159,6 +185,9 @@ export function emptyState(): ScoringState {
     balls: 0,
     strikes: 0,
     bases: [false, false, false],
+    runners: [undefined, undefined, undefined],
+    atBatIndex: 0,
+    atBat: null,
     ourRuns: [],
     theirRuns: [],
     ourScore: 0,
@@ -191,6 +220,7 @@ function endHalfInning(state: ScoringState, innings: number): void {
   state.balls = 0;
   state.strikes = 0;
   state.bases = [false, false, false];
+  state.runners = [undefined, undefined, undefined];
   if (state.half === "top") {
     state.half = "bottom";
     return;
@@ -227,7 +257,19 @@ function applyPitch(state: ScoringState, call: PitchCall, pitcherId: number | nu
  * Fold events into state. `innings` is the game's scheduled length, used
  * only to decide when a bottom half ends the game.
  */
-export function replay(events: GameEvent[], opts: { weAreHome: boolean; innings: number }): ScoringState {
+export function replay(
+  events: GameEvent[],
+  opts: {
+    weAreHome: boolean;
+    innings: number;
+    /**
+     * Our batting order, player ids in order. Supplied by the caller from
+     * the saved lineup rather than stored in events: a coach reordering
+     * the lineup shouldn't rewrite the history of a game.
+     */
+    ourOrder?: number[];
+  },
+): ScoringState {
   const state = emptyState();
   // An undo event tombstones one earlier event; drop both before folding
   // so replay never has to reason about order-of-undo.
@@ -243,15 +285,29 @@ export function replay(events: GameEvent[], opts: { weAreHome: boolean; innings:
         applyPitch(state, e.call, e.pitcherId);
         break;
       case "play": {
-        const worked = advance(state.bases, e.result);
-        const bases = e.override?.bases ?? worked.bases;
+        const order = opts.ourOrder ?? [];
+        const ourTurn = weAreBatting(state, opts.weAreHome);
+        // The event's own batter wins (it's what was recorded at the
+        // time); otherwise take whoever the order says is due up.
+        const batter = ourTurn ? e.batterId ?? order[state.atBatIndex % Math.max(order.length, 1)] ?? null : null;
+        const worked = advanceRunners(state.runners, e.result, batter);
         const runs = e.override?.runs ?? worked.runs;
         const outs = e.override?.outs ?? worked.outs;
         addRuns(state, opts.weAreHome, runs);
-        state.bases = [...bases] as Bases;
+        if (e.override?.bases) {
+          // A correction says WHERE runners are, not who they are; keep
+          // identities for bases that stayed occupied.
+          state.runners = e.override.bases.map((on, i) =>
+            on ? (worked.runners[i] !== undefined ? worked.runners[i] : null) : undefined,
+          ) as RunnerBases;
+        } else {
+          state.runners = worked.runners;
+        }
+        state.bases = state.runners.map((r) => r !== undefined) as Bases;
         state.balls = 0;
         state.strikes = 0;
         state.outs += outs;
+        if (ourTurn && order.length > 0) state.atBatIndex = (state.atBatIndex + 1) % order.length;
         if (state.outs >= 3) endHalfInning(state, opts.innings);
         break;
       }
@@ -263,5 +319,10 @@ export function replay(events: GameEvent[], opts: { weAreHome: boolean; innings:
         break;
     }
   }
+  const order = opts.ourOrder ?? [];
+  state.atBat =
+    order.length > 0 && weAreBatting(state, opts.weAreHome) && !state.complete
+      ? order[state.atBatIndex % order.length] ?? null
+      : null;
   return state;
 }

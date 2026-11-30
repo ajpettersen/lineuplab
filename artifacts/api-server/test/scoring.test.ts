@@ -1,5 +1,5 @@
 import assert from "node:assert/strict";
-import { advance, replay, weAreBatting, type Bases, type GameEvent } from "@workspace/scoring";
+import { advance, advanceRunners, replay, weAreBatting, type Bases, type GameEvent } from "@workspace/scoring";
 
 const AWAY = { weAreHome: false, innings: 6 };
 let seq = 0;
@@ -123,5 +123,52 @@ s = replay([
   { seq: ++seq, type: "play", result: "single", batterId: null, override: { bases: [true, false, true], runs: 0 } } as GameEvent,
 ], AWAY);
 assert.deepEqual(s.bases, [true, false, true], "the scorekeeper's correction wins");
+
+// ── who is on base, and whose turn it is ──────────────────────────────
+const ORDER = [11, 22, 33, 44];
+const withOrder = { weAreHome: false, innings: 6, ourOrder: ORDER };
+
+s = replay([play({ result: "single" })], withOrder);
+assert.deepEqual(s.runners, [11, undefined, undefined], "the batter who singled is the runner on first");
+assert.equal(s.atBat, 22, "the order moves on");
+
+s = replay([play({ result: "single" }), play({ result: "single" })], withOrder);
+assert.deepEqual(s.runners, [22, 11, undefined], "the first runner takes second, the new batter is on first");
+assert.equal(s.atBat, 33, "third hitter due up");
+
+// A home run clears the bases and nobody is left standing on them.
+s = replay([play({ result: "single" }), play({ result: "home_run" })], withOrder);
+assert.deepEqual(s.runners, [undefined, undefined, undefined], "a two-run homer empties the bases");
+assert.equal(s.ourScore, 2, "both runs score");
+
+// The order wraps, and three outs clear the bases and the batter.
+s = replay([play({}), play({}), play({}), play({})], withOrder);
+assert.equal(s.half, "bottom", "we're in the field now");
+assert.equal(s.atBat, null, "nobody of ours is due up while they bat");
+assert.deepEqual(s.runners, [undefined, undefined, undefined], "runners cleared between halves");
+
+// Our order resumes where it left off, not back at the top.
+const fourOuts = [play({ result: "single" }), play({}), play({}), play({}), play({}), play({}), play({})];
+s = replay(fourOuts, withOrder);
+assert.equal(s.inning, 2, "second inning");
+// Four of ours batted (11, 22, 33, 44), so the order wraps to 11.
+assert.equal(s.atBat, 11, "the order carries over between innings rather than restarting");
+
+// Opponent runners are tracked as occupied bases without an identity.
+s = replay([play({}), play({}), play({}), play({ result: "single" })], withOrder);
+assert.deepEqual(s.runners, [null, undefined, undefined], "their runner occupies first anonymously");
+assert.deepEqual(s.bases, [true, false, false], "bases still read as occupied");
+
+// advanceRunners carries identity; advance() stays the bases-only view.
+assert.deepEqual(
+  advanceRunners([7, undefined, undefined], "single", 9),
+  { runners: [9, 7, undefined], runs: 0, outs: 0, scored: [] },
+  "runner 7 to second, batter 9 to first",
+);
+assert.deepEqual(
+  advanceRunners([undefined, undefined, 7], "sacrifice", 9).scored,
+  [7],
+  "a sacrifice fly scores the runner from third, by name",
+);
 
 console.log("scoring: all assertions passed");

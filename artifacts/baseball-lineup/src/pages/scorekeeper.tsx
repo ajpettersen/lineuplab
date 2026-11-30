@@ -9,6 +9,8 @@ import { usePermission } from "@/hooks/use-permission";
 import { formatOpponentForMatchup, shortenTeamName } from "@/lib/team-name";
 import { useTeamSettings } from "@/hooks/use-team-settings";
 import { WatchLinkPanel } from "@/components/watch-link-panel";
+import { ScoringDiamond } from "@/components/scoring-diamond";
+import { formatPlayerNameShort } from "@/lib/player-name";
 
 /**
  * Pitch-by-pitch scorekeeper. Deliberately its own page rather than part
@@ -62,7 +64,29 @@ export default function Scorekeeper() {
   // says otherwise. Wrong only in the line score's column order.
   const weAreHome = true;
   const innings = game?.innings ?? 6;
-  const { state, pending, loaded, record, undoLast } = useLiveScoring({ gameId, weAreHome, innings });
+  /** Batting order from the saved lineup: first appearance of each slot. */
+  const ourOrder = useMemo(() => {
+    const bySlot = new Map<number, number>();
+    for (const e of lineup) {
+      if (e.battingOrder == null) continue;
+      if (!bySlot.has(e.battingOrder)) bySlot.set(e.battingOrder, e.playerId);
+    }
+    return [...bySlot.entries()].sort((a, b) => a[0] - b[0]).map(([, playerId]) => playerId);
+  }, [lineup]);
+
+  const { state, pending, loaded, record, undoLast } = useLiveScoring({ gameId, weAreHome, innings, ourOrder });
+
+  /** Who is where this inning, for the diamond. */
+  const positions = useMemo(() => {
+    const map: Record<string, number> = {};
+    for (const e of lineup) {
+      if (e.inning === state.inning && e.position !== "Bench") map[e.position] = e.playerId;
+    }
+    return map;
+  }, [lineup, state.inning]);
+
+  const nameOf = (playerId: number) =>
+    formatPlayerNameShort(players.find((p) => p.id === playerId)?.name ?? "Player");
 
   /** Whoever the lineup has at P this inning — their pitches are what Arm Watch counts. */
   const pitcherId = useMemo(() => {
@@ -124,6 +148,10 @@ export default function Scorekeeper() {
         </div>
       </div>
 
+      <div className="mt-4">
+        <ScoringDiamond positions={positions} runners={state.runners} nameOf={nameOf} atBat={state.atBat} />
+      </div>
+
       {!canScore ? (
         <p className="mt-6 rounded-md border bg-muted/40 p-4 text-sm text-muted-foreground">
           You have view-only access to this team, so scoring is disabled. The head coach can give you edit access in Team settings.
@@ -153,7 +181,7 @@ export default function Scorekeeper() {
                   key={b.result}
                   type="button"
                   disabled={state.complete}
-                  onClick={() => record({ type: "play", result: b.result, batterId: null })}
+                  onClick={() => record({ type: "play", result: b.result, batterId: state.atBat })}
                   className="rounded-lg border border-border bg-card px-4 py-4 text-sm font-medium hover:border-primary/40 hover:bg-primary/5 disabled:opacity-40"
                   data-testid={`button-play-${b.result}`}
                 >

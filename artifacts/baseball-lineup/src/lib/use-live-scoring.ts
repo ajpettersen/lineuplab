@@ -63,10 +63,12 @@ export function useLiveScoring(opts: {
   gameId: number;
   weAreHome: boolean;
   innings: number;
+  /** Our batting order, so the engine knows who is up and who is on base. */
+  ourOrder?: number[];
   /** Pause polling when the scorekeeper isn't on screen. */
   active?: boolean;
 }): LiveScoring {
-  const { gameId, weAreHome, innings, active = true } = opts;
+  const { gameId, weAreHome, innings, ourOrder, active = true } = opts;
   // Confirmed events from the server, plus local ones not yet acknowledged.
   const [confirmed, setConfirmed] = useState<GameEvent[]>([]);
   const [local, setLocal] = useState<GameEvent[]>([]);
@@ -149,7 +151,7 @@ export function useLiveScoring(opts: {
   );
 
   const all = [...confirmed, ...local];
-  const state = replay(all, { weAreHome, innings });
+  const state = replay(all, { weAreHome, innings, ourOrder });
 
   const undoLast = useCallback(() => {
     // Prefer the newest local tap (nothing has seen it yet); otherwise
