@@ -125,7 +125,11 @@ try {
     process.exitCode = 1;
   }
 } catch (err) {
+  // Drizzle wraps driver failures: its message is just the SQL, and the
+  // real reason (bad credentials, TLS, missing table) sits in `cause`.
   console.error(err instanceof Error ? err.message : err);
+  const cause = err instanceof Error ? err.cause : null;
+  if (cause instanceof Error) console.error(`cause: ${cause.message}`);
   process.exitCode = 1;
 } finally {
   await pool.end();

@@ -191,6 +191,9 @@ importers:
       '@workspace/integrations-openai-ai-server':
         specifier: workspace:*
         version: link:../../lib/integrations-openai-ai-server
+      '@workspace/scoring':
+        specifier: workspace:*
+        version: link:../../lib/scoring
       '@workspace/sport-profiles':
         specifier: workspace:*
         version: link:../../lib/sport-profiles
@@ -674,6 +677,8 @@ importers:
       '@types/node':
         specifier: 'catalog:'
         version: 25.3.5
+
+  lib/scoring: {}
 
   lib/sport-profiles: {}
 

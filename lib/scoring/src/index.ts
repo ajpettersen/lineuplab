@@ -1,0 +1,177 @@
+/**
+ * Live scoring as an append-only event log.
+ *
+ * Nothing stores "the score". Every pitch, play and substitution is an
+ * event; score, outs, bases, counts and pitch counts come from replaying
+ * them (see `replay`). That shape buys three things this app needs:
+ *   - undo is deleting the last event, not unwinding derived state;
+ *   - two devices scoring the same game merge by appending, and a late
+ *     arrival from a phone that was offline sorts into place by `seq`;
+ *   - a rules bug can be fixed and old games recomputed, instead of
+ *     leaving wrong scores frozen in the database.
+ *
+ * Scope: we track OUR batters by id. Opponent batters stay anonymous —
+ * we don't have their roster, and a coach can't type one in mid-game.
+ * While we're in the field we still record pitches, outs and runs, which
+ * is everything Arm Watch and the box score need.
+ */
+
+export type Half = "top" | "bottom";
+
+/** What the umpire signalled. "in_play" is always followed by a `play` event. */
+export type PitchCall = "ball" | "called_strike" | "swinging_strike" | "foul" | "in_play" | "hit_by_pitch";
+
+/** How an at-bat ended. Batter-reaching outcomes carry `bases`. */
+export type PlayResult =
+  | "single" | "double" | "triple" | "home_run"
+  | "walk" | "hit_by_pitch" | "strikeout"
+  | "field_out" | "fielders_choice" | "error" | "sacrifice";
+
+export type GameEvent =
+  /** Monotonic per game; assigned by the server on append. */
+  { seq: number } & (
+    | { type: "pitch"; call: PitchCall; pitcherId: number | null }
+    | {
+        type: "play";
+        result: PlayResult;
+        /** Our batter, or null while the opponent is batting. */
+        batterId: number | null;
+        /** Runs that scored on this play, including the batter's own. */
+        runs: number;
+        outs: number;
+        /** Bases occupied after the play: [first, second, third]. */
+        bases: [boolean, boolean, boolean];
+      }
+    | { type: "position"; playerId: number; position: string; inning: number }
+    | { type: "inning_end" }
+    | { type: "undo"; targetSeq: number }
+  );
+
+export type ScoringState = {
+  inning: number;
+  half: Half;
+  outs: number;
+  balls: number;
+  strikes: number;
+  bases: [boolean, boolean, boolean];
+  /** Runs per inning, index 0 = 1st. */
+  ourRuns: number[];
+  theirRuns: number[];
+  ourScore: number;
+  theirScore: number;
+  pitchesByPlayer: Record<number, number>;
+  /** Position each player is playing right now, from `position` events. */
+  positions: Record<number, string>;
+  complete: boolean;
+};
+
+export function emptyState(): ScoringState {
+  return {
+    inning: 1,
+    half: "top",
+    outs: 0,
+    balls: 0,
+    strikes: 0,
+    bases: [false, false, false],
+    ourRuns: [],
+    theirRuns: [],
+    ourScore: 0,
+    theirScore: 0,
+    pitchesByPlayer: {},
+    positions: {},
+    complete: false,
+  };
+}
+
+/** True when OUR team is batting. Home team bats in the bottom half. */
+export function weAreBatting(state: ScoringState, weAreHome: boolean): boolean {
+  return weAreHome ? state.half === "bottom" : state.half === "top";
+}
+
+function addRuns(state: ScoringState, weAreHome: boolean, runs: number): void {
+  if (runs <= 0) return;
+  const batting = weAreBatting(state, weAreHome);
+  const table = batting ? state.ourRuns : state.theirRuns;
+  const idx = state.inning - 1;
+  while (table.length <= idx) table.push(0);
+  table[idx]! += runs;
+  if (batting) state.ourScore += runs;
+  else state.theirScore += runs;
+}
+
+/** Three outs ends the half-inning; a bottom half rolls to the next inning. */
+function endHalfInning(state: ScoringState, innings: number): void {
+  state.outs = 0;
+  state.balls = 0;
+  state.strikes = 0;
+  state.bases = [false, false, false];
+  if (state.half === "top") {
+    state.half = "bottom";
+    return;
+  }
+  state.half = "top";
+  state.inning += 1;
+  if (state.inning > innings) state.complete = true;
+}
+
+function applyPitch(state: ScoringState, call: PitchCall, pitcherId: number | null): void {
+  if (pitcherId != null) {
+    state.pitchesByPlayer[pitcherId] = (state.pitchesByPlayer[pitcherId] ?? 0) + 1;
+  }
+  switch (call) {
+    case "ball":
+      state.balls += 1;
+      break;
+    case "called_strike":
+    case "swinging_strike":
+      state.strikes += 1;
+      break;
+    case "foul":
+      // A foul can't be strike three — the long-standing rule every
+      // scorekeeper notices immediately if you get it wrong.
+      if (state.strikes < 2) state.strikes += 1;
+      break;
+    case "in_play":
+    case "hit_by_pitch":
+      break;
+  }
+}
+
+/**
+ * Fold events into state. `innings` is the game's scheduled length, used
+ * only to decide when a bottom half ends the game.
+ */
+export function replay(events: GameEvent[], opts: { weAreHome: boolean; innings: number }): ScoringState {
+  const state = emptyState();
+  // An undo event tombstones one earlier event; drop both before folding
+  // so replay never has to reason about order-of-undo.
+  const undone = new Set<number>();
+  for (const e of events) if (e.type === "undo") undone.add(e.targetSeq);
+  const live = events
+    .filter((e) => e.type !== "undo" && !undone.has(e.seq))
+    .sort((a, b) => a.seq - b.seq);
+
+  for (const e of live) {
+    switch (e.type) {
+      case "pitch":
+        applyPitch(state, e.call, e.pitcherId);
+        break;
+      case "play": {
+        addRuns(state, opts.weAreHome, e.runs);
+        state.bases = [...e.bases] as [boolean, boolean, boolean];
+        state.balls = 0;
+        state.strikes = 0;
+        state.outs += e.outs;
+        if (state.outs >= 3) endHalfInning(state, opts.innings);
+        break;
+      }
+      case "position":
+        state.positions[e.playerId] = e.position;
+        break;
+      case "inning_end":
+        endHalfInning(state, opts.innings);
+        break;
+    }
+  }
+  return state;
+}

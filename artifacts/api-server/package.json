@@ -10,6 +10,7 @@
     "typecheck": "tsc -p tsconfig.json --noEmit",
     "test:passwords": "node ./test/run-test.mjs passwords.test.ts",
     "test:pool-play-cap": "DATABASE_URL=${DATABASE_URL:-postgres://unused@localhost/none} node ./test/run-test.mjs pool-play-cap.test.ts",
+    "test:scoring": "node ./test/run-test.mjs scoring.test.ts",
     "auth": "node ./scripts/run-auth-cli.mjs"
   },
   "dependencies": {
@@ -28,7 +29,8 @@
     "pino": "^9",
     "pino-http": "^10",
     "web-push": "^3.6.7",
-    "zod": "catalog:"
+    "zod": "catalog:",
+    "@workspace/scoring": "workspace:*"
   },
   "devDependencies": {
     "@types/cookie-parser": "^1.4.10",
