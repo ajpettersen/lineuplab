@@ -27,6 +27,10 @@ const RUNNER_ACTIONS: Array<{ action: RunnerAction; label: string; toHome?: bool
 
 const BASE_LABELS = ["1st", "2nd", "3rd"];
 
+/** Outline buttons need re-tinting to sit on the scorekeeper's dark shell. */
+const DARK_BUTTON =
+  "border-white/15 bg-white/5 text-white hover:bg-white/10 hover:text-white font-broadcast uppercase tracking-wider text-[11px]";
+
 export function ScoringControls({
   state,
   players,
@@ -64,13 +68,13 @@ export function ScoringControls({
   return (
     <>
       <div className="mt-4 flex flex-wrap gap-2">
-        <Button variant="outline" size="sm" disabled={disabled || occupied.length === 0} onClick={() => setRunnerOpen(true)} data-testid="button-runner-move">
+        <Button variant="outline" size="sm" className={DARK_BUTTON} disabled={disabled || occupied.length === 0} onClick={() => setRunnerOpen(true)} data-testid="button-runner-move">
           Runner moved
         </Button>
-        <Button variant="outline" size="sm" disabled={disabled} onClick={() => setSubOpen(true)} data-testid="button-substitution">
+        <Button variant="outline" size="sm" className={DARK_BUTTON} disabled={disabled} onClick={() => setSubOpen(true)} data-testid="button-substitution">
           Substitution
         </Button>
-        <Button variant="outline" size="sm" disabled={disabled} onClick={() => setPitcherOpen(true)} data-testid="button-pitching-change">
+        <Button variant="outline" size="sm" className={DARK_BUTTON} disabled={disabled} onClick={() => setPitcherOpen(true)} data-testid="button-pitching-change">
           Pitching change
         </Button>
       </div>

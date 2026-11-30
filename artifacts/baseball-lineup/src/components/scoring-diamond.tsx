@@ -43,9 +43,14 @@ export function ScoringDiamond({
   atBat: number | null;
 }) {
   return (
-    <div className="relative mx-auto aspect-square w-full max-w-sm rounded-xl bg-[hsl(140,30%,22%)]">
+    <div className="relative mx-auto aspect-square w-full max-w-sm overflow-hidden rounded-lg bg-[radial-gradient(ellipse_at_50%_85%,#1d4428_0%,#15311d_60%,#102417_100%)]">
+      {/* Mown stripes, faint — enough to read as a field, not a texture. */}
+      <div
+        className="absolute inset-0 opacity-[0.12]"
+        style={{ backgroundImage: "repeating-linear-gradient(90deg, transparent 0 22px, #fff 22px 44px)" }}
+      />
       {/* Infield dirt, just enough shape to read as a diamond. */}
-      <div className="absolute left-1/2 top-[52%] h-[46%] w-[46%] -translate-x-1/2 -translate-y-1/2 rotate-45 rounded-sm bg-[hsl(28,35%,45%)]/70" />
+      <div className="absolute left-1/2 top-[52%] h-[48%] w-[48%] -translate-x-1/2 -translate-y-1/2 rotate-45 rounded-sm bg-[#8a5a36]/75" />
 
       {SPOTS.filter((s) => positions[s.pos] != null).map((s) => (
         <span
@@ -53,7 +58,7 @@ export function ScoringDiamond({
           className="absolute -translate-x-1/2 -translate-y-1/2 text-center"
           style={{ left: `${s.left}%`, top: `${s.top}%` }}
         >
-          <span className="block rounded bg-black/45 px-1.5 py-0.5 text-[10px] font-semibold uppercase tracking-wide text-white/70">
+          <span className="block rounded bg-black/55 px-1.5 py-0.5 font-broadcast text-[10px] uppercase tracking-wider text-accent">
             {s.pos}
           </span>
           <span className="mt-0.5 block max-w-[5.5rem] truncate text-[11px] font-medium text-white drop-shadow">
@@ -72,11 +77,11 @@ export function ScoringDiamond({
             style={{ left: `${b.left}%`, top: `${b.top}%` }}
           >
             <span
-              className={`mx-auto block h-4 w-4 rotate-45 rounded-[2px] ${occupied ? "bg-amber-400" : "bg-white/35"}`}
+              className={`mx-auto block h-4 w-4 rotate-45 rounded-[2px] ${occupied ? "bg-accent shadow-[0_0_10px_rgba(251,191,36,0.6)]" : "bg-white/35"}`}
               aria-label={occupied ? `Runner on ${b.label}` : `${b.label} empty`}
             />
             {occupied && (
-              <span className="mt-1 block max-w-[5.5rem] truncate text-[11px] font-semibold text-amber-200 drop-shadow">
+              <span className="mt-1 block max-w-[5.5rem] truncate text-[11px] font-semibold text-accent drop-shadow">
                 {typeof runner === "number" ? nameOf(runner) : "Runner"}
               </span>
             )}
@@ -85,8 +90,8 @@ export function ScoringDiamond({
       })}
 
       {atBat != null && (
-        <span className="absolute bottom-2 left-1/2 -translate-x-1/2 rounded-full bg-black/55 px-3 py-1 text-xs text-white">
-          At bat: <span className="font-semibold">{nameOf(atBat)}</span>
+        <span className="absolute bottom-2 left-1/2 -translate-x-1/2 rounded-full border border-accent/30 bg-black/65 px-3 py-1 font-broadcast text-[11px] uppercase tracking-wider text-white/70">
+          At bat <span className="ml-1 font-bold text-accent">{nameOf(atBat)}</span>
         </span>
       )}
     </div>

@@ -72,9 +72,9 @@ export function WatchLinkPanel({ gameId, initialToken, initialStreamUrl }: {
   };
 
   return (
-    <div className="mt-8 rounded-lg border p-4">
-      <div className="flex items-center gap-2 text-sm font-semibold">
-        <Radio className="h-4 w-4 text-primary" />
+    <div className="mt-8 rounded-xl border border-white/10 bg-white/[0.04] p-4">
+      <div className="flex items-center gap-2 font-broadcast text-[11px] uppercase tracking-[0.18em] text-accent">
+        <Radio className="h-4 w-4" />
         Share this game
       </div>
 
@@ -88,7 +88,7 @@ export function WatchLinkPanel({ gameId, initialToken, initialStreamUrl }: {
             placeholder="YouTube or Facebook Live link"
             data-testid="input-stream-url"
           />
-          <p className="text-xs text-muted-foreground">
+          <p className="text-xs text-white/40">
             Start the stream from your phone as usual, then paste its link here. We show the video with the
             live score underneath.
           </p>
@@ -113,7 +113,7 @@ export function WatchLinkPanel({ gameId, initialToken, initialStreamUrl }: {
                 <Copy className="h-4 w-4" />
               </Button>
             </div>
-            <p className="text-xs text-muted-foreground">
+            <p className="text-xs text-white/40">
               For a score burned into the video, point OBS at{" "}
               <span className="font-mono">{shareUrl}?overlay=1</span> as a browser source.
             </p>
@@ -134,7 +134,7 @@ export function WatchLinkPanel({ gameId, initialToken, initialStreamUrl }: {
           </Button>
         )}
 
-        <p className="text-xs text-muted-foreground">
+        <p className="text-xs text-white/40">
           Player names stay hidden on the public page — the pitcher shows as a number. Turning sharing off
           kills the old link immediately.
         </p>
