@@ -406,6 +406,44 @@ export function replay(
   const say = (seq: number, ours: boolean, text: string) => {
     state.playByPlay.push({ seq, inning: state.inning, half: state.half, ours, text });
   };
+  /**
+   * Finish a plate appearance: move the runners, score the runs, take the
+   * outs, clear the count, announce it and move the order on. Shared by
+   * tapped outcomes and the ones the count reaches on its own.
+   */
+  const completePlateAppearance = (
+    seq: number,
+    result: PlayResult,
+    batterId: number | null | undefined,
+    override?: { bases: Bases; runs: number; outs?: number },
+  ) => {
+    const ourTurn = weAreBatting(state, opts.weAreHome);
+    const batter = ourTurn
+      ? batterId ?? state.order[state.atBatIndex % Math.max(state.order.length, 1)] ?? null
+      : null;
+    const worked = advanceRunners(state.runners, result, batter);
+    const runs = override?.runs ?? worked.runs;
+    const outs = override?.outs ?? worked.outs;
+    addRuns(state, opts.weAreHome, runs);
+    if (override?.bases) {
+      state.runners = override.bases.map((on, i) =>
+        on ? (worked.runners[i] !== undefined ? worked.runners[i] : null) : undefined,
+      ) as RunnerBases;
+    } else {
+      state.runners = worked.runners;
+    }
+    state.bases = state.runners.map((r) => r !== undefined) as Bases;
+    state.balls = 0;
+    state.strikes = 0;
+    state.outs += outs;
+    const who = typeof batter === "number" ? naming(batter) : "The batter";
+    say(seq, ourTurn, `${who} ${RESULT_WORDS[result]}.${describeRuns(runs)}`);
+    if (ourTurn && state.order.length > 0) {
+      state.atBatIndex = (state.atBatIndex + 1) % state.order.length;
+    }
+    if (state.outs >= 3) endHalfInning(state, opts.innings);
+  };
+
   // An undo event tombstones one earlier event; drop both before folding
   // so replay never has to reason about order-of-undo.
   const undone = new Set<number>();
@@ -416,36 +454,18 @@ export function replay(
 
   for (const e of live) {
     switch (e.type) {
-      case "pitch":
+      case "pitch": {
         applyPitch(state, e.call, e.pitcherId);
+        // The count finishing the at-bat is a rule, not something anyone
+        // should have to tap: three strikes is an out and four balls is a
+        // walk whether or not the scorekeeper notices.
+        if (e.call === "hit_by_pitch") completePlateAppearance(e.seq, "hit_by_pitch", null);
+        else if (state.strikes >= 3) completePlateAppearance(e.seq, "strikeout", null);
+        else if (state.balls >= 4) completePlateAppearance(e.seq, "walk", null);
         break;
+      }
       case "play": {
-        const order = state.order;
-        const ourTurn = weAreBatting(state, opts.weAreHome);
-        // The event's own batter wins (it's what was recorded at the
-        // time); otherwise take whoever the order says is due up.
-        const batter = ourTurn ? e.batterId ?? order[state.atBatIndex % Math.max(order.length, 1)] ?? null : null;
-        const worked = advanceRunners(state.runners, e.result, batter);
-        const runs = e.override?.runs ?? worked.runs;
-        const outs = e.override?.outs ?? worked.outs;
-        addRuns(state, opts.weAreHome, runs);
-        if (e.override?.bases) {
-          // A correction says WHERE runners are, not who they are; keep
-          // identities for bases that stayed occupied.
-          state.runners = e.override.bases.map((on, i) =>
-            on ? (worked.runners[i] !== undefined ? worked.runners[i] : null) : undefined,
-          ) as RunnerBases;
-        } else {
-          state.runners = worked.runners;
-        }
-        state.bases = state.runners.map((r) => r !== undefined) as Bases;
-        state.balls = 0;
-        state.strikes = 0;
-        state.outs += outs;
-        const who = typeof batter === "number" ? naming(batter) : "The batter";
-        say(e.seq, ourTurn, `${who} ${RESULT_WORDS[e.result]}.${describeRuns(runs)}`);
-        if (ourTurn && state.order.length > 0) state.atBatIndex = (state.atBatIndex + 1) % state.order.length;
-        if (state.outs >= 3) endHalfInning(state, opts.innings);
+        completePlateAppearance(e.seq, e.result, e.batterId, e.override);
         break;
       }
       case "runner": {

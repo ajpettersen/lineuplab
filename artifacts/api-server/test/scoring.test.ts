@@ -248,4 +248,37 @@ assert.equal(s.problems[0]?.reason, 'unknown event "gibberish"', "so is an unrec
 s = replay([pitch("ball")], AWAY);
 assert.deepEqual(s.problems, [], "normal play reports nothing");
 
+// ── the count knows the rules ─────────────────────────────────────────
+s = replay([pitch("called_strike"), pitch("swinging_strike"), pitch("called_strike")], broadcast);
+assert.equal(s.outs, 1, "three strikes is an out without anyone tapping Strikeout");
+assert.equal(s.strikes, 0, "and the count resets for the next batter");
+assert.equal(s.atBat, 22, "the order moves on");
+assert.ok(s.playByPlay.some((l) => l.text.includes("strikes out")), "the strikeout is announced");
+
+// Fouls can't run the count past two strikes, however many there are.
+s = replay([pitch("called_strike"), pitch("called_strike"), ...Array.from({ length: 8 }, () => pitch("foul"))], broadcast);
+assert.equal(s.strikes, 2, "eight fouls with two strikes is still two strikes");
+assert.equal(s.outs, 0, "and nobody is out");
+
+s = replay([pitch("ball"), pitch("ball"), pitch("ball"), pitch("ball")], broadcast);
+assert.equal(s.balls, 0, "four balls clears the count");
+assert.deepEqual(s.runners, [11, undefined, undefined], "and puts the batter on first");
+assert.ok(s.playByPlay.some((l) => l.text.includes("walks")), "the walk is announced");
+
+s = replay([pitch("hit_by_pitch")], broadcast);
+assert.deepEqual(s.runners, [11, undefined, undefined], "hit by pitch puts the batter on");
+
+// A strikeout for the third out ends the half, from pitches alone.
+s = replay([
+  play({}), play({}),
+  pitch("called_strike"), pitch("called_strike"), pitch("swinging_strike"),
+], broadcast);
+assert.equal(s.half, "bottom", "the strikeout was the third out");
+assert.equal(s.outs, 0, "outs reset for the new half");
+
+// The count can't outlive the at-bat: a new batter starts 0-0.
+s = replay([pitch("ball"), pitch("called_strike"), play({ result: "single" }), pitch("ball")], broadcast);
+assert.equal(s.balls, 1, "one ball on the new batter");
+assert.equal(s.strikes, 0, "no strikes carried over");
+
 console.log("scoring: all assertions passed");

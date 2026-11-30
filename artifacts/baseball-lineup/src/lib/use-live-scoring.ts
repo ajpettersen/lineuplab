@@ -44,6 +44,11 @@ function saveQueue(gameId: number, queue: PendingEvent[]): void {
   }
 }
 
+/** Provisional events carry the id we generated; confirmed ones may not. */
+function clientIdOf(event: GameEvent): string {
+  return (event as unknown as { clientEventId?: string }).clientEventId ?? "";
+}
+
 function newClientEventId(): string {
   return `${deviceId()}_${Date.now().toString(36)}_${Math.random().toString(36).slice(2, 8)}`;
 }
@@ -78,6 +83,8 @@ export function useLiveScoring(opts: {
   const [syncError, setSyncError] = useState<string | null>(null);
   const [loaded, setLoaded] = useState(false);
   const lastSeq = useRef(0);
+  /** The latest local events, readable inside async work without stale closures. */
+  const localRef = useRef<GameEvent[]>([]);
   const queue = useRef<PendingEvent[]>(loadQueue(gameId));
   const draining = useRef(false);
   // Local taps replay after every confirmed event, so they're numbered
@@ -106,13 +113,28 @@ export function useLiveScoring(opts: {
           break; // Keep the queue; try again on the next tick.
         }
         setSyncError(null);
+        const body = (await r.json().catch(() => null)) as
+          | { appended?: Array<{ clientEventId: string; seq: number }> }
+          | null;
         queue.current = queue.current.slice(batch.length);
         saveQueue(gameId, queue.current);
         setPending(queue.current.length);
-        // The server now owns these; drop our provisional copies and let
-        // the next poll bring them back with real sequence numbers.
+        // Promote the provisional copies to confirmed using the sequence
+        // numbers the server just assigned, rather than deleting them and
+        // waiting for the next poll — that gap made the screen jump
+        // backwards for up to a poll interval after every tap.
+        const assigned = new Map((body?.appended ?? []).map((a) => [a.clientEventId, a.seq]));
         const sent = new Set(batch.map((b) => b.clientEventId));
-        setLocal((cur) => cur.filter((e) => !sent.has((e as unknown as { clientEventId: string }).clientEventId)));
+        setLocal((cur) => cur.filter((e) => !sent.has(clientIdOf(e))));
+        setConfirmed((cur) => {
+          const have = new Set(cur.map((e) => e.seq));
+          const promoted = localRef.current
+            .filter((e) => sent.has(clientIdOf(e)))
+            .map((e) => ({ ...e, seq: assigned.get(clientIdOf(e)) ?? e.seq }))
+            .filter((e) => !have.has(e.seq));
+          return promoted.length > 0 ? [...cur, ...promoted] : cur;
+        });
+        for (const seq of assigned.values()) lastSeq.current = Math.max(lastSeq.current, seq);
       }
     } catch (err) {
       // Offline is the common case and not worth shouting about, but a
@@ -134,7 +156,11 @@ export function useLiveScoring(opts: {
         if (r.ok) {
           const body = (await r.json()) as { events: GameEvent[] };
           if (body.events.length > 0) {
-            setConfirmed((cur) => [...cur, ...body.events]);
+            setConfirmed((cur) => {
+              const have = new Set(cur.map((e) => e.seq));
+              const fresh = body.events.filter((e) => !have.has(e.seq));
+              return fresh.length > 0 ? [...cur, ...fresh] : cur;
+            });
             lastSeq.current = Math.max(lastSeq.current, ...body.events.map((e) => e.seq));
           }
         }
@@ -165,6 +191,7 @@ export function useLiveScoring(opts: {
     [drain, gameId],
   );
 
+  localRef.current = local;
   const all = [...confirmed, ...local];
   const state = replay(all, { weAreHome, innings, ourOrder });
 
