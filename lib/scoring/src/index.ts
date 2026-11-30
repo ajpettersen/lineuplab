@@ -47,6 +47,14 @@ export type GameEvent =
     | { type: "undo"; targetSeq: number }
   );
 
+/**
+ * An event before the server assigns its `seq`. Written distributively so
+ * each member of the union keeps its own fields — a plain
+ * `Omit<GameEvent, "seq">` would collapse to the keys they all share.
+ */
+type DistributiveOmit<T, K extends PropertyKey> = T extends unknown ? Omit<T, K> : never;
+export type GameEventInput = DistributiveOmit<GameEvent, "seq">;
+
 export type ScoringState = {
   inning: number;
   half: Half;

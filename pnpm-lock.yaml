@@ -279,6 +279,9 @@ importers:
       '@types/canvas-confetti':
         specifier: ^1.9.0
         version: 1.9.0
+      '@workspace/scoring':
+        specifier: workspace:*
+        version: link:../../lib/scoring
       canvas-confetti:
         specifier: ^1.9.4
         version: 1.9.4

@@ -60,6 +60,7 @@ const TournamentDetail = lazy(() => import("@/pages/tournament-detail"));
 const Practices = lazy(() => import("@/pages/practices"));
 const PracticeDetail = lazy(() => import("@/pages/practice-detail"));
 const FieldDisplay = lazy(() => import("@/pages/game-display"));
+const Scorekeeper = lazy(() => import("@/pages/scorekeeper"));
 const Stats = lazy(() => import("@/pages/stats"));
 const SeasonStats = lazy(() => import("@/pages/season-stats"));
 const ArmWatch = lazy(() => import("@/pages/arm-watch"));
@@ -483,6 +484,9 @@ function AppRoutes() {
            * sign-in (it's wrapped by the surrounding Show).
            */}
           <Route path="/games/:id/display" component={FieldDisplay} />
+          {/* Pitch-by-pitch scorekeeping — the book-keeper's screen, deliberately
+              separate from the fence display. */}
+          <Route path="/games/:id/score" component={Scorekeeper} />
           {/* Onboarding wizard renders WITHOUT the app shell (its own
               focused layout) until the head coach completes setup. */}
           <Route path="/welcome" component={Onboarding} />
