@@ -171,4 +171,67 @@ assert.deepEqual(
   "a sacrifice fly scores the runner from third, by name",
 );
 
+// ── the broadcast parts ───────────────────────────────────────────────
+const NAMES: Record<number, string> = { 11: "Holden", 22: "Walter", 33: "Mav", 44: "Eli", 55: "Sully" };
+const broadcast = { weAreHome: false, innings: 6, ourOrder: ORDER, nameOf: (id: number) => NAMES[id] ?? `#${id}` };
+const lines = (st: ReturnType<typeof replay>) => st.playByPlay.map((l) => l.text);
+
+// A stolen base moves the runner without ending the at-bat.
+s = replay([
+  play({ result: "single" }),
+  { seq: ++seq, type: "runner", action: "steal", from: 1, to: 2 } as GameEvent,
+], broadcast);
+assert.deepEqual(s.runners, [undefined, 11, undefined], "the runner is on second");
+assert.equal(s.atBat, 22, "the steal didn't move the order on");
+assert.deepEqual(lines(s), ["Holden singles.", "Holden steals to second."], "play-by-play reads like a broadcast");
+
+// Caught stealing is an out, and the third one ends the half.
+s = replay([
+  play({}),
+  play({ result: "single" }),
+  { seq: ++seq, type: "runner", action: "caught_stealing", from: 1, to: 2 } as GameEvent,
+  play({}),
+], broadcast);
+assert.equal(s.half, "bottom", "caught stealing counted toward the three outs");
+
+// A runner scoring on a wild pitch.
+s = replay([
+  play({ result: "triple" }),
+  { seq: ++seq, type: "runner", action: "wild_pitch", from: 3, to: 4 } as GameEvent,
+], broadcast);
+assert.equal(s.ourScore, 1, "the run counts");
+assert.deepEqual(s.runners, [undefined, undefined, undefined], "third is empty again");
+assert.ok(lines(s)[1]?.includes("scores"), `expected a scoring line, got ${lines(s)[1]}`);
+
+// A pinch hitter takes the same spot in the order.
+s = replay([
+  { seq: ++seq, type: "sub", playerIn: 55, playerOut: 22, position: "LF", batting: 2 } as GameEvent,
+  play({ result: "single" }),
+  play({ result: "single" }),
+], broadcast);
+assert.deepEqual(s.order, [11, 55, 33, 44], "the substitute inherits the slot");
+assert.deepEqual(s.runners, [55, 11, undefined], "and bats in it");
+assert.deepEqual(s.substituted, [22], "the player who came out is recorded");
+assert.equal(s.positions[55], "LF", "and the replacement's position is known");
+assert.ok(lines(s)[0] === "Sully comes in for Walter at LF.", `got ${lines(s)[0]}`);
+
+// A pitching change.
+s = replay([{ seq: ++seq, type: "pitcher_change", playerId: 44 } as GameEvent], broadcast);
+assert.equal(s.pitcherId, 44, "the new pitcher is current");
+assert.equal(s.positions[44], "P", "and is on the mound");
+assert.deepEqual(lines(s), ["Eli takes the mound."], "announced");
+
+// Outcomes a viewer would otherwise not understand.
+assert.deepEqual(advance([false, false, false], "intentional_walk").bases, [true, false, false], "an intentional walk puts the batter on");
+// 6-4-3: the runner is forced at second and the batter is out at first.
+assert.deepEqual(advance([true, false, false], "double_play"), { bases: [false, false, false], runs: 0, outs: 2 }, "a double play clears the runner and the batter");
+assert.deepEqual(advance([true, false, false], "infield_fly"), { bases: [true, false, false], runs: 0, outs: 1 }, "infield fly: batter out, runner holds");
+assert.deepEqual(advance([true, false, false], "dropped_third_strike").bases, [true, true, false], "dropped third strike: batter reaches, runner forced");
+
+// Every play line carries the inning it happened in, for a scrolling feed.
+s = replay([play({}), play({}), play({}), play({ result: "single" })], broadcast);
+const last = s.playByPlay[s.playByPlay.length - 1]!;
+assert.equal(last.half, "bottom", "their half is labelled");
+assert.equal(last.ours, false, "and marked as not ours");
+
 console.log("scoring: all assertions passed");

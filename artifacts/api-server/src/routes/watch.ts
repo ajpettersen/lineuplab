@@ -122,8 +122,32 @@ router.get("/watch/:token", async (req, res): Promise<void> => {
     .where(eq(gameEventsTable.gameId, game.id))
     .orderBy(asc(gameEventsTable.seq));
   const events = rows.map((r) => ({ seq: r.seq, ...(r.payload as object) })) as GameEvent[];
+
+  // Roster for the batting order and the play-by-play. When the coach
+  // hasn't allowed names, players are announced by number instead.
+  const roster = await db
+    .select({ id: playersTable.id, name: playersTable.name, number: playersTable.number })
+    .from(playersTable)
+    .where(and(eq(playersTable.userId, game.userId), isNull(playersTable.deletedAt)));
+  const nameOf = (playerId: number): string => {
+    const player = roster.find((r) => r.id === playerId);
+    if (!player) return "A player";
+    if (game.showNames) return player.name;
+    return player.number != null ? `#${player.number}` : "A player";
+  };
+
+  const order = (
+    await db
+      .select({ playerId: lineupEntriesTable.playerId, battingOrder: lineupEntriesTable.battingOrder })
+      .from(lineupEntriesTable)
+      .where(and(eq(lineupEntriesTable.gameId, game.id), eq(lineupEntriesTable.inning, 1)))
+  )
+    .filter((e) => e.battingOrder != null)
+    .sort((a, b) => (a.battingOrder ?? 0) - (b.battingOrder ?? 0))
+    .map((e) => e.playerId);
+
   // Home/away isn't recorded yet; see the note on the scorekeeper page.
-  const state = replay(events, { weAreHome: true, innings: game.innings });
+  const state = replay(events, { weAreHome: true, innings: game.innings, ourOrder: order, nameOf });
 
   // Scored games win over the stored totals, which only get filled in
   // afterwards; a game nobody scored still shows its final score.
@@ -190,6 +214,19 @@ router.get("/watch/:token", async (req, res): Promise<void> => {
     pitcher,
     // This pitcher's own count, not the game's total.
     pitchCount: pitcherId != null ? state.pitchesByPlayer[pitcherId] ?? 0 : null,
+    atBat: state.atBat != null ? nameOf(state.atBat) : null,
+    // Newest first so a viewer joining late reads the latest play at the
+    // top; capped so a long game doesn't balloon the response.
+    playByPlay: state.playByPlay
+      .slice(-40)
+      .reverse()
+      .map((line) => ({
+        seq: line.seq,
+        inning: line.inning,
+        half: line.half,
+        ours: line.ours,
+        text: line.text,
+      })),
     streamUrl: game.streamUrl,
     streamDelaySeconds: game.streamDelaySeconds,
   });

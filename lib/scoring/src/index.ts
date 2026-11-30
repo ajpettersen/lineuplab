@@ -24,8 +24,14 @@ export type PitchCall = "ball" | "called_strike" | "swinging_strike" | "foul" | 
 /** How an at-bat ended. Batter-reaching outcomes carry `bases`. */
 export type PlayResult =
   | "single" | "double" | "triple" | "home_run"
-  | "walk" | "hit_by_pitch" | "strikeout"
-  | "field_out" | "fielders_choice" | "error" | "sacrifice";
+  | "walk" | "intentional_walk" | "hit_by_pitch" | "strikeout" | "dropped_third_strike"
+  | "field_out" | "fielders_choice" | "error" | "sacrifice"
+  | "infield_fly" | "double_play" | "interference";
+
+/** Ways a runner moves without the batter putting the ball in play. */
+export type RunnerAction =
+  | "steal" | "caught_stealing" | "pickoff"
+  | "wild_pitch" | "passed_ball" | "balk" | "advance";
 
 export type GameEvent =
   /** Monotonic per game; assigned by the server on append. */
@@ -46,6 +52,18 @@ export type GameEvent =
         override?: { bases: [boolean, boolean, boolean]; runs: number; outs?: number };
       }
     | { type: "position"; playerId: number; position: string; inning: number }
+    /**
+     * A runner moving on their own. `from`/`to` are bases 1-3, with 4 for
+     * home. Separate from `play` because the batter's turn continues: a
+     * steal mid-count mustn't reset the count or move the order on.
+     */
+    | { type: "runner"; action: RunnerAction; from: 1 | 2 | 3; to: 1 | 2 | 3 | 4 }
+    /**
+     * A substitution. `batting` is the order slot being taken over, so a
+     * pinch hitter inherits the spot rather than being added to the end.
+     */
+    | { type: "sub"; playerIn: number; playerOut: number | null; position: string | null; batting: number | null }
+    | { type: "pitcher_change"; playerId: number }
     | { type: "inning_end" }
     | { type: "undo"; targetSeq: number }
   );
@@ -65,6 +83,14 @@ export type ScoringState = {
   balls: number;
   strikes: number;
   bases: [boolean, boolean, boolean];
+  /** Who is pitching, when a change has been recorded. */
+  pitcherId: number | null;
+  /** Our batting order with substitutions applied. */
+  order: number[];
+  /** Player ids no longer in the game. */
+  substituted: number[];
+  /** The game in words, newest last — what a viewer reads. */
+  playByPlay: PlayLine[];
   /** Who is on each base, when we know (our batters). */
   runners: RunnerBases;
   /** Index into the batting order we were given; only moves when we bat. */
@@ -99,12 +125,45 @@ const BATTER_BASE: Partial<Record<PlayResult, number>> = {
   triple: 3,
   home_run: 4,
   walk: 1,
+  intentional_walk: 1,
   hit_by_pitch: 1,
   error: 1,
   fielders_choice: 1,
+  // The batter is out on strike three but reaches on the dropped ball.
+  dropped_third_strike: 1,
+  interference: 1,
 };
 
-const OUT_RESULTS = new Set<PlayResult>(["strikeout", "field_out", "sacrifice", "fielders_choice"]);
+const OUT_RESULTS = new Set<PlayResult>([
+  "strikeout",
+  "field_out",
+  "sacrifice",
+  "fielders_choice",
+  "infield_fly",
+]);
+
+/**
+ * Results where runners stay put. None of these put the batter on, which
+ * matters: a result that both holds runners AND gives the batter first
+ * would drop whoever was standing there.
+ */
+const RUNNERS_HOLD = new Set<PlayResult>(["strikeout", "field_out", "infield_fly"]);
+
+/**
+ * Results that push only runners with nowhere else to stand.
+ *
+ * Dropped third strike sits here because the batter reaching first forces
+ * a runner off it. The rule only allows the batter to run with first base
+ * empty or two outs — with a runner on first and fewer than two outs the
+ * batter is simply out, which a scorekeeper records as a strikeout.
+ */
+const FORCED_ONLY = new Set<PlayResult>([
+  "walk",
+  "intentional_walk",
+  "hit_by_pitch",
+  "dropped_third_strike",
+  "interference",
+]);
 
 /**
  * Work out the bases and runs from what the batter did.
@@ -122,8 +181,8 @@ export function advanceRunners(
   result: PlayResult,
   batter: Runner = null,
 ): { runners: RunnerBases; runs: number; outs: number; scored: Runner[] } {
-  const outs = OUT_RESULTS.has(result) ? 1 : 0;
-  if (result === "strikeout" || result === "field_out") {
+  const outs = result === "double_play" ? 2 : OUT_RESULTS.has(result) ? 1 : 0;
+  if (RUNNERS_HOLD.has(result) && BATTER_BASE[result] === undefined) {
     return { runners: [...runners] as RunnerBases, runs: 0, outs, scored: [] };
   }
 
@@ -136,7 +195,7 @@ export function advanceRunners(
   });
 
   let moved: Array<{ base: number; runner: Runner }>;
-  if (result === "walk" || result === "hit_by_pitch") {
+  if (FORCED_ONLY.has(result)) {
     // Only runners with nowhere to stay are forced along.
     moved = [];
     let forcedFrom = 1;
@@ -150,7 +209,7 @@ export function advanceRunners(
     }
   } else if (result === "sacrifice") {
     moved = occupied.map((r) => ({ base: r.base + 1, runner: r.runner }));
-  } else if (result === "fielders_choice") {
+  } else if (result === "fielders_choice" || result === "double_play") {
     // Lead runner retired; the rest hold.
     const lead = occupied.length > 0 ? Math.max(...occupied.map((r) => r.base)) : null;
     moved = occupied.filter((r) => r.base !== lead);
@@ -165,7 +224,7 @@ export function advanceRunners(
     else next[r.base - 1] = r.runner;
   }
   if (take >= 4) scored.push(batter); // the batter's own run on a home run
-  else if (take > 0) next[take - 1] = batter;
+  else if (take > 0 && result !== "double_play") next[take - 1] = batter;
 
   return { runners: next, runs: scored.length, outs, scored };
 }
@@ -177,8 +236,21 @@ export function advance(bases: Bases, result: PlayResult): { bases: Bases; runs:
   return { bases: out.runners.map((r) => r !== undefined) as Bases, runs: out.runs, outs: out.outs };
 }
 
+export type PlayLine = {
+  seq: number;
+  inning: number;
+  half: Half;
+  /** True when it was our team's doing — lets a UI colour our side. */
+  ours: boolean;
+  text: string;
+};
+
 export function emptyState(): ScoringState {
   return {
+    pitcherId: null,
+    order: [],
+    substituted: [],
+    playByPlay: [],
     inning: 1,
     half: "top",
     outs: 0,
@@ -253,6 +325,50 @@ function applyPitch(state: ScoringState, call: PitchCall, pitcherId: number | nu
   }
 }
 
+
+// ── saying what happened ──────────────────────────────────────────────
+
+const RESULT_WORDS: Record<PlayResult, string> = {
+  single: "singles",
+  double: "doubles",
+  triple: "triples",
+  home_run: "homers",
+  walk: "walks",
+  intentional_walk: "is intentionally walked",
+  hit_by_pitch: "is hit by the pitch",
+  strikeout: "strikes out",
+  dropped_third_strike: "reaches on a dropped third strike",
+  field_out: "is out",
+  fielders_choice: "reaches on a fielder's choice",
+  error: "reaches on an error",
+  sacrifice: "hits a sacrifice",
+  infield_fly: "is out on the infield fly rule",
+  double_play: "grounds into a double play",
+  interference: "reaches on interference",
+};
+
+const RUNNER_WORDS: Record<RunnerAction, string> = {
+  steal: "steals",
+  caught_stealing: "is caught stealing",
+  pickoff: "is picked off",
+  wild_pitch: "advances on a wild pitch",
+  passed_ball: "advances on a passed ball",
+  balk: "advances on a balk",
+  advance: "advances",
+};
+
+const BASE_WORDS = ["first", "second", "third", "home"];
+
+/** "scores" reads better than "advances to home". */
+function baseName(base: number): string {
+  return BASE_WORDS[Math.min(base, 4) - 1] ?? "home";
+}
+
+function describeRuns(runs: number): string {
+  if (runs <= 0) return "";
+  return runs === 1 ? " A run scores." : ` ${runs} runs score.`;
+}
+
 /**
  * Fold events into state. `innings` is the game's scheduled length, used
  * only to decide when a bottom half ends the game.
@@ -268,9 +384,18 @@ export function replay(
      * the lineup shouldn't rewrite the history of a game.
      */
     ourOrder?: number[];
+    /** Names for the play-by-play; ids are used when it's missing. */
+    nameOf?: (playerId: number) => string;
   },
 ): ScoringState {
   const state = emptyState();
+  state.order = [...(opts.ourOrder ?? [])];
+  const naming = opts.nameOf ?? ((id: number) => `#${id}`);
+  const nameOrBatter = (runner: Runner): string =>
+    typeof runner === "number" ? naming(runner) : "The runner";
+  const say = (seq: number, ours: boolean, text: string) => {
+    state.playByPlay.push({ seq, inning: state.inning, half: state.half, ours, text });
+  };
   // An undo event tombstones one earlier event; drop both before folding
   // so replay never has to reason about order-of-undo.
   const undone = new Set<number>();
@@ -285,7 +410,7 @@ export function replay(
         applyPitch(state, e.call, e.pitcherId);
         break;
       case "play": {
-        const order = opts.ourOrder ?? [];
+        const order = state.order;
         const ourTurn = weAreBatting(state, opts.weAreHome);
         // The event's own batter wins (it's what was recorded at the
         // time); otherwise take whoever the order says is due up.
@@ -307,8 +432,63 @@ export function replay(
         state.balls = 0;
         state.strikes = 0;
         state.outs += outs;
-        if (ourTurn && order.length > 0) state.atBatIndex = (state.atBatIndex + 1) % order.length;
+        const who = typeof batter === "number" ? naming(batter) : "The batter";
+        say(e.seq, ourTurn, `${who} ${RESULT_WORDS[e.result]}.${describeRuns(runs)}`);
+        if (ourTurn && state.order.length > 0) state.atBatIndex = (state.atBatIndex + 1) % state.order.length;
         if (state.outs >= 3) endHalfInning(state, opts.innings);
+        break;
+      }
+      case "runner": {
+        const ourTurn = weAreBatting(state, opts.weAreHome);
+        const runner = state.runners[e.from - 1];
+        const next: RunnerBases = [...state.runners] as RunnerBases;
+        next[e.from - 1] = undefined;
+        const out = e.action === "caught_stealing" || e.action === "pickoff";
+        let runs = 0;
+        if (out) {
+          state.outs += 1;
+        } else if (e.to >= 4) {
+          runs = 1;
+        } else {
+          next[e.to - 1] = runner;
+        }
+        state.runners = next;
+        state.bases = state.runners.map((r) => r !== undefined) as Bases;
+        addRuns(state, opts.weAreHome, runs);
+        const where = out ? "" : e.to >= 4 ? " and scores" : ` to ${baseName(e.to)}`;
+        say(e.seq, ourTurn, `${nameOrBatter(runner)} ${RUNNER_WORDS[e.action]}${where}.`);
+        if (state.outs >= 3) endHalfInning(state, opts.innings);
+        break;
+      }
+      case "sub": {
+        // The replacement takes the same spot in the order, so the lineup
+        // doesn't grow every time someone comes off the bench.
+        if (e.batting != null && e.batting >= 1 && e.batting <= state.order.length) {
+          state.order[e.batting - 1] = e.playerIn;
+        } else if (e.playerOut != null) {
+          const at = state.order.indexOf(e.playerOut);
+          if (at >= 0) state.order[at] = e.playerIn;
+        }
+        if (e.playerOut != null && !state.substituted.includes(e.playerOut)) {
+          state.substituted.push(e.playerOut);
+        }
+        if (e.position) state.positions[e.playerIn] = e.position;
+        if (e.playerOut != null) delete state.positions[e.playerOut];
+        const inName = naming(e.playerIn);
+        const outName = e.playerOut != null ? naming(e.playerOut) : null;
+        say(
+          e.seq,
+          true,
+          outName
+            ? `${inName} comes in for ${outName}${e.position ? ` at ${e.position}` : ""}.`
+            : `${inName} enters the game${e.position ? ` at ${e.position}` : ""}.`,
+        );
+        break;
+      }
+      case "pitcher_change": {
+        state.pitcherId = e.playerId;
+        state.positions[e.playerId] = "P";
+        say(e.seq, !weAreBatting(state, opts.weAreHome), `${naming(e.playerId)} takes the mound.`);
         break;
       }
       case "position":
@@ -319,7 +499,7 @@ export function replay(
         break;
     }
   }
-  const order = opts.ourOrder ?? [];
+  const order = state.order;
   state.atBat =
     order.length > 0 && weAreBatting(state, opts.weAreHome) && !state.complete
       ? order[state.atBatIndex % order.length] ?? null

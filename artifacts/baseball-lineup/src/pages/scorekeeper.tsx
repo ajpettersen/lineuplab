@@ -10,6 +10,7 @@ import { formatOpponentForMatchup, shortenTeamName } from "@/lib/team-name";
 import { useTeamSettings } from "@/hooks/use-team-settings";
 import { WatchLinkPanel } from "@/components/watch-link-panel";
 import { ScoringDiamond } from "@/components/scoring-diamond";
+import { ScoringControls } from "@/components/scoring-controls";
 import { formatPlayerNameShort } from "@/lib/player-name";
 
 /**
@@ -45,7 +46,12 @@ const PLAY_BUTTONS: Array<{ result: PlayResult; label: string }> = [
   { result: "sacrifice", label: "Sacrifice" },
   { result: "error", label: "Reached on Error" },
   { result: "walk", label: "Walk" },
+  { result: "intentional_walk", label: "Intentional Walk" },
   { result: "strikeout", label: "Strikeout" },
+  { result: "dropped_third_strike", label: "Dropped 3rd Strike" },
+  { result: "hit_by_pitch", label: "Hit By Pitch" },
+  { result: "double_play", label: "Double Play" },
+  { result: "infield_fly", label: "Infield Fly" },
 ];
 
 export default function Scorekeeper() {
@@ -190,6 +196,14 @@ export default function Scorekeeper() {
               ))}
             </div>
           </div>
+
+          <ScoringControls
+            state={state}
+            players={players.map((p) => ({ id: p.id, name: p.name, number: p.number }))}
+            nameOf={nameOf}
+            record={record}
+            disabled={state.complete}
+          />
 
           <div className="mt-5 flex flex-wrap gap-2">
             <Button variant="outline" onClick={undoLast} disabled={!loaded} data-testid="button-undo">

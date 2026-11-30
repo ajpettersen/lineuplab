@@ -36,6 +36,8 @@ type Snapshot = {
   };
   pitcher: string | null;
   pitchCount: number | null;
+  atBat: string | null;
+  playByPlay: Array<{ seq: number; inning: number; half: "top" | "bottom"; ours: boolean; text: string }>;
   streamUrl: string | null;
   streamDelaySeconds: number;
 };
@@ -175,6 +177,24 @@ export default function Watch() {
           </div>
         )}
         {board}
+        {snapshot.atBat && !snapshot.state.complete && (
+          <p className="text-center text-sm text-white/70">
+            At bat: <span className="font-semibold text-white">{snapshot.atBat}</span>
+          </p>
+        )}
+        {snapshot.playByPlay?.length > 0 && (
+          <ol className="divide-y divide-white/10 overflow-hidden rounded-xl bg-white/5">
+            {snapshot.playByPlay.map((line) => (
+              <li key={line.seq} className="flex gap-3 px-3 py-2 text-sm">
+                <span className="w-12 shrink-0 font-numeric text-xs tabular-nums text-white/50">
+                  {line.half === "top" ? "T" : "B"}
+                  {line.inning}
+                </span>
+                <span className={line.ours ? "text-white" : "text-white/75"}>{line.text}</span>
+              </li>
+            ))}
+          </ol>
+        )}
         {snapshot.streamUrl && !embed && (
           <a href={snapshot.streamUrl} target="_blank" rel="noopener noreferrer" className="block text-center text-sm text-white/70 underline">
             Watch the stream
