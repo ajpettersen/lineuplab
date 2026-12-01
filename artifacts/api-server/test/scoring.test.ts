@@ -281,4 +281,35 @@ s = replay([pitch("ball"), pitch("called_strike"), play({ result: "single" }), p
 assert.equal(s.balls, 1, "one ball on the new batter");
 assert.equal(s.strikes, 0, "no strikes carried over");
 
+// ── fixing a play recorded earlier ────────────────────────────────────
+// Third-inning single, discovered in the fifth to have been a double.
+// The fix has to land in the third, not at the end of the game.
+const firstInning = [
+  { seq: 1, type: "play", result: "single", batterId: null } as GameEvent,
+  { seq: 2, type: "play", result: "field_out", batterId: null } as GameEvent,
+  { seq: 3, type: "play", result: "field_out", batterId: null } as GameEvent,
+];
+let fixed = replay(
+  [...firstInning, { seq: 9, type: "play", result: "home_run", batterId: null, replaceSeq: 1 } as GameEvent],
+  AWAY,
+);
+assert.equal(fixed.ourScore, 1, "the corrected play scores where it happened");
+assert.equal(fixed.outs, 2, "the two outs after it are untouched");
+
+// Deleting a play that never happened.
+fixed = replay([...firstInning, { seq: 9, type: "undo", targetSeq: 2 } as GameEvent], AWAY);
+assert.equal(fixed.outs, 1, "the deleted out is gone");
+assert.deepEqual(fixed.bases, [true, false, false], "and the single before it still stands");
+
+// Correcting a correction keeps the latest version.
+fixed = replay(
+  [
+    { seq: 1, type: "play", result: "single", batterId: null } as GameEvent,
+    { seq: 2, type: "play", result: "double", batterId: null, replaceSeq: 1 } as GameEvent,
+    { seq: 3, type: "play", result: "triple", batterId: null, replaceSeq: 2 } as GameEvent,
+  ],
+  AWAY,
+);
+assert.deepEqual(fixed.bases, [false, false, true], "the last correction wins");
+
 console.log("scoring: all assertions passed");

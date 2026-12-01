@@ -13,6 +13,7 @@ import { WatchLinkPanel } from "@/components/watch-link-panel";
 import { ScoringDiamond } from "@/components/scoring-diamond";
 import { ScoringControls } from "@/components/scoring-controls";
 import { MoreSheet, ScoringKeypad } from "@/components/scoring-keypad";
+import { PlayEditor } from "@/components/play-editor";
 import { formatPlayerNameShort } from "@/lib/player-name";
 
 /**
@@ -71,6 +72,7 @@ export default function Scorekeeper() {
   const canScore = can("partial");
   const [moreOpen, setMoreOpen] = useState(false);
   const qc = useQueryClient();
+  const [editingPlay, setEditingPlay] = useState<(typeof state.playByPlay)[number] | null>(null);
 
   // Which dugout we're in decides who bats in which half. The calendar
   // sync sets it from the feed; "home" is the fallback when nothing says.
@@ -202,15 +204,26 @@ export default function Scorekeeper() {
             what they think they did without leaving the screen. */}
         {state.playByPlay.length > 0 && (
           <ol className="mt-3 divide-y divide-white/5 overflow-hidden rounded-xl border border-white/10 bg-white/[0.03]">
-            {state.playByPlay.slice(-3).reverse().map((line) => (
-              <li key={line.seq} className="flex gap-2.5 px-3 py-2 text-sm">
-                <span className="w-9 shrink-0 font-['Roboto_Mono'] text-xs tabular-nums text-white/35">
-                  {line.half === "top" ? "T" : "B"}{line.inning}
-                </span>
-                <span className="text-white/80">{line.text}</span>
+            {state.playByPlay.slice(-6).reverse().map((line) => (
+              <li key={line.seq}>
+                <button
+                  type="button"
+                  onClick={() => canScore && setEditingPlay(line)}
+                  disabled={!canScore}
+                  className="flex w-full gap-2.5 px-3 py-2.5 text-left text-sm transition-colors hover:bg-white/5 active:bg-white/10 disabled:hover:bg-transparent"
+                  data-testid={`play-line-${line.seq}`}
+                >
+                  <span className="w-9 shrink-0 font-['Roboto_Mono'] text-xs tabular-nums text-white/35">
+                    {line.half === "top" ? "T" : "B"}{line.inning}
+                  </span>
+                  <span className="text-white/80">{line.text}</span>
+                </button>
               </li>
             ))}
           </ol>
+        )}
+        {state.playByPlay.length > 0 && canScore && (
+          <p className="mt-1.5 px-1 text-[11px] text-white/30">Tap a play to fix or delete it.</p>
         )}
 
         <div className="mt-3 rounded-xl border border-white/10 bg-black/20 p-3">
@@ -232,6 +245,8 @@ export default function Scorekeeper() {
           />
         )}
       </div>
+
+      <PlayEditor play={editingPlay} onClose={() => setEditingPlay(null)} record={record} />
 
       {canScore && (
         <>

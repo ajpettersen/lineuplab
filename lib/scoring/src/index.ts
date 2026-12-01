@@ -66,7 +66,16 @@ export type GameEvent =
     | { type: "pitcher_change"; playerId: number }
     | { type: "inning_end" }
     | { type: "undo"; targetSeq: number }
-  );
+  ) & {
+    /**
+     * This event replaces an earlier one, keeping its place in the game.
+     * A fix made in the fifth inning for a play in the third has to be
+     * applied where the play happened, not where it was recorded — so
+     * the replacement sorts by the sequence it supersedes.
+     */
+    replaceSeq?: number;
+  };
+
 
 /**
  * An event before the server assigns its `seq`. Written distributively so
@@ -444,12 +453,36 @@ export function replay(
     if (state.outs >= 3) endHalfInning(state, opts.innings);
   };
 
-  // An undo event tombstones one earlier event; drop both before folding
-  // so replay never has to reason about order-of-undo.
+  // Work out what the game actually consists of before folding anything.
+  //
+  //  - an undo tombstones the event it names;
+  //  - a correction replaces one, and takes its PLACE in the game: a fix
+  //    made in the fifth for a play in the third has to be applied in the
+  //    third, or every inning after it is wrong.
+  //
+  // Both are resolved here so the fold below never has to reason about
+  // events arriving out of order with the game they describe.
   const undone = new Set<number>();
-  for (const e of events) if (e.type === "undo") undone.add(e.targetSeq);
+  const replacedBy = new Map<number, GameEvent>();
+  for (const e of events) {
+    if (e.type === "undo") undone.add(e.targetSeq);
+    else if (e.replaceSeq != null) replacedBy.set(e.replaceSeq, e);
+  }
+  // A correction of a correction follows the chain to the latest one.
+  const latest = (seq: number, event: GameEvent): GameEvent => {
+    let current = event;
+    const seen = new Set<number>([seq]);
+    while (current.seq != null && replacedBy.has(current.seq) && !seen.has(current.seq)) {
+      seen.add(current.seq);
+      current = replacedBy.get(current.seq)!;
+    }
+    return current;
+  };
   const live = events
-    .filter((e) => e.type !== "undo" && !undone.has(e.seq))
+    .filter((e) => e.type !== "undo" && e.replaceSeq == null && !undone.has(e.seq))
+    // Keep the original's position, swap in its replacement.
+    .map((e) => (replacedBy.has(e.seq) ? { ...latest(e.seq, replacedBy.get(e.seq)!), seq: e.seq } : e))
+    .filter((e) => !undone.has(e.seq))
     .sort((a, b) => a.seq - b.seq);
 
   for (const e of live) {
