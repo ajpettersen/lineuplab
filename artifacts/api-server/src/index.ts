@@ -1,5 +1,6 @@
 import app from "./app";
 import { logger } from "./lib/logger";
+import { checkSchemaDrift } from "./lib/schema-check";
 import { startBoxScoreReminderScheduler } from "./lib/box-score-reminder-scheduler";
 import { startIcalSyncScheduler } from "./lib/ical-sync";
 
@@ -24,6 +25,10 @@ app.listen(port, (err) => {
   }
 
   logger.info({ port }, "Server listening");
+  // Compare the code's expectations against the live database. Schema
+  // changes are applied by hand here, and a forgotten one makes every
+  // query on that table 500 — which looks like deleted data, not a bug.
+  void checkSchemaDrift();
   // Start the GameChanger box-score reminder scheduler. Safe to call
   // when VAPID keys are missing — the scheduler will log + no-op.
   startBoxScoreReminderScheduler();

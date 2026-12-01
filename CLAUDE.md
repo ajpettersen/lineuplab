@@ -10,7 +10,13 @@ database schema is `lib/db` (Drizzle).
   `.railway/railway.ts` (build and start commands live there). It deploys
   from `main` on GitHub (`ajpettersen/lineuplab`) and serves at
   `lineup-lab-production-7c33.up.railway.app`.
-- **Deploys don't change the database schema.** Replit used to run
+- **Deploys don't change the database schema.** Adding a column to
+  `lib/db/src/schema` without applying it to production breaks every query
+  that selects that table — Drizzle names each column, so the whole SELECT
+  500s and the app looks like the team's data was deleted. This has
+  happened (`home_away`, Dec 2026). The server logs a SCHEMA DRIFT error at
+  boot naming any missing column (`lib/schema-check.ts`); check the deploy
+  logs after a schema change. Replit used to run
   `pnpm --filter db push` after every merge; that hook is gone. After a schema
   change in `lib/db/src/schema`, push it yourself against production:
   `railway run pnpm --filter db push` (from this folder, which is linked to the
