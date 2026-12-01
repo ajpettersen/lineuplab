@@ -1,7 +1,8 @@
 import { Router, type IRouter } from "express";
 import { and, asc, eq, gt, isNull, sql } from "drizzle-orm";
 import { z } from "zod";
-import { db, gameEventsTable, gamesTable } from "@workspace/db";
+import { db, gameEventsTable, gamesTable, lineupEntriesTable, pitchCountsTable } from "@workspace/db";
+import { replay, type GameEvent } from "@workspace/scoring";
 import { gateWrites } from "../lib/permissions";
 
 /**
@@ -156,11 +157,69 @@ router.post("/games/:id/events", async (req, res): Promise<void> => {
       }
     }
     res.status(201).json({ appended });
+
+    // After the response: Arm Watch reads a derived table, and keeping it
+    // current is what lets a coach see live pitch counts and rest days
+    // without entering anything by hand.
+    void rollUpPitchCounts(userId, gameId).catch((err) =>
+      req.log.warn({ err, gameId }, "pitch-count roll-up failed"),
+    );
   } catch (err) {
     req.log.error({ err, gameId }, "Failed to append game events");
     res.status(500).json({ error: "Internal server error" });
   }
 });
+
+/**
+ * Roll the scored pitches up into `pitch_counts`, the table Arm Watch,
+ * the rest-day maths and the tapped-out-pitcher warning all read.
+ *
+ * Without this a coach scoring a game still has to type the counts in
+ * afterwards, which is most of the reason to score it at all. Counts are
+ * replaced rather than added to, so re-running after a correction
+ * converges instead of doubling.
+ *
+ * Best-effort on purpose: a failure here must not reject the tap that
+ * triggered it — the event log is the record, this is a derived view.
+ */
+async function rollUpPitchCounts(userId: string, gameId: number): Promise<void> {
+  const rows = await db
+    .select({ seq: gameEventsTable.seq, type: gameEventsTable.type, payload: gameEventsTable.payload })
+    .from(gameEventsTable)
+    .where(eq(gameEventsTable.gameId, gameId))
+    .orderBy(asc(gameEventsTable.seq));
+  const events = rows.map((r) => ({ seq: r.seq, type: r.type, ...(r.payload as object) })) as GameEvent[];
+  if (events.length === 0) return;
+
+  const [game] = await db
+    .select({ innings: gamesTable.innings, homeAway: gamesTable.homeAway })
+    .from(gamesTable)
+    .where(eq(gamesTable.id, gameId));
+  const state = replay(events, { weAreHome: game?.homeAway !== "away", innings: game?.innings ?? 6 });
+
+  // Only our own players: pitch limits don't apply to the other team,
+  // and a lineup id is the only way we know a pitcher is ours.
+  const ours = new Set(
+    (
+      await db
+        .select({ playerId: lineupEntriesTable.playerId })
+        .from(lineupEntriesTable)
+        .where(eq(lineupEntriesTable.gameId, gameId))
+    ).map((r) => r.playerId),
+  );
+
+  for (const [playerId, pitches] of Object.entries(state.pitchesByPlayer)) {
+    const id = Number(playerId);
+    if (!ours.has(id) || pitches <= 0) continue;
+    await db
+      .insert(pitchCountsTable)
+      .values({ userId, gameId, playerId: id, pitches, notes: "Counted while scoring" })
+      .onConflictDoUpdate({
+        target: [pitchCountsTable.gameId, pitchCountsTable.playerId],
+        set: { pitches, recordedAt: new Date(), rowVersion: sql`${pitchCountsTable.rowVersion} + 1` },
+      });
+  }
+}
 
 /**
  * PUT /api/games/:id/home-away — { homeAway: "home" | "away" }

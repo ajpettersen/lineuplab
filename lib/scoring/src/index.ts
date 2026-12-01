@@ -50,6 +50,12 @@ export type GameEvent =
          * applied to games already scored.
          */
         override?: { bases: [boolean, boolean, boolean]; runs: number; outs?: number };
+        /**
+         * Who handled the ball, in order ("6", "4", "3" for a 6-4-3).
+         * Position codes rather than player ids, because that's what a
+         * scorekeeper thinks in and it survives a substitution.
+         */
+        fielders?: string[];
       }
     | { type: "position"; playerId: number; position: string; inning: number }
     /**
@@ -109,6 +115,8 @@ export type ScoringState = {
   substituted: number[];
   /** The game in words, newest last — what a viewer reads. */
   playByPlay: PlayLine[];
+  /** Per-batter totals for our side, by player id. */
+  batting: Record<number, BattingLine>;
   /** Who is on each base, when we know (our batters). */
   runners: RunnerBases;
   /** Index into the batting order we were given; only moves when we bat. */
@@ -254,6 +262,21 @@ export function advance(bases: Bases, result: PlayResult): { bases: Bases; runs:
   return { bases: out.runners.map((r) => r !== undefined) as Bases, runs: out.runs, outs: out.outs };
 }
 
+/** A batter's line, built from the same events as the scoreboard. */
+export type BattingLine = {
+  playerId: number;
+  plateAppearances: number;
+  atBats: number;
+  hits: number;
+  doubles: number;
+  triples: number;
+  homeRuns: number;
+  walks: number;
+  strikeouts: number;
+  rbi: number;
+  runs: number;
+};
+
 export type PlayLine = {
   seq: number;
   inning: number;
@@ -270,6 +293,7 @@ export function emptyState(): ScoringState {
     order: [],
     substituted: [],
     playByPlay: [],
+    batting: {},
     inning: 1,
     half: "top",
     outs: 0,
@@ -378,6 +402,26 @@ const RUNNER_WORDS: Record<RunnerAction, string> = {
 
 const BASE_WORDS = ["first", "second", "third", "home"];
 
+const HIT_RESULTS = new Set<PlayResult>(["single", "double", "triple", "home_run"]);
+
+/**
+ * A plate appearance that isn't an official at-bat: walks, hit by pitch,
+ * sacrifices and catcher's interference don't count against an average.
+ */
+const NOT_AT_BATS = new Set<PlayResult>([
+  "walk",
+  "intentional_walk",
+  "hit_by_pitch",
+  "sacrifice",
+  "interference",
+]);
+
+/** The fielders, read out the way a scorebook writes them: "6-4-3". */
+function describeFielders(fielders: string[] | undefined): string {
+  if (!fielders || fielders.length === 0) return "";
+  return ` (${fielders.join("-")})`;
+}
+
 /** "scores" reads better than "advances to home". */
 function baseName(base: number): string {
   return BASE_WORDS[Math.min(base, 4) - 1] ?? "home";
@@ -425,6 +469,7 @@ export function replay(
     result: PlayResult,
     batterId: number | null | undefined,
     override?: { bases: Bases; runs: number; outs?: number },
+    fielders?: string[],
   ) => {
     const ourTurn = weAreBatting(state, opts.weAreHome);
     const batter = ourTurn
@@ -445,8 +490,54 @@ export function replay(
     state.balls = 0;
     state.strikes = 0;
     state.outs += outs;
+    if (ourTurn && typeof batter === "number") {
+      const line = (state.batting[batter] ??= {
+        playerId: batter,
+        plateAppearances: 0,
+        atBats: 0,
+        hits: 0,
+        doubles: 0,
+        triples: 0,
+        homeRuns: 0,
+        walks: 0,
+        strikeouts: 0,
+        rbi: 0,
+        runs: 0,
+      });
+      line.plateAppearances += 1;
+      if (!NOT_AT_BATS.has(result)) line.atBats += 1;
+      if (HIT_RESULTS.has(result)) line.hits += 1;
+      if (result === "double") line.doubles += 1;
+      if (result === "triple") line.triples += 1;
+      if (result === "home_run") line.homeRuns += 1;
+      if (result === "walk" || result === "intentional_walk") line.walks += 1;
+      if (result === "strikeout") line.strikeouts += 1;
+      // Runs batted in: everyone who crossed the plate on this swing,
+      // except on a double play or an error, where the run isn't earned
+      // by the batter.
+      if (result !== "double_play" && result !== "error") line.rbi += runs;
+    }
+    // Runs scored go to whoever actually touched home.
+    for (const scorer of worked.scored) {
+      if (typeof scorer !== "number") continue;
+      const line = (state.batting[scorer] ??= {
+        playerId: scorer,
+        plateAppearances: 0,
+        atBats: 0,
+        hits: 0,
+        doubles: 0,
+        triples: 0,
+        homeRuns: 0,
+        walks: 0,
+        strikeouts: 0,
+        rbi: 0,
+        runs: 0,
+      });
+      line.runs += 1;
+    }
+
     const who = typeof batter === "number" ? naming(batter) : "The batter";
-    say(seq, ourTurn, `${who} ${RESULT_WORDS[result]}.${describeRuns(runs)}`);
+    say(seq, ourTurn, `${who} ${RESULT_WORDS[result]}${describeFielders(fielders)}.${describeRuns(runs)}`);
     if (ourTurn && state.order.length > 0) {
       state.atBatIndex = (state.atBatIndex + 1) % state.order.length;
     }
@@ -498,7 +589,7 @@ export function replay(
         break;
       }
       case "play": {
-        completePlateAppearance(e.seq, e.result, e.batterId, e.override);
+        completePlateAppearance(e.seq, e.result, e.batterId, e.override, e.fielders);
         break;
       }
       case "runner": {
@@ -518,6 +609,10 @@ export function replay(
         state.runners = next;
         state.bases = state.runners.map((r) => r !== undefined) as Bases;
         addRuns(state, opts.weAreHome, runs);
+        if (runs > 0 && typeof runner === "number") {
+          const line = state.batting[runner];
+          if (line) line.runs += 1;
+        }
         const where = out ? "" : e.to >= 4 ? " and scores" : ` to ${baseName(e.to)}`;
         say(e.seq, ourTurn, `${nameOrBatter(runner)} ${RUNNER_WORDS[e.action]}${where}.`);
         if (state.outs >= 3) endHalfInning(state, opts.innings);

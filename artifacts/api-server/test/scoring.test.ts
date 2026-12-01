@@ -312,4 +312,44 @@ fixed = replay(
 );
 assert.deepEqual(fixed.bases, [false, false, true], "the last correction wins");
 
+// ── batting lines come out of the same events ─────────────────────────
+s = replay([
+  play({ result: "single" }),          // 11 on first
+  play({ result: "double" }),          // 22 doubles, 11 to third
+  play({ result: "single" }),          // 33 singles, 11 scores
+  play({ result: "walk" }),            // 44 walks
+  play({ result: "strikeout" }),       // 11 strikes out
+], broadcast);
+
+assert.equal(s.batting[11]?.hits, 1, "the single counts as a hit");
+assert.equal(s.batting[11]?.atBats, 2, "two official at-bats for the leadoff hitter");
+assert.equal(s.batting[11]?.strikeouts, 1, "and one strikeout");
+assert.equal(s.batting[11]?.runs, 1, "he scored");
+assert.equal(s.batting[22]?.doubles, 1, "the double is recorded as such");
+assert.equal(s.batting[33]?.rbi, 1, "the single that scored him gets the RBI");
+assert.equal(s.batting[44]?.walks, 1, "the walk is a walk");
+assert.equal(s.batting[44]?.atBats, 0, "a walk is not an official at-bat");
+assert.equal(s.batting[44]?.plateAppearances, 1, "but it is a plate appearance");
+
+// A sacrifice costs an out and an RBI but not an at-bat.
+s = replay([play({ result: "triple" }), play({ result: "sacrifice" })], broadcast);
+assert.equal(s.batting[22]?.atBats, 0, "a sacrifice isn't charged as an at-bat");
+assert.equal(s.batting[22]?.rbi, 1, "but the run counts for the batter");
+assert.equal(s.batting[11]?.runs, 1, "and the runner is credited with scoring");
+
+// A grand slam: four RBI for the batter, a run each for everyone.
+s = replay([
+  play({ result: "single" }), play({ result: "single" }), play({ result: "single" }),
+  play({ result: "home_run" }),
+], broadcast);
+assert.equal(s.batting[44]?.rbi, 4, "a grand slam is four runs batted in");
+assert.equal(s.batting[44]?.homeRuns, 1, "and a home run");
+assert.equal(s.batting[11]?.runs, 1, "the runner on third scored");
+
+// Fielders show up in the play-by-play the way a scorebook writes them.
+s = replay([
+  { seq: ++seq, type: "play", result: "field_out", batterId: null, fielders: ["6", "3"] } as GameEvent,
+], broadcast);
+assert.ok(s.playByPlay[0]?.text.includes("(6-3)"), `expected the fielders, got ${s.playByPlay[0]?.text}`);
+
 console.log("scoring: all assertions passed");
