@@ -131,6 +131,14 @@ export const gamesTable = pgTable(
      * sign-in, so it deliberately shows no player names unless
      * `watchShowNames` is set — links get forwarded, and these are kids.
      */
+    /**
+     * "home" | "away" | null. Which dugout we're in decides who bats in
+     * which half, so a scored away game labels its line score backwards
+     * without it. Set automatically by the calendar sync from the feed's
+     * own wording ("MTKA @ Victoria" means we're away); a coach can
+     * override it on the scorekeeper.
+     */
+    homeAway: text("home_away"),
     watchToken: text("watch_token"),
     watchShowNames: boolean("watch_show_names").notNull().default(false),
     /**

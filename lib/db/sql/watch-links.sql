@@ -12,3 +12,6 @@ CREATE UNIQUE INDEX IF NOT EXISTS games_watch_token_uidx
 
 -- Optional code families type to open the watch page (scrypt hash).
 ALTER TABLE games ADD COLUMN IF NOT EXISTS watch_code_hash text;
+
+-- Which dugout we're in; set by the calendar sync where the feed says.
+ALTER TABLE games ADD COLUMN IF NOT EXISTS home_away text;

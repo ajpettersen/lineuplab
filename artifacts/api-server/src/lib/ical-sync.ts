@@ -24,6 +24,12 @@ export type IcalEventCandidate = {
   uid: string;
   summary: string;
   opponent: string;
+  /**
+   * Which side we're on, when the feed's wording says. League feeds write
+   * "away @ home", so if our name is first we're the visitors. Null when
+   * the summary doesn't follow that shape.
+   */
+  homeAway: "home" | "away" | null;
   gameDate: string;
   location: string | null;
   type: "game" | "practice" | "other";
@@ -165,6 +171,22 @@ function splitMatchup(summary: string): string[] {
  * ("Tonka Fall"). But a team feed is by definition that team's games, so
  * the side that shows up in (nearly) every matchup is us.
  */
+/**
+ * Read home/away out of a matchup. Only trustworthy for the "@" form:
+ * "vs" is used loosely by leagues and says nothing about the dugout.
+ */
+export function detectHomeAway(summary: string, feedOwnName: string | null): "home" | "away" | null {
+  if (!feedOwnName) return null;
+  const clean = stripGameNumber(summary);
+  const at = /\s+@\s+/.exec(clean);
+  if (!at) return null;
+  const away = clean.slice(0, at.index).trim();
+  const home = clean.slice(at.index + at[0].length).trim();
+  if (away === feedOwnName) return "away";
+  if (home === feedOwnName) return "home";
+  return null;
+}
+
 export function detectFeedOwnName(summaries: string[]): string | null {
   const counts = new Map<string, number>();
   let matchups = 0;
@@ -323,6 +345,7 @@ export async function fetchAndParseIcal(
       uid,
       summary,
       opponent: tidyTeamName(extractOpponentFromSummary(summary, ownTeamName, feedOwnName)),
+      homeAway: detectHomeAway(summary, feedOwnName),
       gameDate: new Date(e.start).toISOString(),
       location: locationStr.length > 0 ? locationStr : null,
       type,
@@ -424,6 +447,9 @@ export async function syncIcalForUser(
       opponent: ev.opponent || "TBD",
       gameDate,
       location: ev.location,
+      // Only overwrite when the feed actually said; a coach's own setting
+      // shouldn't be wiped by a feed that doesn't use the "@" form.
+      ...(ev.homeAway ? { homeAway: ev.homeAway } : {}),
     };
 
     const [linked] = await db

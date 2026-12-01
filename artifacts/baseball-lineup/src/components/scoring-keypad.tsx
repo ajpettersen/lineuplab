@@ -198,6 +198,8 @@ export function MoreSheet({
   state,
   record,
   children,
+  weAreHome,
+  onToggleHomeAway,
 }: {
   open: boolean;
   onClose: () => void;
@@ -205,6 +207,8 @@ export function MoreSheet({
   state: ScoringState;
   record: (event: GameEventInput) => void;
   children?: React.ReactNode;
+  weAreHome?: boolean;
+  onToggleHomeAway?: (side: "home" | "away") => void;
 }) {
   const pick = (event: GameEventInput) => {
     buzz(18);
@@ -234,6 +238,35 @@ export function MoreSheet({
             <GroupTitle>Inning</GroupTitle>
             <SheetKey label="End half-inning" onClick={() => pick({ type: "inning_end" })} />
           </div>
+          {onToggleHomeAway && (
+            <div>
+              <GroupTitle>We are the…</GroupTitle>
+              <div className="grid grid-cols-2 gap-2">
+                {(["home", "away"] as const).map((side) => (
+                  <button
+                    key={side}
+                    type="button"
+                    onClick={() => {
+                      buzz(8);
+                      onToggleHomeAway(side);
+                      onClose();
+                    }}
+                    className={`h-14 rounded-lg border px-2 text-sm font-medium capitalize transition-transform active:scale-[0.97] ${
+                      (weAreHome ? "home" : "away") === side
+                        ? "border-accent bg-accent/20 text-accent"
+                        : "border-white/10 bg-[#16294a] text-white"
+                    }`}
+                    data-testid={`button-side-${side}`}
+                  >
+                    {side} team
+                  </button>
+                ))}
+              </div>
+              <p className="mt-1.5 text-[11px] text-white/35">
+                Decides who bats in which half. Set from your calendar when the feed says.
+              </p>
+            </div>
+          )}
         </div>
       </SheetContent>
     </Sheet>

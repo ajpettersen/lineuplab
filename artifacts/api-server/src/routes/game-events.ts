@@ -162,4 +162,28 @@ router.post("/games/:id/events", async (req, res): Promise<void> => {
   }
 });
 
+/**
+ * PUT /api/games/:id/home-away — { homeAway: "home" | "away" }
+ *
+ * Its own endpoint rather than a field on the generated game update
+ * schema: this is a scoring concern, and the calendar sync sets it
+ * automatically for feeds that use the "away @ home" form. The override
+ * is for everything else.
+ */
+router.put("/games/:id/home-away", async (req, res): Promise<void> => {
+  const params = GameIdParams.safeParse(req.params);
+  const value = z.object({ homeAway: z.enum(["home", "away"]) }).safeParse(req.body);
+  if (!params.success || !value.success) {
+    res.status(400).json({ error: "Expected home or away" });
+    return;
+  }
+  const gameId = await ensureGameOwned(req.ownerUserId!, params.data.id);
+  if (gameId === null) {
+    res.status(404).json({ error: "Game not found" });
+    return;
+  }
+  await db.update(gamesTable).set({ homeAway: value.data.homeAway }).where(eq(gamesTable.id, gameId));
+  res.json({ homeAway: value.data.homeAway });
+});
+
 export default router;

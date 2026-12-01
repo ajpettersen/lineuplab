@@ -1,4 +1,5 @@
 import { useMemo, useState } from "react";
+import { useQueryClient } from "@tanstack/react-query";
 import { Link, useRoute } from "wouter";
 import { useGetGame, useGetGameLineup, useListPlayers, getGetGameQueryKey, getGetGameLineupQueryKey } from "@workspace/api-client-react";
 import type { PitchCall, PlayResult } from "@workspace/scoring";
@@ -24,6 +25,8 @@ import { formatPlayerNameShort } from "@/lib/player-name";
  * scoreboard (see lib/use-live-scoring.ts), so two devices can score the
  * same game and a tap made with no signal still lands later.
  */
+const BASE = import.meta.env.BASE_URL.replace(/\/$/, "");
+
 const PITCH_BUTTONS: Array<{ call: PitchCall; label: string; sub?: string; tone: string }> = [
   { call: "ball", label: "Ball", tone: "bg-[#13233f] hover:bg-[#1b3157] border-white/10" },
   { call: "called_strike", label: "Strike", sub: "Looking", tone: "bg-accent/90 hover:bg-accent text-black border-accent" },
@@ -67,10 +70,11 @@ export default function Scorekeeper() {
   const { can } = usePermission();
   const canScore = can("partial");
   const [moreOpen, setMoreOpen] = useState(false);
+  const qc = useQueryClient();
 
-  // Home/away isn't stored yet, so assume we're home when no location
-  // says otherwise. Wrong only in the line score's column order.
-  const weAreHome = true;
+  // Which dugout we're in decides who bats in which half. The calendar
+  // sync sets it from the feed; "home" is the fallback when nothing says.
+  const weAreHome = (game as { homeAway?: string | null } | undefined)?.homeAway !== "away";
   const innings = game?.innings ?? 6;
   /** Batting order from the saved lineup: first appearance of each slot. */
   const ourOrder = useMemo(() => {
@@ -240,7 +244,22 @@ export default function Scorekeeper() {
             disabled={state.complete}
             lastPlay={state.playByPlay[state.playByPlay.length - 1]?.text ?? null}
           />
-          <MoreSheet open={moreOpen} onClose={() => setMoreOpen(false)} pitcherId={pitcherId} state={state} record={record}>
+          <MoreSheet
+            open={moreOpen}
+            onClose={() => setMoreOpen(false)}
+            pitcherId={pitcherId}
+            state={state}
+            record={record}
+            weAreHome={weAreHome}
+            onToggleHomeAway={async (side) => {
+              await fetch(`${BASE}/api/games/${gameId}/home-away`, {
+                method: "PUT",
+                headers: { "Content-Type": "application/json" },
+                body: JSON.stringify({ homeAway: side }),
+              }).catch(() => undefined);
+              void qc.invalidateQueries({ queryKey: getGetGameQueryKey(gameId) });
+            }}
+          >
             <ScoringControls
               state={state}
               players={players.map((p) => ({ id: p.id, name: p.name, number: p.number }))}

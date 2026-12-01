@@ -93,6 +93,7 @@ router.get("/watch/:token", async (req, res): Promise<void> => {
       status: gamesTable.status,
       ourScore: gamesTable.ourScore,
       opponentScore: gamesTable.opponentScore,
+      homeAway: gamesTable.homeAway,
       showNames: gamesTable.watchShowNames,
       codeHash: gamesTable.watchCodeHash,
       streamUrl: gamesTable.streamUrl,
@@ -148,8 +149,12 @@ router.get("/watch/:token", async (req, res): Promise<void> => {
     .sort((a, b) => (a.battingOrder ?? 0) - (b.battingOrder ?? 0))
     .map((e) => e.playerId);
 
-  // Home/away isn't recorded yet; see the note on the scorekeeper page.
-  const state = replay(events, { weAreHome: true, innings: game.innings, ourOrder: order, nameOf });
+  const state = replay(events, {
+    weAreHome: game.homeAway !== "away",
+    innings: game.innings,
+    ourOrder: order,
+    nameOf,
+  });
 
   // Scored games win over the stored totals, which only get filled in
   // afterwards; a game nobody scored still shows its final score.
