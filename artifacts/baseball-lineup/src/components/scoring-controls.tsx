@@ -29,7 +29,7 @@ const BASE_LABELS = ["1st", "2nd", "3rd"];
 
 /** Outline buttons need re-tinting to sit on the scorekeeper's dark shell. */
 const DARK_BUTTON =
-  "border-white/15 bg-white/5 text-white hover:bg-white/10 hover:text-white font-broadcast uppercase tracking-wider text-[11px]";
+  "h-14 border-white/10 bg-[#16294a] text-white hover:bg-[#1e3762] hover:text-white active:scale-[0.97] font-broadcast uppercase tracking-wider text-[11px] whitespace-normal leading-tight";
 
 export function ScoringControls({
   state,
@@ -37,12 +37,15 @@ export function ScoringControls({
   nameOf,
   record,
   disabled,
+  onDone,
 }: {
   state: ScoringState;
   players: Player[];
   nameOf: (playerId: number) => string;
   record: (event: GameEventInput) => void;
   disabled: boolean;
+  /** Close the sheet this sits in once something is recorded. */
+  onDone?: () => void;
 }) {
   const [runnerOpen, setRunnerOpen] = useState(false);
   const [subOpen, setSubOpen] = useState(false);
@@ -63,11 +66,14 @@ export function ScoringControls({
     const to = (out ? fromBase + 1 : fromBase + 1) as 1 | 2 | 3 | 4;
     record({ type: "runner", action, from: fromBase, to: Math.min(to, 4) as 1 | 2 | 3 | 4 });
     setRunnerOpen(false);
+    onDone?.();
   };
 
   return (
     <>
-      <div className="mt-4 flex flex-wrap gap-2">
+      <div>
+      <div className="mb-1.5 font-broadcast text-[10px] uppercase tracking-[0.2em] text-white/40">Runners and lineup</div>
+      <div className="grid grid-cols-3 gap-2">
         <Button variant="outline" size="sm" className={DARK_BUTTON} disabled={disabled || occupied.length === 0} onClick={() => setRunnerOpen(true)} data-testid="button-runner-move">
           Runner moved
         </Button>
@@ -77,6 +83,7 @@ export function ScoringControls({
         <Button variant="outline" size="sm" className={DARK_BUTTON} disabled={disabled} onClick={() => setPitcherOpen(true)} data-testid="button-pitching-change">
           Pitching change
         </Button>
+      </div>
       </div>
 
       <Dialog open={runnerOpen} onOpenChange={(o) => !o && setRunnerOpen(false)}>
@@ -129,6 +136,7 @@ export function ScoringControls({
             batting: playerOut != null ? state.order.indexOf(playerOut) + 1 || null : null,
           });
           setSubOpen(false);
+          onDone?.();
         }}
       />
 
@@ -141,6 +149,7 @@ export function ScoringControls({
         onPick={(playerId) => {
           record({ type: "pitcher_change", playerId });
           setPitcherOpen(false);
+          onDone?.();
         }}
       />
     </>

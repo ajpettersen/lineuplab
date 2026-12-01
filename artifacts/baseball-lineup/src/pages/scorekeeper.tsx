@@ -1,4 +1,4 @@
-import { useMemo } from "react";
+import { useMemo, useState } from "react";
 import { Link, useRoute } from "wouter";
 import { useGetGame, useGetGameLineup, useListPlayers, getGetGameQueryKey, getGetGameLineupQueryKey } from "@workspace/api-client-react";
 import type { PitchCall, PlayResult } from "@workspace/scoring";
@@ -11,6 +11,7 @@ import { useTeamSettings } from "@/hooks/use-team-settings";
 import { WatchLinkPanel } from "@/components/watch-link-panel";
 import { ScoringDiamond } from "@/components/scoring-diamond";
 import { ScoringControls } from "@/components/scoring-controls";
+import { MoreSheet, ScoringKeypad } from "@/components/scoring-keypad";
 import { formatPlayerNameShort } from "@/lib/player-name";
 
 /**
@@ -65,6 +66,7 @@ export default function Scorekeeper() {
   const { teamName } = useTeamSettings();
   const { can } = usePermission();
   const canScore = can("partial");
+  const [moreOpen, setMoreOpen] = useState(false);
 
   // Home/away isn't stored yet, so assume we're home when no location
   // says otherwise. Wrong only in the line score's column order.
@@ -110,149 +112,141 @@ export default function Scorekeeper() {
   const battingNow = (weAreHome && state.half === "bottom") || (!weAreHome && state.half === "top") ? us : them;
 
   return (
-    <div className="min-h-[100dvh] bg-[#07101f] text-white">
-    <div className="mx-auto w-full max-w-3xl p-3 pb-24 sm:p-4">
-      <div className="mb-3 flex items-center justify-between gap-2">
-        <Link href={`/games/${gameId}`} className="inline-flex items-center gap-1 text-xs font-broadcast uppercase tracking-wider text-white/50 hover:text-white">
-          <ArrowLeft className="h-4 w-4" /> Game
-        </Link>
-        {syncError && (
-          <span className="rounded-full bg-destructive/10 px-2.5 py-1 text-xs font-medium text-destructive" data-testid="text-sync-error">
-            {syncError}
-          </span>
-        )}
-        {pending > 0 && (
-          <span className="inline-flex items-center gap-1.5 rounded-full bg-amber-100 px-2.5 py-1 text-xs font-medium text-amber-900">
-            <WifiOff className="h-3.5 w-3.5" />
-            {pending} tap{pending === 1 ? "" : "s"} waiting to sync
-          </span>
-        )}
-      </div>
+    <div className="min-h-[100dvh] bg-[#07101f] pb-[260px] text-white">
+      <div className="mx-auto w-full max-w-3xl px-3 pt-3 sm:px-4">
+        {/* Status line. Kept to one row so the count below it stays the
+            first thing the eye lands on. */}
+        <div className="mb-2 flex items-center justify-between gap-2">
+          <Link
+            href={`/games/${gameId}`}
+            className="inline-flex items-center gap-1 font-broadcast text-[11px] uppercase tracking-wider text-white/40 hover:text-white"
+          >
+            <ArrowLeft className="h-4 w-4" /> Game
+          </Link>
+          <div className="flex items-center gap-2">
+            {syncError && (
+              <span className="rounded-full bg-red-500/15 px-2.5 py-1 text-[11px] font-medium text-red-300" data-testid="text-sync-error">
+                {syncError}
+              </span>
+            )}
+            {pending > 0 && (
+              <span className="inline-flex items-center gap-1.5 rounded-full bg-white/10 px-2.5 py-1 text-[11px] text-white/70">
+                <WifiOff className="h-3.5 w-3.5" />
+                {pending}
+              </span>
+            )}
+          </div>
+        </div>
 
-      {/* Scoreboard — the broadcast lower-third, same family as the
-          Field Display: navy, gold accent stripe, mono numerals. */}
-      <div className="relative overflow-hidden rounded-xl border border-white/10 bg-[linear-gradient(135deg,#0d1c35_0%,#0a1424_60%,#070f1c_100%)] shadow-[0_8px_32px_rgba(0,0,0,0.45)]">
-        <div className="absolute inset-x-0 top-0 h-[3px] bg-accent" />
-        <div className="grid grid-cols-[1fr_auto_1fr] items-center gap-3 px-4 pb-3 pt-4 sm:gap-5">
-          <TeamScore name={us} runs={state.ourScore} batting={battingNow === us && !state.complete} />
-          <div className="text-center">
-            <div className="font-broadcast text-[10px] uppercase tracking-[0.2em] text-accent">
-              {state.complete ? "Final" : `${state.half === "top" ? "Top" : "Bot"} ${state.inning}`}
-            </div>
-            {!state.complete && (
-              <div className="mt-1 font-['Roboto_Mono'] text-3xl font-bold tabular-nums leading-none">
-                {state.balls}<span className="text-white/30">-</span>{state.strikes}
+        {/* THE COUNT. Biggest thing on the screen because it's the one
+            fact the scorekeeper re-reads between every pitch. */}
+        <div className="relative overflow-hidden rounded-2xl border border-white/10 bg-[linear-gradient(135deg,#0d1c35_0%,#0a1424_60%,#070f1c_100%)] shadow-[0_8px_32px_rgba(0,0,0,0.45)]">
+          <div className="absolute inset-x-0 top-0 h-[3px] bg-accent" />
+          <div className="flex items-center justify-between gap-3 px-4 pt-4">
+            <TeamScore name={us} runs={state.ourScore} batting={battingNow === us && !state.complete} />
+            <div className="shrink-0 text-center">
+              <div className="font-broadcast text-[10px] uppercase tracking-[0.22em] text-accent">
+                {state.complete ? "Final" : `${state.half === "top" ? "Top" : "Bot"} ${state.inning}`}
               </div>
-            )}
-            <div className="mt-1.5 flex items-center justify-center gap-1" aria-label={`${state.outs} out`}>
-              {[0, 1, 2].map((i) => (
-                <span key={i} className={`h-2 w-2 rounded-full ${i < state.outs ? "bg-red-500" : "bg-white/20"}`} />
-              ))}
-              <span className="ml-1 font-broadcast text-[10px] uppercase tracking-wider text-white/50">out</span>
+              {!state.complete && (
+                <div className="font-['Roboto_Mono'] text-5xl font-bold leading-none tabular-nums sm:text-6xl">
+                  {state.balls}<span className="text-white/25">-</span>{state.strikes}
+                </div>
+              )}
+              <div className="mt-1.5 flex items-center justify-center gap-1.5" aria-label={`${state.outs} out`}>
+                {[0, 1, 2].map((i) => (
+                  <span
+                    key={i}
+                    className={`h-2.5 w-2.5 rounded-full transition-colors ${i < state.outs ? "bg-red-500" : "bg-white/15"}`}
+                  />
+                ))}
+              </div>
             </div>
+            <TeamScore name={them} runs={state.theirScore} batting={battingNow === them && !state.complete} alignRight />
           </div>
-          <TeamScore name={them} runs={state.theirScore} batting={battingNow === them && !state.complete} alignRight />
-        </div>
-        <div className="flex items-center justify-between gap-3 border-t border-white/10 bg-black/25 px-4 py-2">
-          <span className="truncate font-broadcast text-[11px] uppercase tracking-wider text-white/60">
-            P: <span className="text-white">{pitcherName}</span>
-            {pitcherId != null && (
-              <span className="ml-1.5 font-['Roboto_Mono'] text-accent">{state.pitchesByPlayer[pitcherId] ?? 0}P</span>
-            )}
-          </span>
-          <Bases bases={state.bases} />
-        </div>
-      </div>
 
-      <div className="mt-4 rounded-xl border border-white/10 bg-black/20 p-3">
-        <ScoringDiamond positions={positions} runners={state.runners} nameOf={nameOf} atBat={state.atBat} />
-      </div>
+          {/* Who's involved right now — the second question after the
+              count, and the one a parent asks first. */}
+          <div className="mt-3 flex items-center justify-between gap-3 border-t border-white/10 bg-black/25 px-4 py-2.5">
+            <span className="min-w-0 truncate">
+              <span className="font-broadcast text-[10px] uppercase tracking-wider text-white/40">At bat</span>
+              <span className="ml-2 font-semibold">{state.atBat != null ? nameOf(state.atBat) : "—"}</span>
+            </span>
+            <Bases bases={state.bases} />
+            <span className="min-w-0 truncate text-right">
+              <span className="font-broadcast text-[10px] uppercase tracking-wider text-white/40">P</span>
+              <span className="ml-2 font-semibold">{pitcherName}</span>
+              {pitcherId != null && (
+                <span className="ml-1.5 font-['Roboto_Mono'] text-accent">{state.pitchesByPlayer[pitcherId] ?? 0}</span>
+              )}
+            </span>
+          </div>
+        </div>
 
-      {!canScore ? (
-        <p className="mt-6 rounded-md border border-white/10 bg-white/5 p-4 text-sm text-white/60">
-          You have view-only access to this team, so scoring is disabled. The head coach can give you edit access in Team settings.
-        </p>
-      ) : (
-        <>
-          <div className="mt-4 grid grid-cols-2 gap-2 sm:grid-cols-3">
-            {PITCH_BUTTONS.map((b) => (
-              <button
-                key={b.call}
-                type="button"
-                disabled={state.complete}
-                onClick={() => record({ type: "pitch", call: b.call, pitcherId })}
-                className={`rounded-lg border px-3 py-5 font-broadcast uppercase tracking-wider text-white transition-colors active:scale-[0.98] disabled:opacity-40 ${b.tone}`}
-                data-testid={`button-pitch-${b.call}`}
-              >
-                <span className="block text-lg font-bold leading-none">{b.label}</span>
-                {b.sub && <span className="mt-1 block text-[10px] tracking-[0.18em] opacity-70">{b.sub}</span>}
-              </button>
+        {!canScore && (
+          <p className="mt-4 rounded-lg border border-white/10 bg-white/5 p-4 text-sm text-white/60">
+            You have view-only access to this team, so scoring is disabled. The head coach can give you edit
+            access in Team settings.
+          </p>
+        )}
+
+        {/* The last few plays, so a scorekeeper can check they recorded
+            what they think they did without leaving the screen. */}
+        {state.playByPlay.length > 0 && (
+          <ol className="mt-3 divide-y divide-white/5 overflow-hidden rounded-xl border border-white/10 bg-white/[0.03]">
+            {state.playByPlay.slice(-3).reverse().map((line) => (
+              <li key={line.seq} className="flex gap-2.5 px-3 py-2 text-sm">
+                <span className="w-9 shrink-0 font-['Roboto_Mono'] text-xs tabular-nums text-white/35">
+                  {line.half === "top" ? "T" : "B"}{line.inning}
+                </span>
+                <span className="text-white/80">{line.text}</span>
+              </li>
             ))}
-          </div>
+          </ol>
+        )}
 
-          <div className="mt-5">
-            <div className="mb-2 font-broadcast text-[10px] uppercase tracking-[0.2em] text-accent">How the at-bat ended</div>
-            <div className="grid grid-cols-2 gap-2 sm:grid-cols-3">
-              {PLAY_BUTTONS.map((b) => (
-                <button
-                  key={b.result}
-                  type="button"
-                  disabled={state.complete}
-                  onClick={() => record({ type: "play", result: b.result, batterId: state.atBat })}
-                  className="rounded-lg border border-white/10 bg-[#101d33] px-3 py-3.5 text-sm font-medium text-white/90 transition-colors hover:border-accent/50 hover:bg-[#16263f] active:scale-[0.98] disabled:opacity-40"
-                  data-testid={`button-play-${b.result}`}
-                >
-                  {b.label}
-                </button>
-              ))}
-            </div>
-          </div>
+        <div className="mt-3 rounded-xl border border-white/10 bg-black/20 p-3">
+          <ScoringDiamond positions={positions} runners={state.runners} nameOf={nameOf} atBat={state.atBat} />
+        </div>
 
-          <ScoringControls
+        {state.problems.length > 0 && (
+          <p className="mt-3 rounded-lg border border-amber-400/30 bg-amber-400/10 p-3 text-xs text-amber-200">
+            {state.problems.length} event{state.problems.length === 1 ? "" : "s"} couldn't be read
+            ({state.problems[0]?.reason}). Tell your developer — scoring may be incomplete.
+          </p>
+        )}
+
+        {can("full") && (
+          <WatchLinkPanel
+            gameId={gameId}
+            initialToken={(game as { watchToken?: string | null }).watchToken ?? null}
+            initialStreamUrl={(game as { streamUrl?: string | null }).streamUrl ?? null}
+          />
+        )}
+      </div>
+
+      {canScore && (
+        <>
+          <ScoringKeypad
             state={state}
-            players={players.map((p) => ({ id: p.id, name: p.name, number: p.number }))}
-            nameOf={nameOf}
+            pitcherId={pitcherId}
             record={record}
+            onUndo={undoLast}
+            onMore={() => setMoreOpen(true)}
             disabled={state.complete}
           />
-
-          <div className="mt-5 flex flex-wrap gap-2">
-            <Button
-              variant="outline"
-              onClick={undoLast}
-              disabled={!loaded}
-              className="border-white/15 bg-white/5 text-white hover:bg-white/10 hover:text-white"
-              data-testid="button-undo"
-            >
-              <Undo2 className="mr-2 h-4 w-4" /> Undo last
-            </Button>
-            <Button
-              variant="outline"
-              onClick={() => record({ type: "inning_end" })}
+          <MoreSheet open={moreOpen} onClose={() => setMoreOpen(false)} pitcherId={pitcherId} state={state} record={record}>
+            <ScoringControls
+              state={state}
+              players={players.map((p) => ({ id: p.id, name: p.name, number: p.number }))}
+              nameOf={nameOf}
+              record={record}
               disabled={state.complete}
-              className="border-white/15 bg-white/5 text-white hover:bg-white/10 hover:text-white"
-              data-testid="button-end-half"
-            >
-              End half-inning
-            </Button>
-          </div>
-
-          <p className="mt-4 text-xs text-white/40">
-            Runners advance the usual way for each result. Anything unusual — first to third on a single, a
-            runner thrown out stretching, two runs on an error — needs correcting afterwards; per-play
-            corrections are coming.
-          </p>
+              onDone={() => setMoreOpen(false)}
+            />
+          </MoreSheet>
         </>
       )}
-
-      {can("full") && (
-        <WatchLinkPanel
-          gameId={gameId}
-          initialToken={(game as { watchToken?: string | null }).watchToken ?? null}
-          initialStreamUrl={(game as { streamUrl?: string | null }).streamUrl ?? null}
-        />
-      )}
-    </div>
     </div>
   );
 }
