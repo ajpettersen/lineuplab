@@ -1,21 +1,21 @@
 import { useState } from "react";
 import type { GameEventInput, PitchCall, PlayResult, ScoringState } from "@workspace/scoring";
+import { Undo2 } from "lucide-react";
 import { Sheet, SheetContent, SheetHeader, SheetTitle } from "@/components/ui/sheet";
 
 /**
  * The scorekeeper's thumb zone.
  *
  * Shaped around how the job is actually done: one hand, phone low, eyes
- * on the field, roughly seven taps in ten being ball or strike. So those
- * two own the bottom of the screen at full width, where a thumb lands
- * without aiming, and everything rarer is one layer back.
+ * on the field. One target you can hit without aiming — PITCH — then a
+ * menu of what it was, and a second menu only when the ball is put in
+ * play. Two deliberate taps beat five adjacent buttons and a mis-tap.
  *
- * Three rules this layout is built on:
- *   - the hot path never scrolls and never confirms;
- *   - a wall of fifteen equal buttons is slower than four big ones plus a
- *     sheet, because reading is slower than reaching;
- *   - every tap buzzes, so the scorekeeper knows it registered without
- *     looking down.
+ * Undo sits beside it at the same height rather than hidden in a corner,
+ * because a scorekeeper watching the field taps the wrong thing often,
+ * and the fix has to be as reachable as the mistake.
+ *
+ * Every tap buzzes, so it's confirmed without looking down.
  */
 const HITS: Array<{ result: PlayResult; label: string }> = [
   { result: "single", label: "Single" },
@@ -37,9 +37,17 @@ const REACHED: Array<{ result: PlayResult; label: string }> = [
   { result: "interference", label: "Interference" },
 ];
 
-const RARE_PITCHES: Array<{ call: PitchCall; label: string }> = [
-  { call: "hit_by_pitch", label: "Hit By Pitch" },
+/** What the pitch was. Ordered by how often it happens. */
+const PITCH_OPTIONS: Array<{ call: PitchCall; label: string; sub?: string; tone?: string }> = [
+  { call: "ball", label: "Ball", tone: "bg-[#16294a] active:bg-[#1e3762] border-white/15" },
+  { call: "called_strike", label: "Strike", sub: "Looking", tone: "bg-accent/90 active:bg-accent border-accent text-black" },
+  { call: "swinging_strike", label: "Strike", sub: "Swinging", tone: "bg-accent/70 active:bg-accent/90 border-accent/60 text-black" },
+  { call: "foul", label: "Foul", tone: "bg-[#16294a] active:bg-[#1e3762] border-white/15" },
+  { call: "in_play", label: "In Play", tone: "bg-emerald-600 active:bg-emerald-500 border-emerald-400/60" },
+  { call: "hit_by_pitch", label: "Hit By Pitch", tone: "bg-[#16294a] active:bg-[#1e3762] border-white/15" },
 ];
+
+const RARE_PITCHES: Array<{ call: PitchCall; label: string }> = [];
 
 const RARE_RESULTS: Array<{ result: PlayResult; label: string }> = [
   { result: "intentional_walk", label: "Intentional Walk" },
@@ -62,6 +70,7 @@ export function ScoringKeypad({
   onUndo,
   onMore,
   disabled,
+  lastPlay,
 }: {
   state: ScoringState;
   pitcherId: number | null;
@@ -69,14 +78,18 @@ export function ScoringKeypad({
   onUndo: () => void;
   onMore: () => void;
   disabled: boolean;
+  /** What Undo would take back, so it can be checked before tapping. */
+  lastPlay?: string | null;
 }) {
+  const [pitchOpen, setPitchOpen] = useState(false);
   const [outcomeOpen, setOutcomeOpen] = useState(false);
 
   const pitch = (call: PitchCall) => {
     buzz();
     record({ type: "pitch", call, pitcherId });
-    // A ball in play has to resolve into something, so ask straight away
-    // rather than leaving the at-bat half-finished.
+    setPitchOpen(false);
+    // A ball in play has to become something, so the second menu follows
+    // straight on rather than leaving the at-bat half-recorded.
     if (call === "in_play") setOutcomeOpen(true);
   };
 
@@ -93,66 +106,74 @@ export function ScoringKeypad({
         style={{ paddingBottom: "env(safe-area-inset-bottom, 0px)" }}
       >
         <div className="mx-auto w-full max-w-3xl p-2 sm:p-3">
-          {/* Ball and strike: the two taps that dominate a game, at full
-              width and 88px tall — comfortably past the 44px minimum and
-              hittable without looking. */}
-          <div className="grid grid-cols-2 gap-2">
-            <KeypadButton
-              label="Ball"
-              hint={`${state.balls}`}
-              tone="bg-[#16294a] active:bg-[#1e3762] border-white/15 text-white"
-              disabled={disabled}
-              onClick={() => pitch("ball")}
-              testId="key-ball"
-            />
-            <KeypadButton
-              label="Strike"
-              hint={`${state.strikes}`}
-              tone="bg-accent active:bg-amber-300 border-accent text-black"
-              disabled={disabled}
-              onClick={() => pitch("called_strike")}
-              testId="key-strike"
-            />
-          </div>
-          <div className="mt-2 grid grid-cols-4 gap-2">
-            <SmallKey label="Swinging" disabled={disabled} onClick={() => pitch("swinging_strike")} testId="key-swinging" />
-            <SmallKey label="Foul" disabled={disabled} onClick={() => pitch("foul")} testId="key-foul" />
-            <SmallKey
-              label="In Play"
-              tone="bg-emerald-600 active:bg-emerald-500 border-emerald-400/60 text-white"
-              disabled={disabled}
-              onClick={() => pitch("in_play")}
-              testId="key-in-play"
-            />
-            <SmallKey label="More" disabled={disabled} onClick={onMore} testId="key-more" />
-          </div>
-          <div className="mt-2 flex items-center justify-between px-1">
+          {/* What Undo will take back. Worth a line of its own: the tap
+              that needs undoing is usually the one you weren't watching. */}
+          {lastPlay && (
+            <p className="mb-1.5 truncate px-1 text-center text-[11px] text-white/45" data-testid="text-last-play">
+              {lastPlay}
+            </p>
+          )}
+          <div className="grid grid-cols-[auto_1fr] gap-2">
             <button
               type="button"
               onClick={() => {
                 buzz(8);
                 onUndo();
               }}
-              className="font-broadcast text-[11px] uppercase tracking-wider text-white/50 underline-offset-4 hover:text-white hover:underline"
+              className="flex h-[88px] w-[96px] flex-col items-center justify-center rounded-xl border border-red-400/40 bg-red-500/15 font-broadcast uppercase tracking-wider text-red-200 transition-transform active:scale-[0.97] active:bg-red-500/25"
               data-testid="key-undo"
             >
-              Undo last
+              <Undo2 className="h-6 w-6" />
+              <span className="mt-1 text-xs font-bold">Undo</span>
             </button>
             <button
               type="button"
-              onClick={() => setOutcomeOpen(true)}
               disabled={disabled}
-              className="font-broadcast text-[11px] uppercase tracking-wider text-accent underline-offset-4 hover:underline disabled:opacity-40"
-              data-testid="key-result"
+              onClick={() => {
+                buzz();
+                setPitchOpen(true);
+              }}
+              className="flex h-[88px] items-center justify-center rounded-xl border border-accent bg-accent font-broadcast text-3xl font-bold uppercase tracking-wider text-black transition-transform active:scale-[0.98] active:bg-amber-300 disabled:opacity-40"
+              data-testid="key-pitch"
             >
-              Record result
+              Pitch
             </button>
+          </div>
+          <div className="mt-2 grid grid-cols-2 gap-2">
+            <SmallKey label="Record result" disabled={disabled} onClick={() => setOutcomeOpen(true)} testId="key-result" />
+            <SmallKey label="More" disabled={disabled} onClick={onMore} testId="key-more" />
           </div>
         </div>
       </div>
 
-      <Sheet open={outcomeOpen} onOpenChange={setOutcomeOpen}>
+      {/* First menu: what the pitch was. */}
+      <Sheet open={pitchOpen} onOpenChange={setPitchOpen}>
         <SheetContent side="bottom" className="border-white/10 bg-[#0a1424] text-white">
+          <SheetHeader>
+            <SheetTitle className="font-broadcast text-sm uppercase tracking-[0.18em] text-accent">
+              The pitch was…
+            </SheetTitle>
+          </SheetHeader>
+          <div className="grid grid-cols-2 gap-2 pt-2">
+            {PITCH_OPTIONS.map((p) => (
+              <button
+                key={`${p.call}-${p.sub ?? ""}`}
+                type="button"
+                onClick={() => pitch(p.call)}
+                className={`flex h-20 flex-col items-center justify-center rounded-xl border font-broadcast uppercase tracking-wider text-white transition-transform active:scale-[0.97] ${p.tone ?? ""}`}
+                data-testid={`pitch-${p.call}${p.sub ? `-${p.sub.toLowerCase()}` : ""}`}
+              >
+                <span className="text-xl font-bold leading-none">{p.label}</span>
+                {p.sub && <span className="mt-1 text-[10px] tracking-[0.18em] opacity-70">{p.sub}</span>}
+              </button>
+            ))}
+          </div>
+        </SheetContent>
+      </Sheet>
+
+      {/* Second menu: only when the ball was put in play. */}
+      <Sheet open={outcomeOpen} onOpenChange={setOutcomeOpen}>
+        <SheetContent side="bottom" className="max-h-[85dvh] overflow-y-auto border-white/10 bg-[#0a1424] text-white">
           <SheetHeader>
             <SheetTitle className="font-broadcast text-sm uppercase tracking-[0.18em] text-accent">
               How did the at-bat end?
@@ -242,35 +263,6 @@ function OutcomeGroup({
 
 function GroupTitle({ children }: { children: React.ReactNode }) {
   return <div className="mb-1.5 font-broadcast text-[10px] uppercase tracking-[0.2em] text-white/40">{children}</div>;
-}
-
-function KeypadButton({
-  label,
-  hint,
-  tone,
-  disabled,
-  onClick,
-  testId,
-}: {
-  label: string;
-  hint: string;
-  tone: string;
-  disabled: boolean;
-  onClick: () => void;
-  testId: string;
-}) {
-  return (
-    <button
-      type="button"
-      disabled={disabled}
-      onClick={onClick}
-      className={`flex h-[88px] flex-col items-center justify-center rounded-xl border font-broadcast uppercase tracking-wider transition-transform active:scale-[0.97] disabled:opacity-40 ${tone}`}
-      data-testid={testId}
-    >
-      <span className="text-2xl font-bold leading-none">{label}</span>
-      <span className="mt-1 font-['Roboto_Mono'] text-xs opacity-60">{hint}</span>
-    </button>
-  );
 }
 
 function SmallKey({

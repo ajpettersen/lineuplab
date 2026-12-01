@@ -234,6 +234,7 @@ export default function Scorekeeper() {
             onUndo={undoLast}
             onMore={() => setMoreOpen(true)}
             disabled={state.complete}
+            lastPlay={state.playByPlay[state.playByPlay.length - 1]?.text ?? null}
           />
           <MoreSheet open={moreOpen} onClose={() => setMoreOpen(false)} pitcherId={pitcherId} state={state} record={record}>
             <ScoringControls
