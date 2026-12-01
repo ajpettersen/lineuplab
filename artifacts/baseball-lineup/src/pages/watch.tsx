@@ -163,7 +163,14 @@ export default function Watch() {
 
   const embed = snapshot.streamUrl ? embedUrl(snapshot.streamUrl) : null;
   return (
-    <div className="min-h-[100dvh] bg-[hsl(220,30%,10%)] p-3 text-white">
+    <div
+      className="min-h-[100dvh] bg-[hsl(220,30%,10%)] p-3 text-white"
+      style={{
+        // No app shell on this page, so it clears the status bar itself.
+        paddingTop: "max(0.75rem, env(safe-area-inset-top))",
+        paddingBottom: "max(0.75rem, env(safe-area-inset-bottom))",
+      }}
+    >
       <div className="mx-auto w-full max-w-3xl space-y-3">
         {embed && (
           <div className="aspect-video w-full overflow-hidden rounded-xl bg-black">

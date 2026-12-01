@@ -113,15 +113,19 @@ export default function Scorekeeper() {
 
   return (
     <div className="min-h-[100dvh] bg-[#07101f] pb-[260px] text-white">
-      <div className="mx-auto w-full max-w-3xl px-3 pt-3 sm:px-4">
+      <div
+        className="mx-auto w-full max-w-3xl px-3 sm:px-4"
+        style={{ paddingTop: "max(0.75rem, env(safe-area-inset-top))" }}
+      >
         {/* Status line. Kept to one row so the count below it stays the
             first thing the eye lands on. */}
         <div className="mb-2 flex items-center justify-between gap-2">
           <Link
             href={`/games/${gameId}`}
-            className="inline-flex items-center gap-1 font-broadcast text-[11px] uppercase tracking-wider text-white/40 hover:text-white"
+            className="-ml-2 inline-flex h-11 items-center gap-1.5 rounded-lg px-3 font-broadcast text-xs uppercase tracking-wider text-white/70 hover:bg-white/10 hover:text-white active:bg-white/15"
+            data-testid="link-back-to-game"
           >
-            <ArrowLeft className="h-4 w-4" /> Game
+            <ArrowLeft className="h-5 w-5" /> Game
           </Link>
           <div className="flex items-center gap-2">
             {syncError && (
