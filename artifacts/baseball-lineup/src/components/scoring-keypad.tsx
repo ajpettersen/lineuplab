@@ -54,6 +54,22 @@ const RARE_RESULTS: Array<{ result: PlayResult; label: string }> = [
   { result: "dropped_third_strike", label: "Dropped 3rd Strike" },
 ];
 
+/** Outcomes where a fielder was involved, so it's worth asking who. */
+const FIELDED = new Set<PlayResult>(["field_out", "double_play", "error", "fielders_choice", "sacrifice"]);
+
+/** Scorebook numbers. 1 is the pitcher, 9 is right field. */
+const POSITION_KEYS: Array<{ code: string; label: string }> = [
+  { code: "1", label: "P" },
+  { code: "2", label: "C" },
+  { code: "3", label: "1B" },
+  { code: "4", label: "2B" },
+  { code: "5", label: "3B" },
+  { code: "6", label: "SS" },
+  { code: "7", label: "LF" },
+  { code: "8", label: "CF" },
+  { code: "9", label: "RF" },
+];
+
 /** A short buzz confirms the tap so nobody has to look down to check. */
 function buzz(ms = 12): void {
   try {
@@ -93,10 +109,26 @@ export function ScoringKeypad({
     if (call === "in_play") setOutcomeOpen(true);
   };
 
+  const [fieldersFor, setFieldersFor] = useState<PlayResult | null>(null);
+
   const outcome = (result: PlayResult) => {
     buzz(18);
-    record({ type: "play", result, batterId: state.atBat });
     setOutcomeOpen(false);
+    // Fielded outcomes are worth asking about — it's what turns "is out"
+    // into "6-3" and gives errors somewhere to land. Skippable, because
+    // a scorekeeper watching the next pitch shouldn't be held up.
+    if (FIELDED.has(result)) {
+      setFieldersFor(result);
+      return;
+    }
+    record({ type: "play", result, batterId: state.atBat });
+  };
+
+  const withFielders = (fielders: string[]) => {
+    if (!fieldersFor) return;
+    buzz(18);
+    record({ type: "play", result: fieldersFor, batterId: state.atBat, ...(fielders.length > 0 ? { fielders } : {}) });
+    setFieldersFor(null);
   };
 
   return (
@@ -168,6 +200,19 @@ export function ScoringKeypad({
               </button>
             ))}
           </div>
+        </SheetContent>
+      </Sheet>
+
+      {/* Third menu: who fielded it. Optional — Skip records the play
+          without it rather than blocking on detail nobody saw. */}
+      <Sheet open={fieldersFor != null} onOpenChange={(o) => !o && setFieldersFor(null)}>
+        <SheetContent side="bottom" className="border-white/10 bg-[#0a1424] text-white">
+          <SheetHeader>
+            <SheetTitle className="font-broadcast text-sm uppercase tracking-[0.18em] text-accent">
+              Who fielded it?
+            </SheetTitle>
+          </SheetHeader>
+          <FielderPicker onDone={withFielders} />
         </SheetContent>
       </Sheet>
 
@@ -270,6 +315,56 @@ export function MoreSheet({
         </div>
       </SheetContent>
     </Sheet>
+  );
+}
+
+/**
+ * Tap fielders in the order they touched the ball: 6 then 3 for a
+ * grounder to short. Shown as position names, stored as the numbers a
+ * scorebook uses.
+ */
+function FielderPicker({ onDone }: { onDone: (fielders: string[]) => void }) {
+  const [picked, setPicked] = useState<string[]>([]);
+  return (
+    <div className="pt-2">
+      <p className="mb-2 text-[11px] text-white/40">
+        {picked.length > 0 ? `Play: ${picked.join("-")}` : "Tap in the order they touched it."}
+      </p>
+      <div className="grid grid-cols-3 gap-2">
+        {POSITION_KEYS.map((p) => (
+          <button
+            key={p.code}
+            type="button"
+            onClick={() => {
+              buzz(8);
+              setPicked((cur) => [...cur, p.code]);
+            }}
+            className="h-14 rounded-lg border border-white/10 bg-[#16294a] font-broadcast text-sm uppercase tracking-wider transition-transform active:scale-[0.97] active:bg-[#1e3762]"
+            data-testid={`fielder-${p.code}`}
+          >
+            <span className="font-['Roboto_Mono'] text-accent">{p.code}</span> {p.label}
+          </button>
+        ))}
+      </div>
+      <div className="mt-3 grid grid-cols-2 gap-2">
+        <button
+          type="button"
+          onClick={() => onDone([])}
+          className="h-12 rounded-lg border border-white/10 text-sm text-white/60 active:bg-white/10"
+          data-testid="fielder-skip"
+        >
+          Skip
+        </button>
+        <button
+          type="button"
+          onClick={() => onDone(picked)}
+          className="h-12 rounded-lg border border-accent bg-accent font-broadcast text-sm uppercase tracking-wider text-black active:scale-[0.98]"
+          data-testid="fielder-done"
+        >
+          Done
+        </button>
+      </div>
+    </div>
   );
 }
 

@@ -14,6 +14,7 @@ import { ScoringDiamond } from "@/components/scoring-diamond";
 import { ScoringControls } from "@/components/scoring-controls";
 import { MoreSheet, ScoringKeypad } from "@/components/scoring-keypad";
 import { PlayEditor } from "@/components/play-editor";
+import { LiveBoxScore } from "@/components/live-box-score";
 import { formatPlayerNameShort } from "@/lib/player-name";
 
 /**
@@ -225,6 +226,8 @@ export default function Scorekeeper() {
         {state.playByPlay.length > 0 && canScore && (
           <p className="mt-1.5 px-1 text-[11px] text-white/30">Tap a play to fix or delete it.</p>
         )}
+
+        <LiveBoxScore state={state} nameOf={nameOf} order={state.order} />
 
         <div className="mt-3 rounded-xl border border-white/10 bg-black/20 p-3">
           <ScoringDiamond positions={positions} runners={state.runners} nameOf={nameOf} atBat={state.atBat} />
