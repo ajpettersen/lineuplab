@@ -15,6 +15,7 @@ import { ScoringControls } from "@/components/scoring-controls";
 import { MoreSheet, ScoringKeypad } from "@/components/scoring-keypad";
 import { PlayEditor } from "@/components/play-editor";
 import { LiveBoxScore } from "@/components/live-box-score";
+import { RunnerSheet } from "@/components/runner-sheet";
 import { formatPlayerNameShort } from "@/lib/player-name";
 
 /**
@@ -74,6 +75,8 @@ export default function Scorekeeper() {
   const [moreOpen, setMoreOpen] = useState(false);
   const qc = useQueryClient();
   const [editingPlay, setEditingPlay] = useState<(typeof state.playByPlay)[number] | null>(null);
+  /** Base whose runner is being dealt with in detail (press and hold). */
+  const [runnerBase, setRunnerBase] = useState<1 | 2 | 3 | null>(null);
 
   // Which dugout we're in decides who bats in which half. The calendar
   // sync sets it from the feed; "home" is the fallback when nothing says.
@@ -230,7 +233,22 @@ export default function Scorekeeper() {
         <LiveBoxScore state={state} nameOf={nameOf} order={state.order} />
 
         <div className="mt-3 rounded-xl border border-white/10 bg-black/20 p-3">
-          <ScoringDiamond positions={positions} runners={state.runners} nameOf={nameOf} atBat={state.atBat} />
+          <ScoringDiamond
+            positions={positions}
+            runners={state.runners}
+            nameOf={nameOf}
+            atBat={state.atBat}
+            onRunnerTap={
+              canScore && !state.complete
+                ? (base) =>
+                    // Tap = up one base. Why they moved can be corrected
+                    // later; getting the runner to the right bag now is
+                    // what matters mid-inning.
+                    record({ type: "runner", action: "advance", from: base, to: (base + 1) as 1 | 2 | 3 | 4 })
+                : undefined
+            }
+            onRunnerHold={canScore && !state.complete ? (base) => setRunnerBase(base) : undefined}
+          />
         </div>
 
         {state.problems.length > 0 && (
@@ -250,6 +268,14 @@ export default function Scorekeeper() {
       </div>
 
       <PlayEditor play={editingPlay} onClose={() => setEditingPlay(null)} record={record} />
+
+      <RunnerSheet
+        base={runnerBase}
+        state={state}
+        nameOf={nameOf}
+        record={record}
+        onClose={() => setRunnerBase(null)}
+      />
 
       {canScore && (
         <>

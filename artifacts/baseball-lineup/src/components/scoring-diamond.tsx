@@ -1,3 +1,4 @@
+import { useRef } from "react";
 import type { Runner } from "@workspace/scoring";
 
 /**
@@ -35,12 +36,18 @@ export function ScoringDiamond({
   runners,
   nameOf,
   atBat,
+  onRunnerTap,
+  onRunnerHold,
 }: {
   /** Position code → player id, for the inning being scored. */
   positions: Record<string, number>;
   runners: [Runner, Runner, Runner];
   nameOf: (playerId: number) => string;
   atBat: number | null;
+  /** Tap a runner: moves them up one base (home = scores). */
+  onRunnerTap?: (base: 1 | 2 | 3) => void;
+  /** Hold a runner: everything else — why they moved, or that they were out. */
+  onRunnerHold?: (base: 1 | 2 | 3) => void;
 }) {
   return (
     <div className="relative mx-auto aspect-square w-full max-w-sm overflow-hidden rounded-lg bg-[radial-gradient(ellipse_at_50%_85%,#1d4428_0%,#15311d_60%,#102417_100%)]">
@@ -70,30 +77,136 @@ export function ScoringDiamond({
       {BASE_SPOTS.map((b, i) => {
         const runner = runners[i];
         const occupied = runner !== undefined;
+        const base = (i + 1) as 1 | 2 | 3;
+        const label = occupied
+          ? `${typeof runner === "number" ? nameOf(runner) : "Runner"} on ${b.label} — tap to advance, hold for more`
+          : `${b.label} empty`;
         return (
-          <span
+          <BaseSpot
             key={b.label}
-            className="absolute -translate-x-1/2 -translate-y-1/2 text-center"
-            style={{ left: `${b.left}%`, top: `${b.top}%` }}
-          >
-            <span
-              className={`mx-auto block h-4 w-4 rotate-45 rounded-[2px] ${occupied ? "bg-accent shadow-[0_0_10px_rgba(251,191,36,0.6)]" : "bg-white/35"}`}
-              aria-label={occupied ? `Runner on ${b.label}` : `${b.label} empty`}
-            />
-            {occupied && (
-              <span className="mt-1 block max-w-[5.5rem] truncate text-[11px] font-semibold text-accent drop-shadow">
-                {typeof runner === "number" ? nameOf(runner) : "Runner"}
-              </span>
-            )}
-          </span>
+            left={b.left}
+            top={b.top}
+            occupied={occupied}
+            interactive={occupied && !!onRunnerTap}
+            ariaLabel={label}
+            name={occupied ? (typeof runner === "number" ? nameOf(runner) : "Runner") : null}
+            onTap={() => onRunnerTap?.(base)}
+            onHold={() => onRunnerHold?.(base)}
+          />
         );
       })}
 
+      {onRunnerTap && runners.some((r) => r !== undefined) && (
+        <span className="absolute left-1/2 top-1.5 -translate-x-1/2 rounded-full bg-black/55 px-2.5 py-0.5 text-[10px] text-white/50">
+          Tap a runner to advance · hold for more
+        </span>
+      )}
       {atBat != null && (
         <span className="absolute bottom-2 left-1/2 -translate-x-1/2 rounded-full border border-accent/30 bg-black/65 px-3 py-1 font-broadcast text-[11px] uppercase tracking-wider text-white/70">
           At bat <span className="ml-1 font-bold text-accent">{nameOf(atBat)}</span>
         </span>
       )}
     </div>
+  );
+}
+
+/**
+ * One base. A tap advances that runner a base — the common case, and
+ * worth being instant. Press and hold opens the rest (why they moved,
+ * scoring from third, thrown out), so the quick action stays quick
+ * without hiding the detail.
+ */
+function BaseSpot({
+  left,
+  top,
+  occupied,
+  interactive,
+  ariaLabel,
+  name,
+  onTap,
+  onHold,
+}: {
+  left: number;
+  top: number;
+  occupied: boolean;
+  interactive: boolean;
+  ariaLabel: string;
+  name: string | null;
+  onTap: () => void;
+  onHold: () => void;
+}) {
+  const holdTimer = useRef<ReturnType<typeof setTimeout> | null>(null);
+  const held = useRef(false);
+
+  const startHold = () => {
+    held.current = false;
+    holdTimer.current = setTimeout(() => {
+      held.current = true;
+      try {
+        navigator.vibrate?.(20);
+      } catch {
+        // Not supported — the sheet opening is feedback enough.
+      }
+      onHold();
+    }, 450);
+  };
+  const endHold = () => {
+    if (holdTimer.current) clearTimeout(holdTimer.current);
+    holdTimer.current = null;
+  };
+
+  const content = (
+    <>
+      <span
+        className={`mx-auto block h-4 w-4 rotate-45 rounded-[2px] ${
+          occupied ? "bg-accent shadow-[0_0_10px_rgba(251,191,36,0.6)]" : "bg-white/35"
+        }`}
+      />
+      {name && (
+        <span className="mt-1 block max-w-[5.5rem] truncate text-[11px] font-semibold text-accent drop-shadow">
+          {name}
+        </span>
+      )}
+    </>
+  );
+
+  if (!interactive) {
+    return (
+      <span
+        className="absolute -translate-x-1/2 -translate-y-1/2 text-center"
+        style={{ left: `${left}%`, top: `${top}%` }}
+        aria-label={ariaLabel}
+      >
+        {content}
+      </span>
+    );
+  }
+
+  return (
+    <button
+      type="button"
+      className="absolute -translate-x-1/2 -translate-y-1/2 rounded-lg p-2 text-center transition-transform active:scale-95"
+      style={{ left: `${left}%`, top: `${top}%` }}
+      aria-label={ariaLabel}
+      data-testid={`base-runner-${left}`}
+      onPointerDown={startHold}
+      onPointerUp={endHold}
+      onPointerLeave={endHold}
+      onClick={() => {
+        // A completed hold already acted; don't advance as well.
+        if (held.current) {
+          held.current = false;
+          return;
+        }
+        try {
+          navigator.vibrate?.(12);
+        } catch {
+          // ignore
+        }
+        onTap();
+      }}
+    >
+      {content}
+    </button>
   );
 }

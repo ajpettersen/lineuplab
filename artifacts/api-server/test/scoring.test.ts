@@ -352,4 +352,18 @@ s = replay([
 ], broadcast);
 assert.ok(s.playByPlay[0]?.text.includes("(6-3)"), `expected the fielders, got ${s.playByPlay[0]?.text}`);
 
+// ── a double play through the whole replay, not just the rule ────────
+s = replay([play({ result: "single" }), play({ result: "double_play" })], broadcast);
+assert.equal(s.outs, 2, "a double play adds two outs");
+assert.deepEqual(s.runners, [undefined, undefined, undefined], "both the runner and the batter are gone");
+assert.ok(s.playByPlay.some((l) => l.text.includes("double play")), "and it's announced");
+
+// With one out already, a double play ends the half.
+s = replay([play({}), play({ result: "single" }), play({ result: "double_play" })], broadcast);
+assert.equal(s.half, "bottom", "one out plus two ends the inning");
+
+// Tapping it with the bases empty still records the batter's out.
+s = replay([play({ result: "double_play" })], broadcast);
+assert.equal(s.outs, 2, "scored as two even with nobody on — the scorekeeper said double play");
+
 console.log("scoring: all assertions passed");

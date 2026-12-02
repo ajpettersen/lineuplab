@@ -205,7 +205,11 @@ export function ScoringKeypad({
 
       {/* Third menu: who fielded it. Optional — Skip records the play
           without it rather than blocking on detail nobody saw. */}
-      <Sheet open={fieldersFor != null} onOpenChange={(o) => !o && setFieldersFor(null)}>
+      {/* Dismissing this sheet must still record the play. The outcome
+          was already chosen; who fielded it is optional detail, and
+          throwing the whole at-bat away because the sheet was swiped
+          shut is how a double play ends up adding no outs. */}
+      <Sheet open={fieldersFor != null} onOpenChange={(o) => !o && fieldersFor && withFielders([])}>
         <SheetContent side="bottom" className="border-white/10 bg-[#0a1424] text-white">
           <SheetHeader>
             <SheetTitle className="font-broadcast text-sm uppercase tracking-[0.18em] text-accent">
