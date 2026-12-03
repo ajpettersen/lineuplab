@@ -1,3 +1,4 @@
+import { SpotSelect } from "@/components/basketball/spot-select";
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import {
   DndContext,
@@ -98,6 +99,8 @@ import {
   stopClock,
   subDue,
   swapPlayers,
+  moveOnCourt,
+  spotsNow,
   takeOut,
   addFoul,
   foulsOf,
@@ -477,7 +480,7 @@ function BenchRow({
         className={`flex min-w-0 flex-1 touch-none select-none items-center gap-2 text-left ${compact ? "min-h-10" : "h-full min-h-9"}`}
       >
         {!compact && <GripVertical className="h-4 w-4 shrink-0 text-muted-foreground" aria-hidden="true" />}
-        {!compact && <span className="w-4 text-xs font-bold text-muted-foreground">{role}</span>}
+        {!compact && <span className="w-5 text-xs font-bold text-muted-foreground">{role}</span>}
         <span className={`flex-1 truncate font-semibold ${compact ? "text-base" : "text-lg"}`}>{name}</span>
         {compact && minutes && !comingIn && (
           <span
@@ -688,14 +691,15 @@ export default function BasketballCourtDisplay({ framed = false }: { /** Already
   // Players who stay on keep their spot on the court drawing.
   const previousSpots = useRef<Map<string, CourtSpot> | null>(null);
   const onCourtKey = view ? onCourt(view).map((g) => g.join(",")).join("|") : "";
+  const spotsKey = view ? JSON.stringify(spotsNow(view)) : "";
   const spots = useMemo(() => {
     if (!view) return [];
     const next = courtSpots(view, previousSpots.current);
     previousSpots.current = new Map(next.filter((x) => x.spot !== null).map((x) => [x.id, x.spot as CourtSpot]));
     return next;
-    // Only when who's on court changes.
+    // Only when who's on court changes, or the coach moves someone.
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [onCourtKey]);
+  }, [onCourtKey, spotsKey]);
 
   // First names (plus an initial when two match): quick to read and fits a phone.
   const roster = view?.players;
@@ -811,10 +815,16 @@ export default function BasketballCourtDisplay({ framed = false }: { /** Already
     }
   };
   const subMade = () => {
-    if (mine) takeSpots(pairs);
+    // Also once the coach has moved someone: the plan's usual spots don't fit anymore.
+    if (mine || (view && spotsNow(view))) takeSpots(pairs);
     act(makeSub);
   };
+  // Both on court: they trade spots on the floor and the subs stay the same.
+  const moveTo = (id: string, spot: CourtSpot) => act((s, t) => moveOnCourt(s, t, spots, id, spot));
   const swap = (a: string, b: string) => {
+    const spotOf = (id: string) => spots.find((x) => x.id === id)?.spot;
+    const to = spotOf(b);
+    if (spotOf(a) && to) return moveTo(a, to);
     takeSpots([{ in: a, out: b }]);
     act((s, t) => swapPlayers(s, t, a, b));
   };
@@ -892,7 +902,9 @@ export default function BasketballCourtDisplay({ framed = false }: { /** Already
     const role = view.players.find((p) => p.id === id)?.role;
     return layoutGroups.find((x) => x.key === role) ?? null;
   };
-  const roleOf = (id: string) => groupFor(id)?.short ?? "";
+  // With the coach's own fives, the spot they'll play; else their group's letter.
+  const fivesOn = !view.script && view.groups.length === 1 && Object.keys(view.homes ?? {}).length > 5;
+  const roleOf = (id: string) => (fivesOn && view.homes?.[id] ? SPOT_LABEL[view.homes[id]] : groupFor(id)?.short ?? "");
   const minutes = [...view.players]
     .filter((p) => view.playedSec[p.id] !== undefined)
     .sort((a, b) => owed(b.id) - owed(a.id) || a.name.localeCompare(b.name));
@@ -1001,12 +1013,14 @@ export default function BasketballCourtDisplay({ framed = false }: { /** Already
     const fouls = foulsOf(view, p.id);
     const out = view.outIds.includes(p.id);
     const target = targets.get(p.id);
+    const spot = spots.find((x) => x.id === p.id)?.spot;
     return (
       <li key={p.id} className={`flex min-h-14 items-center gap-2 overflow-hidden rounded-md border px-2 pad:min-h-0 pad:px-3 ${out ? "border-dashed bg-muted/50" : ""}`}>
+        {spot && view.phase !== "final" && <SpotSelect spot={spot} name={p.name} onChange={(to) => moveTo(p.id, to)} className="max-h-full max-w-16 pad:max-w-none" />}
         <div className="min-w-0 flex-1">
           <div className={`flex items-baseline gap-2 ${tight ? "" : "pad:text-xl low:text-base"}`}>
             <span className={`truncate font-bold leading-tight ${out ? "text-muted-foreground" : ""}`}>{nameOf(p.id)}</span>
-            <span className="truncate text-xs text-muted-foreground">{out ? "Out of the game" : `${groupFor(p.id)?.one ?? ""}${p.big ? " · Big" : ""}`}</span>
+            <span className={`truncate text-xs text-muted-foreground ${spot ? "hidden pad:inline" : ""}`}>{out ? "Out of the game" : `${groupFor(p.id)?.one ?? ""}${p.big ? " · Big" : ""}`}</span>
           </div>
           <div className="flex items-center gap-2 overflow-hidden whitespace-nowrap text-sm leading-tight">
             <span className="font-mono tabular-nums">{fmt(view.playedSec[p.id] ?? 0)}</span>
@@ -1020,7 +1034,7 @@ export default function BasketballCourtDisplay({ framed = false }: { /** Already
           onClick={() => giveFoul(p, 1)}
           disabled={fouls >= FOUL_OUT || out}
           aria-label={`Foul on ${p.name} (${fouls} so far)`}
-          className={`h-full max-h-11 min-h-9 w-[4.5rem] shrink-0 whitespace-nowrap rounded-md border-2 text-base font-bold tabular-nums disabled:opacity-70 ${
+          className={`h-full max-h-11 min-h-9 w-14 pad:w-[4.5rem] shrink-0 whitespace-nowrap rounded-md border-2 text-base font-bold tabular-nums disabled:opacity-70 ${
             fouls >= FOUL_OUT
               ? "border-red-600 bg-red-600 text-white"
               : fouls === FOUL_OUT - 1
@@ -1550,13 +1564,13 @@ export default function BasketballCourtDisplay({ framed = false }: { /** Already
             hint={
               selected ? (
                 <>
-                  Tap a player to swap with {nameOf(selected)}.
+                  {onIds.has(selected) ? `Tap the bench to sub ${nameOf(selected)}, or the court to trade spots.` : `Tap who ${nameOf(selected)} goes in for.`}
                   {onIds.has(selected) && (
                     <Button variant="outline" size="sm" className="gap-1" onClick={() => act((s, t) => takeOut(s, t, selected))}><UserMinus className="h-4 w-4" /> Out of the game</Button>
                   )}
                 </>
               ) : view.phase === "final" ? null : (
-                "To sub, drag a bench player onto the court, or tap two players."
+                "Tap two players to sub or trade spots (or drag)."
               )
             }
           />

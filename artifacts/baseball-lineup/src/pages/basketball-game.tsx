@@ -48,7 +48,7 @@ import { QuickScoreDialog } from "@/components/quick-score-dialog";
 import { SeasonPriorityButton, SeasonPriorityNotes, useSeasonPriority } from "@/components/basketball/season-priority";
 import { FlexFiveDialog, FlexLengthField, type FlexChoice } from "@/components/basketball/flex-controls";
 import { FixOrderForRules } from "@/components/basketball/fix-order-button";
-import { fivesFromOrder, fivesOrder, fivesToShifts, flipFives, homeSpots, settleFives, type Fives } from "@/lib/basketball-fives";
+import { fivesFromOrder, fivesOrder, fivesToShifts, flipFives, homeSpots, moveToSpot, settleFives, type Fives } from "@/lib/basketball-fives";
 import { effectiveStatus } from "@/lib/game-status";
 import {
   buildRotation,
@@ -76,6 +76,8 @@ import {
   gameFives,
   gameLineupKey,
   gameRotationInput,
+  gameStarterSpots,
+  hasOwnPlan,
   rotationPlayers,
   saveGameLineup,
   type BasketballSetup,
@@ -159,7 +161,7 @@ function SetLineupDialog({
   const [flex, setFlex] = useState<FlexChoice>(flexChoiceOf(start, setup));
   // A game loaded from the coach's own sheet keeps following it unless they switch it off.
   const savedFives = useMemo(() => gameFives(setup, initial), [setup, initial]);
-  const hasPlan = !!initial?.customShifts?.length && !savedFives;
+  const hasPlan = hasOwnPlan(setup, initial);
   const [keepPlan, setKeepPlan] = useState(hasPlan);
   const validShift = Number.isFinite(shiftMinutes) && shiftMinutes >= 0.5 && shiftMinutes <= setup.settings.halfMinutes;
   const shiftsPerHalf = validShift ? Math.ceil(setup.settings.halfMinutes / shiftMinutes - 1e-9) : 0;
@@ -176,12 +178,14 @@ function SetLineupDialog({
   // Five at a time: the coach sets the two fives. Until they change something,
   // they follow the starting order; whoever is out leaves and comes back on their own.
   const byFives = subSize === 5 && !keepPlan && present.length >= 5;
+  // 1–4 at a time: where each starter plays (theirs until the coach changes one).
+  const [spotsPicked, setSpotsPicked] = useState<Record<string, CourtSpot> | null>(() => gameStarterSpots(initial));
   const [fivesSet, setFives] = useState<Fives | null>(savedFives);
   const fives = useMemo(() => {
     if (!byFives) return null;
-    return fivesSet ? settleFives(fivesSet, present.map((p) => p.id)) : fivesFromOrder(players, setup.settings, order, absentList);
+    return fivesSet ? settleFives(fivesSet, present.map((p) => p.id)) : fivesFromOrder(players, setup.settings, order, absentList, spotsPicked);
     // eslint-disable-next-line react-hooks/exhaustive-deps -- `present` is players minus absentList
-  }, [byFives, fivesSet, players, setup, order, absentList]);
+  }, [byFives, fivesSet, players, setup, order, absentList, spotsPicked]);
   const preview = useMemo(
     () =>
       fives && validShift
@@ -196,14 +200,25 @@ function SetLineupDialog({
         : null,
     [fives, validShift, players, prioritySettings, absentList, setup],
   );
+  const starterSpots = useMemo((): Record<string, CourtSpot> => {
+    if (keepPlan || byFives) return {};
+    const result = buildRotation({ players, settings: { ...setup.settings, subSize: subSize || 2, flexShifts: 0, flexMinutes: null }, order, absentIds: absentList, starterSpots: spotsPicked });
+    return Object.fromEntries([...(shiftSpots(result, withLayoutRoles(players, setup.settings)).get(0) ?? [])].map(([spot, id]) => [id, spot]));
+  }, [keepPlan, byFives, players, setup, subSize, order, absentList, spotsPicked]);
+  const starterShifts = () => {
+    const ids = Object.keys(starterSpots).sort((a, b) => starterSpots[a] - starterSpots[b]).map(Number);
+    return spotsPicked && ids.length === 5 ? [ids] : null;
+  };
   const plannedMin = new Map(preview?.minutes.map((m) => [m.id, m.minutes]));
   const changeOrder = (next: string[]) => {
     setOrder(next);
     if (byFives) setFives(fivesFromOrder(players, setup.settings, next, absentList));
+    else setSpotsPicked(null);
   };
   const pickSubSize = (n: number) => {
     // Leaving the fives: the same players still start where the groups allow it.
     if (fives && n !== 5) setOrder([...fivesOrder(fives), ...order.filter((id) => !fivesOrder(fives).includes(id))]);
+    if (fives && n !== 5) setSpotsPicked(null);
     setSubSize(n);
   };
 
@@ -337,11 +352,11 @@ function SetLineupDialog({
               <>
                 <div className={`grid gap-4 ${queues.length >= 3 ? "md:grid-cols-3" : queues.length === 2 ? "sm:grid-cols-2" : ""}`}>
                   {queues.map((q, i) => (
-                    <QueueList key={q.group.key} title={q.group.label} players={q.players} starters={keepPlan ? 0 : q.group.spots.length} onReorder={(ids) => setOrder(reorderGroup(queues, i, ids.map(String), order))} />
+                    <QueueList key={q.group.key} title={q.group.label} players={q.players} spots={starterSpots} onSpot={(pid, spot) => setSpotsPicked(moveToSpot(starterSpots, pid, spot))} onReorder={(ids) => setOrder(reorderGroup(queues, i, ids.map(String), order))} />
                   ))}
                 </div>
                 <p className="mt-2 text-xs text-muted-foreground">
-                  Use the arrows (or drag) to move someone up or down. Everyone below the starters comes in, in this order, for a player in the same group.
+                  The starters show where they play. Pick another spot and whoever has it trades with them. Use the arrows (or drag) to change who starts. Everyone below the starters comes in, in this order, for a player in the same group.
                 </p>
                 {!keepPlan && <SeasonPriorityNotes notes={priority.notes} />}
               </>
@@ -391,7 +406,7 @@ function SetLineupDialog({
                 shiftMinutes: shiftMinutes === setup.settings.shiftMinutes ? null : shiftMinutes,
                 flexShifts: flexSettings(flex, setup).flexShifts,
                 flex: { minutes: flexSettings(flex, setup).flexMinutes, ids: (initial?.flex?.ids ?? []).filter((id) => !absent.has(String(id))) },
-                customShifts: keepPlan ? initial?.customShifts ?? null : fives ? withFives(fives).customShifts : null,
+                customShifts: keepPlan ? initial?.customShifts ?? null : fives ? withFives(fives).customShifts : starterShifts(),
               })
             }
             className="gap-2"
@@ -528,7 +543,7 @@ export default function BasketballGame() {
   const recorded = [...(stats?.players ?? [])].sort(
     (a, b) => Number(b.started) - Number(a.started) || b.seconds - a.seconds || a.name.localeCompare(b.name),
   );
-  const ownPlan = !!lineup?.customShifts && !(setup && gameFives(setup, lineup));
+  const ownPlan = !!setup && hasOwnPlan(setup, lineup);
   const presentCount = setup && lineup ? setup.players.length - lineup.absentIds.length : 0;
 
   const GridRow = ({ row, first }: { row: RotationRow; first: boolean }) => {
@@ -746,8 +761,10 @@ export default function BasketballGame() {
                             quickSave.mutate({
                               subSize: n,
                               ...(n === 5 && here >= 5
-                                ? withFives(fivesFromOrder(rotationPlayers(setup), setup.settings, lineup.order.map(String), lineup.absentIds.map(String)))
-                                : { customShifts: null }),
+                                ? withFives(fivesFromOrder(rotationPlayers(setup), setup.settings, lineup.order.map(String), lineup.absentIds.map(String), gameStarterSpots(lineup)))
+                                : gameStarterSpots(lineup) && n !== 5
+                                  ? {}
+                                  : { customShifts: null }),
                             });
                           }}
                           className={`h-9 w-9 rounded-md border-2 text-sm font-bold ${lineup.subSize === n ? "border-primary bg-primary text-primary-foreground" : "border-border bg-background hover:bg-muted"}`}
