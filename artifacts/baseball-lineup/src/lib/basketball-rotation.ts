@@ -114,6 +114,8 @@ export interface BasketballSettings {
   subSize?: number;
   /** How the five spots are grouped. Default Guards / Front. */
   groupLayout?: GroupLayoutId;
+  /** Overtimes added during the game, in minutes each (court display only). */
+  overtimes?: number[];
 }
 
 export const DEFAULT_BASKETBALL_SETTINGS: BasketballSettings = {
@@ -133,9 +135,10 @@ export const MAX_SUB_SIZE = 5;
 export function groupsFor(settings: Pick<BasketballSettings, "groupLayout" | "guardSpots" | "frontSpots">): PositionGroup[] {
   const layout = GROUP_LAYOUTS[settings.groupLayout ?? "guards-front"] ?? GROUP_LAYOUTS["guards-front"];
   if (layout.id !== "guards-front") return layout.groups;
-  const g = Math.max(0, Math.floor(settings.guardSpots));
-  const f = Math.max(0, Math.floor(settings.frontSpots));
-  const spots = Array.from({ length: g + f }, (_, i) => Math.min(5, i + 1) as CourtSpot);
+  // Never more than five on court, even if an older Bench Sheet was saved that way.
+  const g = Math.min(5, Math.max(0, Math.floor(settings.guardSpots)));
+  const f = Math.min(5 - g, Math.max(0, Math.floor(settings.frontSpots)));
+  const spots = Array.from({ length: g + f }, (_, i) => (i + 1) as CourtSpot);
   return [
     { ...layout.groups[0], spots: spots.slice(0, g) },
     { ...layout.groups[1], spots: spots.slice(g) },
@@ -883,6 +886,26 @@ export function periodsOf(settings: Pick<BasketballSettings, "periods">): number
   return settings.periods === 4 ? 4 : 2;
 }
 
+/** How long a period is, overtimes (numbered after the last one) included. */
+export function periodLength(settings: Pick<BasketballSettings, "periods" | "halfMinutes" | "overtimes">, period: number): number {
+  return period <= periodsOf(settings) ? settings.halfMinutes : settings.overtimes?.[period - periodsOf(settings) - 1] ?? 0;
+}
+
+/** Game minutes before a period starts. One past the last period = the whole game. */
+export function minutesBefore(settings: Pick<BasketballSettings, "periods" | "halfMinutes" | "overtimes">, period: number): number {
+  let total = 0;
+  for (let p = 1; p < period; p++) total += periodLength(settings, p);
+  return total;
+}
+
+/** The whole game in minutes, overtimes included. */
+export function gameLength(settings: Pick<BasketballSettings, "periods" | "halfMinutes" | "overtimes">): number {
+  return minutesBefore(settings, periodsOf(settings) + (settings.overtimes?.length ?? 0) + 1);
+}
+
+/** "OT", "OT2", … */
+export const overtimeName = (period: number, periods: number) => (period - periods > 1 ? `OT${period - periods}` : "OT");
+
 /** One shift of the game: which period, when it starts, and how long it is. */
 export interface ShiftSlot {
   period: number;
@@ -931,16 +954,20 @@ export function shiftSlots(settings: BasketballSettings): ShiftSlot[] {
     const flexShifts = Math.min(Math.floor(settings.flexShifts), slots.length);
     for (let i = slots.length - flexShifts; i < slots.length; i++) slots[i].flex = true;
   }
+  // Overtime is the coach's call too: no planned subs.
+  (settings.overtimes ?? []).forEach((minutes, i) => slots.push({ period: periods + 1 + i, startMin: 0, minutes, flex: true }));
   return slots;
 }
 
 /** "1st half" / "2nd half", or "Q1"–"Q4". */
 export function periodName(period: number, periods: number): string {
+  if (period > periods) return overtimeName(period, periods);
   if (periods === 4) return `Q${period}`;
   return period === 1 ? "1st half" : "2nd half";
 }
 
 /** "1H" / "2H", or "Q1"–"Q4" (tight spaces). */
 export function periodShort(period: number, periods: number): string {
+  if (period > periods) return overtimeName(period, periods);
   return periods === 4 ? `Q${period}` : `${period}H`;
 }

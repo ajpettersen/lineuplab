@@ -9,7 +9,7 @@ import { afterGame, gameFairness, minutesFairness, splitText, startsFairness, ty
 import { bestFive, noUpperOn } from "./basketball-best-five.ts";
 import { bench, elapsedGameSec, firstFlexShift, flexDone, flexFive, nextSub, onCourtIds, projectMinutes, type LiveState } from "./basketball-live.ts";
 import type { PairingRules } from "./basketball-pairing.ts";
-import { periodName, periodsOf, type BasketballPlayer, type BasketballSettings, type RotationResult } from "./basketball-rotation.ts";
+import { gameLength, periodName, periodsOf, type BasketballPlayer, type BasketballSettings, type RotationResult } from "./basketball-rotation.ts";
 
 export interface CoachAlert {
   /** Stable while the same thing is true: use it to dismiss or to notify only once. */
@@ -125,7 +125,7 @@ export function liveAlerts(s: LiveState, input: { rule: FairnessRule; upperHalf?
   if (s.phase === "pregame" || s.phase === "final") return [];
   const { rule, nameOf, upperHalf } = input;
   const here = [...onCourtIds(s), ...bench(s)].filter((id) => !s.outIds.includes(id));
-  const gameSec = s.settings.halfMinutes * 60 * periodsOf(s.settings);
+  const gameSec = gameLength(s.settings) * 60;
   const { sec, openSec, flexAtSec } = projectMinutes(s);
   const heading = gameFairness(sec, here, gameSec, rule);
   // Someone the open flex time can still bring up to the target isn't a problem yet.

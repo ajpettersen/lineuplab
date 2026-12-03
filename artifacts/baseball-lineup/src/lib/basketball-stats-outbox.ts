@@ -1,0 +1,129 @@
+import { bumpOfflineQueueCount, releaseWriteKey, tryClaimWriteKey } from "./offline-queue.ts";
+
+/**
+ * Starters, minutes and plus/minus from the court display, waiting to reach
+ * the server. Only the newest totals for each game are kept (they include
+ * everything before them). They're written to the device before they're sent
+ * and stay there until the server answers, so they survive no signal, a
+ * reload, or closing the app. Whatever is left is sent when the app opens or
+ * gets its connection back, from any page (lib/offline-drain.ts).
+ */
+
+export interface GameStatsPayload {
+  starterIds: number[];
+  playedSec: Record<string, number>;
+  log: { kind: "lineup" | "score"; on: string[]; [k: string]: unknown }[];
+}
+
+interface Waiting {
+  payload: GameStatsPayload;
+  /** When these totals were recorded, by this device's clock. */
+  at: number;
+}
+
+export const PENDING_STATS_RE = /^lineuplab:basketball-stats-pending:(\d+)$/;
+export const pendingStatsKey = (gameId: number) => `lineuplab:basketball-stats-pending:${gameId}`;
+/** Past this, give up (the game was deleted, or this coach left the team). */
+const KEEP_MS = 14 * 24 * 60 * 60 * 1000;
+/** Browsers refuse `keepalive` requests over 64 KB. */
+const KEEPALIVE_MAX = 50_000;
+/** On weak signal a request can hang; give up so the next try can go. */
+const TIMEOUT_MS = 10_000;
+
+const baseUrl = () => (import.meta.env?.BASE_URL ?? "/").replace(/\/$/, "");
+
+function read(key: string): string | null {
+  try {
+    return localStorage.getItem(key);
+  } catch {
+    return null;
+  }
+}
+
+function remove(key: string) {
+  try {
+    localStorage.removeItem(key);
+  } catch {
+    /* storage unavailable */
+  }
+  bumpOfflineQueueCount();
+}
+
+async function put(gameId: number, waiting: Waiting): Promise<void> {
+  const body = JSON.stringify({ ...waiting.payload, ageSec: Math.max(0, Math.round((Date.now() - waiting.at) / 1000)) });
+  const abort = new AbortController();
+  const timer = setTimeout(() => abort.abort(), TIMEOUT_MS);
+  const r = await fetch(`${baseUrl()}/api/basketball-games/${gameId}/stats`, {
+    method: "PUT",
+    headers: { "Content-Type": "application/json" },
+    keepalive: body.length < KEEPALIVE_MAX,
+    body,
+    signal: abort.signal,
+  }).finally(() => clearTimeout(timer));
+  if (!r.ok) throw new Error(`Saving game stats failed (${r.status})`);
+}
+
+export const hasPendingStats = (gameId: number) => read(pendingStatsKey(gameId)) !== null;
+
+/** Forget a game's waiting totals (Reset game). */
+export const clearPendingStats = (gameId: number) => remove(pendingStatsKey(gameId));
+
+/**
+ * Send a game's waiting totals. Returns true if anything was sent; throws if
+ * it couldn't be (they stay on the device for next time).
+ */
+export async function sendPendingStats(gameId: number): Promise<boolean> {
+  const key = pendingStatsKey(gameId);
+  if (!tryClaimWriteKey(key)) return false;
+  let sent = false;
+  try {
+    // Newer totals can arrive while a request is out, so go again until it's empty.
+    for (let raw = read(key); raw !== null; raw = read(key)) {
+      let waiting: Waiting | null = null;
+      try {
+        waiting = JSON.parse(raw) as Waiting;
+      } catch {
+        /* unreadable: dropped below */
+      }
+      if (!waiting?.payload || !(Date.now() - waiting.at < KEEP_MS)) {
+        remove(key);
+        break;
+      }
+      await put(gameId, waiting);
+      sent = true;
+      if (read(key) === raw) remove(key);
+    }
+  } finally {
+    releaseWriteKey(key);
+  }
+  return sent;
+}
+
+/** Save the newest totals on this device, then try to send them. */
+export async function queueStats(gameId: number, payload: GameStatsPayload, now = Date.now()): Promise<void> {
+  const waiting: Waiting = { payload, at: now };
+  let stored = true;
+  try {
+    localStorage.setItem(pendingStatsKey(gameId), JSON.stringify(waiting));
+    bumpOfflineQueueCount();
+  } catch {
+    stored = false; // storage full or unavailable: one direct try
+  }
+  await (stored ? sendPendingStats(gameId) : put(gameId, waiting)).catch(() => undefined);
+}
+
+/** Send every game's waiting totals. Returns true if anything was sent. */
+export async function sendAllPendingStats(): Promise<boolean> {
+  const ids: number[] = [];
+  try {
+    for (let i = 0; i < localStorage.length; i++) {
+      const m = PENDING_STATS_RE.exec(localStorage.key(i) ?? "");
+      if (m) ids.push(Number(m[1]));
+    }
+  } catch {
+    return false;
+  }
+  let sent = false;
+  for (const id of ids) sent = (await sendPendingStats(id).catch(() => false)) || sent;
+  return sent;
+}
