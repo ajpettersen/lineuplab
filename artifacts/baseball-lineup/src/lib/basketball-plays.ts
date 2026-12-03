@@ -5,7 +5,8 @@
 
 import type { CourtSpot, GroupLayoutId } from "./basketball-rotation.ts";
 
-export type PlayActionType = "cut" | "pass" | "dribble" | "screen";
+/** "pen" is freehand ink: it's shown with its step but nobody moves along it. */
+export type PlayActionType = "cut" | "pass" | "dribble" | "screen" | "pen";
 export interface Point { x: number; y: number }
 export interface PlayAction { type: PlayActionType; step: number; points: Point[] }
 export interface PlayData {
@@ -47,7 +48,11 @@ export const ACTION_LABELS: Record<PlayActionType, string> = {
   pass: "Pass",
   dribble: "Dribble",
   screen: "Screen",
+  pen: "Pen",
 };
+
+/** The most lines a saved play can hold (the server checks too). */
+export const MAX_PLAY_LINES = 60;
 
 export const clampToCourt = (p: Point): Point => ({
   x: Math.max(0, Math.min(COURT_W, p.x)),
@@ -250,7 +255,7 @@ export function playTimeline(data: PlayData): StepMotion[] {
     const moving = new Set<CourtSpot>();
     const moves: StepMotion["moves"] = [];
     for (const a of actions) {
-      if (a.type === "pass") continue;
+      if (a.type === "pass" || a.type === "pen") continue;
       const spot = nearestPlayer(a.points[0], positions, moving, MATCH_RADIUS);
       if (spot === null) continue;
       moving.add(spot);
@@ -269,6 +274,38 @@ export function playTimeline(data: PlayData): StepMotion[] {
     holder = ballTo;
   }
   return steps;
+}
+
+/** Where everyone is, and who has the ball, when a step starts. */
+export function positionsAt(data: PlayData, step: number): { positions: SpotPositions; holder: CourtSpot | null } {
+  const positions = Object.fromEntries(data.players.map((p) => [p.spot, { x: p.x, y: p.y }])) as SpotPositions;
+  const before = data.actions.filter((a) => a.step < step);
+  if (before.length === 0) return { positions, holder: data.ballSpot };
+  const last = playTimeline({ ...data, actions: before }).at(-1)!;
+  return { positions: last.to, holder: last.ballTo };
+}
+
+/**
+ * Add a drawn line to a play: thinned out, and ended just short of a player
+ * so the arrow or screen shows. Null when it's too short to be on purpose.
+ */
+export function addStroke(data: PlayData, type: PlayActionType, step: number, stroke: Point[], positions: SpotPositions): PlayData | null {
+  if (data.actions.length >= MAX_PLAY_LINES) return null;
+  let points = simplifyStroke(stroke, type, type === "pen" ? 6 : 10);
+  for (let gap = 12; points.length > 200; gap *= 2) points = simplifyStroke(stroke, type, gap);
+  if (points.length < 2) return null;
+  if (type !== "pen") {
+    const end = points[points.length - 1];
+    const target = data.players.map((p) => positions[p.spot]).find((q) => dist(q, end) < 30 && dist(q, points[0]) > 30);
+    if (target) {
+      const prev = points[points.length - 2];
+      const len = dist(target, prev) || 1;
+      const back = Math.min(28, len - 4);
+      points = [...points.slice(0, -1), { x: Math.round(target.x - ((target.x - prev.x) / len) * back), y: Math.round(target.y - ((target.y - prev.y) / len) * back) }];
+    }
+  }
+  if (pathLength(points) < (type === "pen" ? 8 : 18)) return null;
+  return { ...data, actions: [...data.actions, { type, step, points }] };
 }
 
 /** The point a fraction `f` (0–1) of the way along a line, by distance. */

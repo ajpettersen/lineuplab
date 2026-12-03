@@ -99,9 +99,20 @@ export function GameSheetPrint({
               if (row.flex) {
                 return (
                   <tr key={row.shift} className="gs-flex">
-                    <td className="gs-clock">FLEX</td>
-                    {SPOTS.map((s) => <td key={s} />)}
-                    <td className="gs-in" colSpan={3}><strong>{flexInfo?.satBoth.length ? `${flexInfo.satBoth.join(", ")} + your pick` : "Your pick"}</strong></td>
+                    <td className="gs-clock">{row.clock}</td>
+                    {row.pick ? (
+                      <>
+                        <td colSpan={SPOTS.length}><strong>FLEX: {row.pick.names.map(keepTogether).join(", ")}</strong></td>
+                        <td className="gs-in">{row.pick.in.join(", ")}</td>
+                        <td className="gs-out">{row.pick.out.join(", ")}</td>
+                        <td className="gs-bench" />
+                      </>
+                    ) : (
+                      <>
+                        <td colSpan={SPOTS.length}><strong>FLEX</strong></td>
+                        <td className="gs-in" colSpan={3}><strong>{flexInfo?.satBoth.length ? `${flexInfo.satBoth.join(", ")} + your pick` : "Your pick"}</strong></td>
+                      </>
+                    )}
                   </tr>
                 );
               }
@@ -168,7 +179,7 @@ export function GameSheetPrint({
             <strong>Season minutes before this game:</strong> {season.join(" · ")}
           </p>
         )}
-        {flexInfo && (
+        {flexInfo && !firstFlex?.pick && (
           <p>
             <strong>Flex:</strong>{" "}
             {flexInfo.satBoth.length > 0

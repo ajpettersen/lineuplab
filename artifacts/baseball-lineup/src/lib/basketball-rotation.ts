@@ -104,6 +104,12 @@ export interface BasketballSettings {
   frontSpots: number;
   /** Shifts at the end of the game left to the coach. */
   flexShifts: number;
+  /**
+   * Minutes at the very end of the game left to the coach (e.g. 1.5). When
+   * set, it replaces `flexShifts`: the last period's planned shifts are
+   * evened out over the time before it, and the other periods don't change.
+   */
+  flexMinutes?: number | null;
   /** Players subbed in (and out) each shift, 1–5. Default 2. */
   subSize?: number;
   /** How the five spots are grouped. Default Guards / Front. */
@@ -210,6 +216,8 @@ export interface RotationInput {
   customShifts?: string[][] | null;
   /** Pairing rules (never together / at least one on court); broken ones come back as warnings. */
   pairing?: PairingRules | null;
+  /** The five picked for the flex at the end (player ids), if chosen ahead of time. */
+  flexIds?: string[] | null;
 }
 
 export interface RowGroup {
@@ -235,6 +243,8 @@ export interface RotationRow {
   bench: string[];
   in: string[];
   out: string[];
+  /** Flex rows: the coach's picks, when chosen ahead of time. */
+  pick?: { ids: string[]; names: string[]; in: string[]; out: string[] } | null;
 }
 
 export interface MinutesLine {
@@ -258,6 +268,8 @@ export interface RotationResult {
   halves: { half: number; rows: RotationRow[] }[];
   minutes: MinutesLine[];
   flexSuggestion: string[];
+  /** The same suggestion as player ids. */
+  flexSuggestionIds: string[];
   warnings: string[];
   /** The queues actually used, by group key, ids in starting order (after any borrowing). */
   queues: Record<string, string[]>;
@@ -403,6 +415,7 @@ function validSettings(s: BasketballSettings): string | null {
   if (s.halfMinutes / s.shiftMinutes > 60) return "That's more than 60 shifts a period. Use a longer shift.";
   if (s.guardSpots < 0 || s.frontSpots < 0 || s.guardSpots + s.frontSpots < 1) return "There must be at least one spot on court.";
   if (s.flexShifts < 0) return "Flex shifts can't be negative.";
+  if (s.flexMinutes && !(s.flexMinutes > 0 && s.flexMinutes < s.halfMinutes)) return "The flex time has to be shorter than a period.";
   return null;
 }
 
@@ -479,7 +492,7 @@ export function buildRotation(input: RotationInput): RotationResult {
     flexShifts: Math.floor(input.settings.flexShifts),
   };
   const custom = !!input.customShifts && input.customShifts.length > 0;
-  const empty: RotationResult = { groups: groupsFor(settings), halves: [], minutes: [], flexSuggestion: [], warnings, queues: {}, custom };
+  const empty: RotationResult = { groups: groupsFor(settings), halves: [], minutes: [], flexSuggestion: [], flexSuggestionIds: [], warnings, queues: {}, custom };
 
   const settingsError = validSettings(settings);
   if (settingsError) {
@@ -517,18 +530,17 @@ export function buildRotation(input: RotationInput): RotationResult {
   });
 
   // Shifts and the clock. A half that doesn't divide evenly ends with a shorter shift.
-  const fullShifts = Math.floor(settings.halfMinutes / settings.shiftMinutes + 1e-9);
-  const remainder = settings.halfMinutes - fullShifts * settings.shiftMinutes;
-  const shiftLengths = Array.from({ length: fullShifts }, () => settings.shiftMinutes);
-  if (remainder > 1e-6) {
-    shiftLengths.push(remainder);
-    const unit = periodsOf(settings) === 4 ? "quarter" : "half";
-    warnings.push(`${formatMinutes(settings.halfMinutes)}-minute ${unit === "half" ? "halves" : "quarters"} don't split evenly into ${formatMinutes(settings.shiftMinutes)}-minute shifts, so each ${unit} ends with a ${formatMinutes(remainder)}-minute shift.`);
-  }
   const periods = periodsOf(settings);
-  const totalShifts = shiftLengths.length * periods;
-  const flexShifts = Math.min(settings.flexShifts, totalShifts);
-  if (flexShifts < settings.flexShifts) warnings.push("There are more flex shifts than shifts in the game.");
+  const slots = shiftSlots(settings);
+  const totalShifts = slots.length;
+  const remainder = settings.halfMinutes - Math.floor(settings.halfMinutes / settings.shiftMinutes + 1e-9) * settings.shiftMinutes;
+  if (remainder > 1e-6) {
+    const unit = periods === 4 ? "quarter" : "half";
+    const which = !settings.flexMinutes ? `each ${unit}` : periods === 4 ? "each quarter before the last" : "the 1st half";
+    warnings.push(`${formatMinutes(settings.halfMinutes)}-minute ${unit === "half" ? "halves" : "quarters"} don't split evenly into ${formatMinutes(settings.shiftMinutes)}-minute shifts, so ${which} ends with a ${formatMinutes(remainder)}-minute shift.`);
+  }
+  if (!settings.flexMinutes && settings.flexShifts > totalShifts) warnings.push("There are more flex shifts than shifts in the game.");
+  const flexShifts = slots.filter(x => x.flex).length;
   const firstFlex = totalShifts - flexShifts;
 
   const name = new Map(present.map(p => [p.id, p.name]));
@@ -561,14 +573,23 @@ export function buildRotation(input: RotationInput): RotationResult {
     starts.push(starts[shift - 1].map((s, i) => s + split[i]));
   }
 
+  // The coach's closing group, if picked ahead of time.
+  const flexPick = (before: Set<string> | undefined): RotationRow["pick"] => {
+    const here = new Set(present.map(p => p.id));
+    const ids = [...new Set(input.flexIds ?? [])].filter(id => here.has(id)).slice(0, 5);
+    if (ids.length === 0) return null;
+    return {
+      ids,
+      names: names(ids),
+      in: names(ids.filter(id => !before?.has(id))),
+      out: names([...(before ?? [])].filter(id => !ids.includes(id))),
+    };
+  };
   const halves: RotationResult["halves"] = Array.from({ length: periods }, (_, i) => ({ half: i + 1, rows: [] }));
   const onCourtByShift: Set<string>[] = [];
   let previous: Set<string> | null = null;
   for (let shift = 0; shift < totalShifts; shift++) {
-    const half = Math.floor(shift / shiftLengths.length) + 1;
-    const index = shift % shiftLengths.length;
-    const elapsed = shiftLengths.slice(0, index).reduce((sum, m) => sum + m, 0);
-    const flex = shift >= firstFlex;
+    const { period: half, flex, startMin: elapsed, minutes: length } = slots[shift];
     const presentIds = new Set(present.map(p => p.id));
     const byGroup = custom
       ? [(input.customShifts![Math.min(shift, input.customShifts!.length - 1)] ?? []).filter(id => presentIds.has(id))]
@@ -580,21 +601,20 @@ export function buildRotation(input: RotationInput): RotationResult {
       shift,
       half,
       clock: formatClock(settings.halfMinutes - elapsed),
-      minutes: shiftLengths[index],
+      minutes: length,
       flex,
       groups: groups.map((g, i) => ({ key: g.key, label: g.label, ids: flex ? [] : byGroup[i], names: flex ? [] : names(byGroup[i]) })),
       bench: flex ? [] : names(bench),
       in: flex || !previous ? [] : names([...on].filter(id => !previous!.has(id))),
       out: flex || !previous ? [] : names([...previous].filter(id => !on.has(id))),
+      ...(flex ? { pick: shift === firstFlex ? flexPick(onCourtByShift[shift - 1]) : null } : {}),
     });
     previous = on;
   }
 
-  const lengthOf = (shift: number) => shiftLengths[shift % shiftLengths.length];
-  const describe = (shift: number) => {
-    const row = halves[Math.floor(shift / shiftLengths.length)].rows[shift % shiftLengths.length];
-    return `${periodName(row.half, periods)} ${row.clock}`;
-  };
+  const lengthOf = (shift: number) => slots[shift].minutes;
+  const describe = (shift: number) =>
+    `${periodName(slots[shift].period, periods)} ${formatClock(settings.halfMinutes - slots[shift].startMin)}`;
   const roleLabel = new Map(groups.map(g => [g.key, g.one]));
 
   // Pairing rules: say where the plan breaks one (never silently).
@@ -653,6 +673,7 @@ export function buildRotation(input: RotationInput): RotationResult {
   }
 
   let flexSuggestion: string[] = [];
+  let flexSuggestionIds: string[] = [];
   if (flexShifts > 0 && firstFlex > 0 && minutes.length > 0) {
     const fewest = Math.min(...minutes.map(m => m.minutes));
     const picks = new Set(minutes.filter(m => Math.abs(m.minutes - fewest) < 1e-9).map(m => m.id));
@@ -662,6 +683,7 @@ export function buildRotation(input: RotationInput): RotationResult {
       }
     }
     flexSuggestion = names([...picks]);
+    flexSuggestionIds = [...picks];
   }
 
   return {
@@ -669,6 +691,7 @@ export function buildRotation(input: RotationInput): RotationResult {
     halves,
     minutes,
     flexSuggestion,
+    flexSuggestionIds,
     warnings,
     queues: custom ? {} : Object.fromEntries(groups.map((g, i) => [g.key, queues[i].map(p => p.id)])),
     custom,
@@ -824,6 +847,57 @@ export function spotsByShift(result: RotationResult, players: BasketballPlayer[]
 /** 2 = halves (default), 4 = quarters. */
 export function periodsOf(settings: Pick<BasketballSettings, "periods">): number {
   return settings.periods === 4 ? 4 : 2;
+}
+
+/** One shift of the game: which period, when it starts, and how long it is. */
+export interface ShiftSlot {
+  period: number;
+  /** Minutes into the period when it starts. */
+  startMin: number;
+  minutes: number;
+  /** Left to the coach. */
+  flex: boolean;
+}
+
+/**
+ * Every shift of the game in order: the one schedule the rotation, the
+ * printouts and the court display all use. Periods can differ: with
+ * `flexMinutes` the last one is split evenly over the time before the flex
+ * (never longer than the chosen shift, on whole 5 seconds), then the flex.
+ */
+export function shiftSlots(settings: BasketballSettings): ShiftSlot[] {
+  const periods = periodsOf(settings);
+  const length = settings.halfMinutes;
+  const flexMin = settings.flexMinutes && settings.flexMinutes > 0 && settings.flexMinutes < length ? settings.flexMinutes : 0;
+  const full = Math.floor(length / settings.shiftMinutes + 1e-9);
+  const rest = length - full * settings.shiftMinutes;
+  const normal = Array.from({ length: full }, () => settings.shiftMinutes);
+  if (rest > 1e-6) normal.push(rest);
+
+  const slots: ShiftSlot[] = [];
+  const add = (period: number, lengths: number[]) => {
+    let startMin = 0;
+    for (const minutes of lengths) {
+      slots.push({ period, startMin, minutes, flex: false });
+      startMin += minutes;
+    }
+  };
+  for (let period = 1; period <= periods; period++) {
+    if (period < periods || !flexMin) {
+      add(period, normal);
+      continue;
+    }
+    const before = length - flexMin;
+    const count = Math.max(1, Math.ceil(before / settings.shiftMinutes - 1e-6));
+    const at = (i: number) => (i === count ? before : Math.round((before * 12 * i) / count) / 12);
+    add(period, Array.from({ length: count }, (_, i) => at(i + 1) - at(i)));
+    slots.push({ period, startMin: before, minutes: flexMin, flex: true });
+  }
+  if (!flexMin) {
+    const flexShifts = Math.min(Math.floor(settings.flexShifts), slots.length);
+    for (let i = slots.length - flexShifts; i < slots.length; i++) slots[i].flex = true;
+  }
+  return slots;
 }
 
 /** "1st half" / "2nd half", or "Q1"–"Q4". */

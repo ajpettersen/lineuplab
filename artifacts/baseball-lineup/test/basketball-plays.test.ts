@@ -89,3 +89,25 @@ import { blankPlay, distanceToLine, frameAt, holderAt, playTimeline, pointAlong,
 }
 
 console.log("basketball-plays: all checks passed");
+
+// Whiteboard: each step starts where the last one left everyone; pen ink moves nobody.
+{
+  const { addStroke, blankPlay, positionsAt, playTimeline, MAX_PLAY_LINES } = await import("../src/lib/basketball-plays.ts");
+  let d = blankPlay();
+  const at = (step: number) => positionsAt(d, step);
+  const p1 = at(1).positions[1];
+  d = addStroke(d, "pass", 1, [p1, at(1).positions[2]], at(1).positions)!;
+  d = addStroke(d, "cut", 1, [p1, { x: 250, y: 200 }, { x: 250, y: 300 }], at(1).positions)!;
+  assert.equal(at(2).holder, 2, "the 2 caught the pass");
+  assert.deepEqual(at(2).positions[1], { x: 250, y: 300 }, "the 1 is where they ran to");
+  assert.deepEqual(at(1).positions[1], p1, "step 1 still starts from the set-up");
+  d = addStroke(d, "cut", 2, [at(2).positions[1], { x: 100, y: 300 }], at(2).positions)!;
+  assert.deepEqual(playTimeline(d)[1].to[1], { x: 100, y: 300 }, "the second step moves the same player");
+  const circle = Array.from({ length: 900 }, (_, i) => ({ x: 250 + 90 * Math.cos(i / 20), y: 200 + 90 * Math.sin(i / 20) }));
+  const withPen = addStroke(d, "pen", 2, circle, at(2).positions)!;
+  assert.ok(withPen.actions.at(-1)!.points.length <= 200, "fits what the server takes");
+  assert.deepEqual(playTimeline(withPen)[1].to, playTimeline(d)[1].to);
+  assert.equal(addStroke(d, "cut", 2, [{ x: 10, y: 10 }, { x: 12, y: 12 }], at(2).positions), null, "a tap isn't a line");
+  assert.equal(addStroke({ ...d, actions: Array(MAX_PLAY_LINES).fill(d.actions[0]) }, "pen", 1, circle, at(1).positions), null);
+  console.log("basketball-plays whiteboard: all checks passed");
+}

@@ -381,6 +381,11 @@ const GameLineupZ = z.object({
   flexShifts: z.number().int().min(0).max(20).nullable().optional(),
   /** A custom plan: per planned shift, the player ids at spots 1–5. */
   customShifts: z.array(z.array(z.number().int().positive()).min(1).max(5)).max(120).nullable().optional(),
+  /** The flex at the end: length in minutes (null = whole shifts) and who's picked. Left out = unchanged. */
+  flex: z
+    .object({ minutes: z.number().min(0.25).max(59).nullable(), ids: z.array(z.number().int().positive()).max(5) })
+    .nullable()
+    .optional(),
 });
 
 router.get("/basketball-games/:gameId/lineup", async (req, res): Promise<void> => {
@@ -403,6 +408,7 @@ router.get("/basketball-games/:gameId/lineup", async (req, res): Promise<void> =
           shiftMinutes: row.shiftMinutes,
           flexShifts: row.flexShifts,
           customShifts: row.customShifts ?? null,
+          flex: row.flex ?? null,
           updatedAt: row.updatedAt,
         }
       : null,
@@ -436,6 +442,9 @@ router.put("/basketball-games/:gameId/lineup", async (req, res): Promise<void> =
     customShifts: parsed.data.customShifts
       ? parsed.data.customShifts.map((shift) => [...new Set(shift.filter((id) => known.has(id)))])
       : null,
+    ...(parsed.data.flex === undefined
+      ? {}
+      : { flex: parsed.data.flex ? { minutes: parsed.data.flex.minutes, ids: keep(parsed.data.flex.ids) } : null }),
     updatedAt: new Date(),
   };
   await db

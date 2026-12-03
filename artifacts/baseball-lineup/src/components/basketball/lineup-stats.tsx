@@ -4,6 +4,7 @@ import { format } from "date-fns";
 import { ArrowDown, ArrowUp } from "lucide-react";
 import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
 import { lineupStats, type FiveLine, type GameLog } from "@/lib/basketball-lineups";
+import { shortNames } from "@/lib/short-names";
 import { fmtMinutes } from "@/lib/basketball-season";
 
 const BASE = import.meta.env.BASE_URL.replace(/\/$/, "");
@@ -42,7 +43,8 @@ export function LineupStats() {
   const [sort, setSort] = useState<{ key: SortKey; desc: boolean }>({ key: "plusMinus", desc: true });
   const [minMinutes, setMinMinutes] = useState(1);
   const games = data?.games ?? [];
-  const nameOf = (id: string) => data?.players.find((p) => p.id === id)?.name.split(" ")[0] ?? "?";
+  const short = useMemo(() => shortNames(data?.players ?? []), [data]);
+  const nameOf = (id: string) => short.get(id) ?? "?";
   const stats = useMemo(() => lineupStats(gameId === "all" ? games : games.filter((g) => g.gameId === gameId)), [games, gameId]);
   const fives = stats.fives
     .filter((f) => f.seconds >= minMinutes * 60 || f.pointsFor + f.pointsAgainst > 0)

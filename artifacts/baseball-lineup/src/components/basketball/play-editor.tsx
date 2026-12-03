@@ -34,6 +34,7 @@ const TOOLS: { tool: Tool; label: string; hint: string }[] = [
   { tool: "dribble", label: "Dribble", hint: "Zigzag arrow: dribble" },
   { tool: "pass", label: "Pass", hint: "Dashed arrow: pass (drawn straight)" },
   { tool: "screen", label: "Screen", hint: "Line with a bar: set a screen" },
+  { tool: "pen", label: "Pen", hint: "Freehand: circle a spot or mark an area" },
 ];
 
 /** Small icon showing what each line looks like. */
@@ -56,7 +57,7 @@ function ToolIcon({ tool }: { tool: Tool }) {
           strokeDasharray={tool === "pass" ? "4 3" : undefined}
         />
       )}
-      {tool !== "screen" && <path d="M 22 7 L 28 12 L 22 17 z" fill="currentColor" />}
+      {tool !== "screen" && tool !== "pen" && <path d="M 22 7 L 28 12 L 22 17 z" fill="currentColor" />}
     </svg>
   );
 }
@@ -205,7 +206,7 @@ export function PlayEditor({
       let points = simplifyStroke(stroke, tool);
       // Ending on a player: stop just short so the arrowhead / screen bar shows.
       const end = points[points.length - 1];
-      const target = data.players.find((p) => Math.hypot(p.x - end.x, p.y - end.y) < 30);
+      const target = tool === "pen" ? undefined : data.players.find((p) => Math.hypot(p.x - end.x, p.y - end.y) < 30);
       if (target && points.length >= 2) {
         const prev = points[points.length - 2];
         const len = Math.hypot(target.x - prev.x, target.y - prev.y) || 1;

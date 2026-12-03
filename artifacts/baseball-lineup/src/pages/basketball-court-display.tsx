@@ -13,7 +13,7 @@ import {
 } from "@dnd-kit/core";
 import { Link, useRoute } from "wouter";
 import { BASKETBALL_SEASON_KEY, fetchBasketballSeason, normalizeSeason } from "@/lib/basketball-season";
-import { useQuery } from "@tanstack/react-query";
+import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { minuteTargets, paceOf, seasonBeforeGame } from "@/lib/basketball-targets";
 import { useLiveSync } from "@/lib/use-live-sync";
 import { describeChange } from "@/lib/basketball-live-sync";
@@ -25,6 +25,7 @@ import {
   Bell,
   BellOff,
   BookOpen,
+  Check,
   Hand,
   MoreHorizontal,
   Users,
@@ -42,14 +43,19 @@ import {
 } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { useConfirm } from "@/lib/confirm";
+import { useToast } from "@/hooks/use-toast";
+import { toastError } from "@/lib/toast-error";
+import { FlexFiveDialog, FlexLengthField, type FlexChoice } from "@/components/basketball/flex-controls";
 import { useHeartbeat } from "@/hooks/use-heartbeat";
 import { useTeamSettings } from "@/hooks/use-team-settings";
-import { formatClock, groupsFor, periodShort, periodsOf } from "@/lib/basketball-rotation";
+import { formatClock, groupsFor, periodShort, periodsOf, shiftSlots } from "@/lib/basketball-rotation";
 import { PlaysViewer } from "@/components/basketball/plays-viewer";
 import {
   BASKETBALL_SETUP_KEY,
   fetchBasketballSetup,
   fetchGameLineup,
+  saveGameLineup,
+  type GameLineup,
   normalizeLineup,
   gameLineupKey,
   gameRotationInput,
@@ -57,6 +63,7 @@ import {
   rebalanceRules,
 } from "@/lib/basketball-setup";
 import type { RebalanceRules } from "@/lib/basketball-rebalance";
+import { shortNames } from "@/lib/short-names";
 import { pairingProblems } from "@/lib/basketball-pairing";
 import { Dialog, DialogContent, DialogDescription, DialogFooter, DialogHeader, DialogTitle } from "@/components/ui/dialog";
 import { Sheet, SheetContent, SheetHeader, SheetTitle } from "@/components/ui/sheet";
@@ -93,7 +100,15 @@ import {
   trackStints,
   planRebalance,
   applyRebalance,
-  shiftLengths,
+  applyFlex,
+  benchSideNow,
+  canSetFlexMinutes,
+  firstFlexShift,
+  flexDone,
+  flexIsNext,
+  secondsToFlex,
+  setFlexIds,
+  setFlexMinutes,
   elapsedGameSec,
   teamFoulsOf,
   bonusLabel,
@@ -167,15 +182,9 @@ function RebalanceDialog({
 }) {
   // Planned once when opened (the clock keeps ticking underneath).
   const [plan] = useState(() => planRebalance(view, targets, rules, nameOf));
-  const lengths = shiftLengths(view.settings);
   const periods = periodsOf(view.settings);
-  const all = Array.from({ length: periods }, () => lengths).flat();
-  const halfSec = view.settings.halfMinutes * 60;
-  const clockAt = (i: number) => {
-    const start = all.slice(0, i).reduce((a, b) => a + b, 0);
-    const period = Math.floor(i / lengths.length) + 1;
-    return { half: period, clock: period * halfSec - start };
-  };
+  const slots = shiftSlots(view.settings);
+  const clockAt = (i: number) => ({ half: slots[i].period, clock: (view.settings.halfMinutes - slots[i].startMin) * 60 });
   const players = view.players.filter((p) => !view.outIds.includes(p.id));
   return (
     <Dialog open onOpenChange={(o) => !o && onClose()}>
@@ -440,12 +449,12 @@ function BenchRow({
         {...listeners}
         onClick={() => onTap(id)}
         aria-label={`${name} on the bench. Drag onto a player on the court to sub, or tap.`}
-        className="flex min-h-10 flex-1 touch-none select-none items-center gap-2 text-left"
+        className="flex min-h-10 min-w-0 flex-1 touch-none select-none items-center gap-1.5 text-left"
       >
         {!compact && <GripVertical className="h-4 w-4 shrink-0 text-muted-foreground" aria-hidden="true" />}
-        <span className="w-4 text-xs font-bold text-muted-foreground">{role}</span>
+        {!compact && <span className="w-4 text-xs font-bold text-muted-foreground">{role}</span>}
         <span className={`flex-1 truncate font-semibold ${compact ? "text-base" : "text-lg"}`}>{name}</span>
-        {compact && minutes && (
+        {compact && minutes && !comingIn && (
           <span
             className={`rounded px-1 font-mono text-xs tabular-nums ${
               status === "owed" ? "bg-amber-100 text-amber-900 dark:bg-amber-900/50 dark:text-amber-100" : status === "over" ? "text-sky-700 dark:text-sky-300" : "text-muted-foreground"
@@ -454,7 +463,8 @@ function BenchRow({
             {minutes}
           </span>
         )}
-        {comingIn && <span className="text-xs font-bold uppercase text-primary">{compact ? "Next" : "Next in"}</span>}
+        {comingIn && !compact && <span className="text-xs font-bold uppercase text-primary">Next in</span>}
+        {comingIn && compact && <ChevronsRight className="h-4 w-4 shrink-0 text-primary" aria-label="Next in" />}
       </button>
       {!compact && (
         <Button variant="ghost" size="icon" aria-label={`Take ${name} out of the game`} onClick={() => onTakeOut(id)}>
@@ -521,6 +531,19 @@ export default function BasketballCourtDisplay() {
   const [dragging, setDragging] = useState<string | null>(null);
   const [playsOpen, setPlaysOpen] = useState(false);
   const [rebalanceOpen, setRebalanceOpen] = useState(false);
+  // Picking who finishes the game (the flex at the end).
+  const [flexOpen, setFlexOpen] = useState(false);
+  // Which side our bench is on (Plays). Kept here too so it can be set before tip-off.
+  const [benchLocal, setBenchLocal] = useState<"left" | "right" | null>(() => {
+    try {
+      const v = localStorage.getItem(`lineuplab:bench-side:${gameId}`);
+      return v === "left" || v === "right" ? v : null;
+    } catch {
+      return null;
+    }
+  });
+  const qc = useQueryClient();
+  const { toast } = useToast();
   // Phones: the Players & fouls / More panels.
   const [panel, setPanel] = useState<"players" | "more" | null>(null);
   // This page sits outside the app frame, so it names the browser tab itself.
@@ -583,8 +606,8 @@ export default function BasketballCourtDisplay() {
   const needsLineup = !!setup && gameLineup === null && setup.defaultSubSize === null;
   const pregame = useMemo(() => {
     if (!setup || gameLineup === undefined) return null;
-    return startState(gameRotationInput(setup, gameLineup));
-  }, [setup, gameLineup]);
+    return { ...startState(gameRotationInput(setup, gameLineup)), ...(benchLocal ? { benchSide: benchLocal } : {}) };
+  }, [setup, gameLineup, benchLocal]);
   const base = state ?? pregame;
   const view = base ? settle(base, now) : null;
 
@@ -618,7 +641,10 @@ export default function BasketballCourtDisplay() {
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [onCourtKey]);
 
-  const nameOf = useCallback((id: string) => view?.players.find((p) => p.id === id)?.name ?? id, [view]);
+  // First names (plus an initial when two match): quick to read and fits a phone.
+  const roster = view?.players;
+  const shortName = useMemo(() => shortNames(roster ?? []), [roster]);
+  const nameOf = useCallback((id: string) => shortName.get(id) ?? id, [shortName]);
   namesRef.current = nameOf;
   // Another device runs the clock: its controls are read-only here.
   const clockLocked = !sync.clockOwner;
@@ -639,6 +665,8 @@ export default function BasketballCourtDisplay() {
           </span>
         ))}
       </span>
+    ) : upcoming.in.length >= 5 ? (
+      <span className="font-semibold">All five change. In: {joinNames(sortNames(upcoming.in))}</span>
     ) : (
       <>
         <span className="font-semibold">Stays on: {joinNames(sortNames(onCourtIds(view!).filter((id) => !upcoming.out.includes(id)))) || "nobody"}</span>
@@ -650,6 +678,13 @@ export default function BasketballCourtDisplay() {
   const toNext = view ? secondsToNextSub(view) : null;
   const shift = view ? currentShift(view) : 0;
   const flex = view ? view.phase === "live" && isFlexShift(view, shift) : false;
+  // The flex at the end: how long until it, and whether the coach still has to pick who's in.
+  const toFlex = view ? secondsToFlex(view) : null;
+  const hasFlex = view ? firstFlexShift(view) !== null : false;
+  const flexIn = view ? flexDone(view) : false;
+  const flexPicked = !!view?.flexIds?.length;
+  const flexNext = view ? flexIsNext(view) : false;
+  const pickFlexSoon = hasFlex && !flexIn && !flexPicked && toFlex !== null && toFlex <= 120 && view?.runningSince != null;
   const headsUp = !due && toNext !== null && toNext <= HEADS_UP_SEC && view?.runningSince != null && upcoming.in.length > 0;
 
   // Alerts: a chime + vibration (and a system notification if the screen is
@@ -657,7 +692,7 @@ export default function BasketballCourtDisplay() {
   const alerted = useRef<string>("");
   useEffect(() => {
     if (!view || !alertsOn) return;
-    const key = due ? `due:${view.half}:${shift}:${view.subsMade}` : headsUp ? `soon:${view.half}:${shift}` : "";
+    const key = due ? `due:${view.half}:${shift}:${view.subsMade}` : headsUp ? `soon:${view.half}:${shift}` : pickFlexSoon ? "pick-flex" : "";
     if (!key || alerted.current === key) return;
     alerted.current = key;
     chime(audio.current, due);
@@ -865,7 +900,7 @@ export default function BasketballCourtDisplay() {
                   <tr key={p.id} className={`border-b last:border-0 ${view.outIds.includes(p.id) ? "opacity-50" : ""}`}>
                     <td className="py-1.5 pr-2">
                       <span className={`mr-2 inline-block h-2.5 w-2.5 rounded-full ${onIds.has(p.id) ? "bg-green-500" : "bg-muted-foreground/30"}`} aria-hidden="true" />
-                      <span className="whitespace-nowrap font-semibold">{p.name}</span>
+                      <span className="whitespace-nowrap font-semibold">{nameOf(p.id)}</span>
                       <span className="ml-2 hidden text-xs text-muted-foreground sm:inline">{groupFor(p.id)?.one ?? ""}{p.big ? " · Big" : ""}</span>
                     </td>
                     <td className="py-1.5 text-right font-mono tabular-nums">
@@ -936,11 +971,44 @@ export default function BasketballCourtDisplay() {
             )}
     </>
   );
+  // Before tip-off the game follows its saved lineup, so the flex is saved
+  // there (it shows on the game page and the printout too). Once the game has
+  // started it's part of the live game.
+  const saveFlex = ({ ids, choice }: { ids?: string[]; choice?: FlexChoice }) => {
+    if (!state && gameLineup) {
+      const next: GameLineup = {
+        ...gameLineup,
+        flexShifts: choice === undefined ? gameLineup.flexShifts : choice === null ? 0 : Math.max(1, setup?.settings.flexShifts ?? 1),
+        flex: {
+          minutes: choice === undefined ? gameLineup.flex?.minutes ?? null : typeof choice === "number" ? choice : null,
+          ids: ids ? ids.filter((id) => /^\d+$/.test(id)).map(Number) : gameLineup.flex?.ids ?? [],
+        },
+      };
+      qc.setQueryData(gameLineupKey(gameId), next);
+      saveGameLineup(gameId, next).catch((err) => {
+        toastError(toast, "Couldn't save the flex", err);
+        void qc.invalidateQueries({ queryKey: gameLineupKey(gameId) });
+      });
+      return;
+    }
+    act((s) => {
+      let x = ids ? setFlexIds(s, ids) : s;
+      if (choice !== undefined && canSetFlexMinutes(x)) {
+        x = setFlexMinutes(x, typeof choice === "number" ? choice : null);
+        x = { ...x, settings: { ...x.settings, flexShifts: choice === null ? 0 : Math.max(1, x.settings.flexShifts) } };
+      }
+      return x;
+    });
+  };
+
   const moreActions = (
           <div className="mt-auto flex flex-wrap gap-2 pt-2">
             <Link href="/bench-sheet"><Button variant="ghost" size="sm">Bench Sheet</Button></Link>
             {view.phase !== "final" && (
               <Button variant="ghost" size="sm" onClick={() => setRebalanceOpen(true)}>Rebalance rest of game</Button>
+            )}
+            {view.phase !== "final" && !flexIn && (hasFlex || canSetFlexMinutes(view)) && (
+              <Button variant="ghost" size="sm" onClick={() => { setPanel(null); setFlexOpen(true); }}>Flex &amp; closing five</Button>
             )}
             {state && (
               <Button
@@ -1010,7 +1078,7 @@ export default function BasketballCourtDisplay() {
           )}
           <div className="hidden items-center gap-2 md:flex">{clockMinusAndStep}</div>
           {view.runningSince ? (
-            <Button size="lg" variant="secondary" onClick={() => act(stopClock)} disabled={clockLocked} className="gap-2"><Pause className="h-5 w-5" /> Pause</Button>
+            <Button size="lg" variant="secondary" onClick={() => act(stopClock)} disabled={clockLocked} className="gap-2 px-4 md:px-8"><Pause className="h-5 w-5" /> Pause</Button>
           ) : view.phase === "final" ? (
             <Link href={`/games/${gameId}?complete=1${view.score ? `&us=${view.score.us}&them=${view.score.them}` : ""}`}>
               <Button size="lg" className="gap-2"><Trophy className="h-5 w-5" /> Log the final score</Button>
@@ -1021,7 +1089,7 @@ export default function BasketballCourtDisplay() {
               onClick={() => { void enableAlerts(); act(startClock); }}
               disabled={(view.phase === "pregame" && needsLineup) || clockLocked}
               title={view.phase === "pregame" && needsLineup ? "Set this game's lineup first" : undefined}
-              className="gap-2"
+              className="gap-2 px-4 md:px-8"
             >
               <Play className="h-5 w-5" /> {view.phase === "pregame" ? "Start game" : view.phase === "halftime" ? (periodCount === 4 ? `Start Q${view.half + 1}` : "Start 2nd half") : "Resume"}
             </Button>
@@ -1088,6 +1156,20 @@ export default function BasketballCourtDisplay() {
       <PlaysViewer
         open={playsOpen}
         onClose={() => setPlaysOpen(false)}
+        canEdit={canWrite}
+        defaultLayout={view.settings.groupLayout}
+        benchSide={benchSideNow(view, view.benchSide ?? benchLocal)}
+        onBenchSide={(side) => {
+          // Saved as the first half's side; it flips on its own after halftime.
+          const first = benchSideNow(view, "left") === "left" ? side : side === "left" ? "right" : "left";
+          setBenchLocal(first);
+          try {
+            localStorage.setItem(`lineuplab:bench-side:${gameId}`, first);
+          } catch {
+            // storage unavailable
+          }
+          if (state) setState({ ...state, benchSide: first });
+        }}
         namesBySpot={Object.fromEntries(spots.filter((x) => x.spot !== null).map((x) => [x.spot, nameOf(x.id)]))}
         clockRunning={view.runningSince !== null}
         note={view.phase === "live" && view.runningSince === null && timeoutsOf(view) > 0 ? `Timeout ${timeoutsOf(view)} this ${periodCount === 4 ? "quarter" : "half"} · clock stopped at ${fmt(view.clockSec)} until you tap Resume` : null}
@@ -1107,23 +1189,27 @@ export default function BasketballCourtDisplay() {
           role="status"
           aria-live="assertive"
           className={`flex flex-wrap items-center justify-between gap-2 px-3 py-2 md:gap-3 md:px-5 md:py-3 ${
-            due ? "animate-pulse bg-amber-400 text-black" : headsUp ? "bg-amber-100 text-amber-950 dark:bg-amber-900/40 dark:text-amber-100" : "bg-muted/60"
+            due ? "animate-pulse bg-amber-400 text-black" : headsUp || pickFlexSoon ? "bg-amber-100 text-amber-950 dark:bg-amber-900/40 dark:text-amber-100" : "bg-muted/60"
           }`}
         >
           <div className="min-w-0 text-base leading-snug md:text-lg">
             {due ? (
               <>
-                <span className="mr-2 font-display text-xl font-bold uppercase md:text-2xl">Sub now</span>
+                <span className="mr-2 font-display text-xl font-bold uppercase md:text-2xl">{flexNext ? "Closing five now" : "Sub now"}</span>
                 {subWhat()}
               </>
+            ) : flexIn && flexPicked ? (
+              <span className="font-semibold">Your closing five are in. No more planned subs.</span>
+            ) : pickFlexSoon ? (
+              <span className="font-semibold">Flex starts in {fmt(toFlex!)}. Pick your closing five.</span>
             ) : flex ? (
               <>
                 <span className="mr-2 font-display text-xl font-bold uppercase">Flex</span>
-                Coach's pick. Fewest minutes: {joinNames(minutes.filter((p) => !view.outIds.includes(p.id) && (view.playedSec[p.id] ?? 0) <= fewest + 1).map((p) => p.name))}
+                Coach's pick. Fewest minutes: {joinNames(minutes.filter((p) => !view.outIds.includes(p.id) && (view.playedSec[p.id] ?? 0) <= fewest + 1).map((p) => nameOf(p.id)))}
               </>
             ) : upcoming.in.length > 0 && toNext !== null ? (
               <>
-                <span className="font-semibold">Next sub in {fmt(toNext)}</span>
+                <span className="font-semibold">{flexNext ? "Closing five" : "Next sub"} in {fmt(toNext)}</span>
                 <span className="text-muted-foreground"> (at {fmt(view.clockSec - toNext)})</span>
                 <span className="mx-2">·</span>
                 {subWhat()}
@@ -1145,7 +1231,12 @@ export default function BasketballCourtDisplay() {
                 <Button variant="outline" onClick={() => act(makeSub)} className="gap-1"><ChevronsRight className="h-4 w-4" /> Sub now</Button>
               )
             )}
-            <Button variant="outline" onClick={() => act(undoLast)} disabled={view.undo.length === 0} className="gap-1"><Undo2 className="h-4 w-4" /> Undo</Button>
+            {hasFlex && !flexIn && (!due || flexNext) && view.half + (view.phase === "halftime" ? 1 : 0) >= periodCount && (
+              <Button variant={pickFlexSoon || (flex && !flexPicked) ? "default" : "outline"} onClick={() => setFlexOpen(true)} className="gap-1">
+                {flexPicked ? <Check className="h-4 w-4" /> : null} {due ? "Change" : "Closing five"}
+              </Button>
+            )}
+            <Button variant="outline" onClick={() => act(undoLast)} disabled={view.undo.length === 0} aria-label="Undo" className="gap-1 px-3"><Undo2 className="h-4 w-4" /> <span className="hidden sm:inline">Undo</span></Button>
           </div>
         </div>
       )}
@@ -1176,6 +1267,42 @@ export default function BasketballCourtDisplay() {
             <Button size="sm" variant="ghost" onClick={() => setState({ ...(state ?? view), offPlan: false })}>Keep the plan</Button>
           </div>
         </div>
+      )}
+
+      {flexOpen && (
+        <FlexFiveDialog
+          players={availableIds
+            .map((id) => ({ id, name: nameOf(id), detail: fmt(view.playedSec[id] ?? 0), onCourt: onIds.has(id) }))
+            .sort((a, b) => owed(b.id) - owed(a.id) || a.name.localeCompare(b.name))}
+          initial={view.flexIds ?? []}
+          suggested={[...availableIds].sort((a, b) => owed(b) - owed(a)).slice(0, 5)}
+          detailLabel="minutes played so far; most owed time is first"
+          length={
+            canSetFlexMinutes(view) ? (
+              <div>
+                <div className="mb-1 text-sm font-semibold">Flex at the end of the game</div>
+                <FlexLengthField
+                  value={view.settings.flexMinutes ?? (hasFlex ? "shift" : null)}
+                  maxMinutes={view.settings.halfMinutes}
+                  onChange={(v) => saveFlex({ choice: v })}
+                />
+              </div>
+            ) : undefined
+          }
+          onClose={() => setFlexOpen(false)}
+          onSave={(ids) => {
+            saveFlex({ ids });
+            setFlexOpen(false);
+          }}
+          onPutIn={
+            hasFlex && view.phase === "live" && view.half === periodCount
+              ? (ids) => {
+                  act((s, t) => applyFlex(setFlexIds(s, ids), t));
+                  setFlexOpen(false);
+                }
+              : undefined
+          }
+        />
       )}
 
       {rebalanceOpen && setup && (
@@ -1236,7 +1363,7 @@ export default function BasketballCourtDisplay() {
           {/* Phones: the bench right under the court, most-owed first, with minutes. */}
           <div className="md:hidden">
             {benchIds.length > 0 && (
-              <ul className="grid grid-cols-2 gap-1.5">
+              <ul className={`grid gap-1.5 ${benchIds.length > 4 ? "grid-cols-3" : "grid-cols-2"}`}>
                 {benchIds.map((id) => (
                   <BenchRow
                     key={id}
