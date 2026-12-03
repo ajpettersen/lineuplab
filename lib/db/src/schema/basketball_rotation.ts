@@ -71,6 +71,10 @@ export interface BasketballRules {
   timeouts?: BasketballTimeoutRule;
   /** Games with their own timeout rule, by game id. */
   gameTimeouts?: Record<string, BasketballTimeoutRule>;
+  /** How even playing time and starts should be: the larger side of the split (60 = 60/40), null = not watched. */
+  fairness?: { minutes: number | null; starts: number | null };
+  /** Player ids in the upper half (coaches only). */
+  upperHalf?: string[];
 }
 
 export interface BasketballTimeoutRule {

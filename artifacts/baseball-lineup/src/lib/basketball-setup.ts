@@ -1,6 +1,7 @@
 import type { BasketballPlayer, BasketballRole, BasketballSettings, CourtSpot, GuardPosition, RotationInput } from "@/lib/basketball-rotation";
 import type { TimeoutRule } from "@/lib/basketball-live";
 import { fivesOrder, homeSpots, savedFives, savedStarterSpots, type Fives } from "@/lib/basketball-fives";
+import { DEFAULT_FAIRNESS, type FairnessRule } from "@/lib/basketball-fairness";
 import { DEFAULT_REBALANCE_RULES, type RebalanceRules } from "@/lib/basketball-rebalance";
 
 // The team's Bench Sheet setup (GET /api/basketball-rotation), shared by the
@@ -37,6 +38,15 @@ export interface TeamRules {
   timeouts?: TimeoutRule;
   /** Games with their own timeout rule, by game id. */
   gameTimeouts?: Record<string, TimeoutRule>;
+  /** How even playing time and starts should be (missing = DEFAULT_FAIRNESS). */
+  fairness?: FairnessRule;
+  /** Players in the upper half; everyone else is the lower half. Only sent to coaches (partial access and up). */
+  upperHalf?: string[];
+}
+
+/** The team's fairness targets with the default filled in. */
+export function fairnessRule(rules: TeamRules | undefined): FairnessRule {
+  return rules?.fairness ?? DEFAULT_FAIRNESS;
 }
 
 /** The timeouts each team gets in this game: its own rule, else the team's usual one, else null. */
