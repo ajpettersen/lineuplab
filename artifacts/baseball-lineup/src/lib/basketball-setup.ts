@@ -1,5 +1,6 @@
 import type { BasketballPlayer, BasketballRole, BasketballSettings, GuardPosition, RotationInput } from "@/lib/basketball-rotation";
 import type { TimeoutRule } from "@/lib/basketball-live";
+import { fivesOrder, homeSpots, savedFives, type Fives } from "@/lib/basketball-fives";
 import { DEFAULT_REBALANCE_RULES, type RebalanceRules } from "@/lib/basketball-rebalance";
 
 // The team's Bench Sheet setup (GET /api/basketball-rotation), shared by the
@@ -90,7 +91,11 @@ export interface GameLineup {
   shiftMinutes?: number | null;
   /** Shifts at the end left to the coach (0 = none); null = the team's setting. */
   flexShifts?: number | null;
-  /** The coach's own plan: per planned shift, player ids at spots 1–5. Null = generated. */
+  /**
+   * The coach's own plan: per planned shift, player ids at spots 1–5. Just two
+   * lists with five at a time = the coach's two fives (lib/basketball-fives.ts).
+   * Null = generated.
+   */
   customShifts?: number[][] | null;
   /** The flex at the end of the game: its length (null = whole shifts, see flexShifts) and who's picked for it. */
   flex?: GameFlex | null;
@@ -161,6 +166,13 @@ export async function saveGameLineup(gameId: number, lineup: GameLineup): Promis
   }
 }
 
+/** The coach's two fives for this game, or null when it's generated or follows a full plan. */
+export function gameFives(setup: BasketballSetup, lineup: GameLineup | null | undefined): Fives | null {
+  if (!lineup?.customShifts) return null;
+  const here = setup.players.filter((p) => !lineup.absentIds.includes(p.id)).map((p) => String(p.id));
+  return savedFives(lineup.customShifts.map((shift) => shift.map(String)), lineup.subSize, lineup.order.map(String), here);
+}
+
 /**
  * The rotation inputs for a game: the team's roles and game settings, plus
  * the game's own lineup if it has one, else the Bench Sheet's game day and
@@ -168,6 +180,7 @@ export async function saveGameLineup(gameId: number, lineup: GameLineup): Promis
  */
 export function gameRotationInput(setup: BasketballSetup, lineup: GameLineup | null): RotationInput {
   const day = lineup ?? setup.gameDay;
+  const fives = gameFives(setup, lineup);
   return {
     players: rotationPlayers(setup),
     settings: {
@@ -178,10 +191,11 @@ export function gameRotationInput(setup: BasketballSetup, lineup: GameLineup | n
       flexMinutes: lineup?.flex?.minutes ?? null,
     },
     flexIds: lineup?.flex?.ids.length ? lineup.flex.ids.map(String) : null,
-    order: day.order.map(String),
+    order: fives ? fivesOrder(fives) : day.order.map(String),
+    homes: fives ? homeSpots(fives) : null,
     absentIds: day.absentIds.map(String),
     pairing: { neverTogether: setup.rules?.neverTogether ?? [], atLeastOne: setup.rules?.atLeastOne ?? [] },
-    customShifts: lineup?.customShifts ? lineup.customShifts.map((shift) => shift.map(String)) : null,
+    customShifts: lineup?.customShifts && !fives ? lineup.customShifts.map((shift) => shift.map(String)) : null,
   };
 }
 

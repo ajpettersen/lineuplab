@@ -15,6 +15,7 @@ import {
   CalendarDays,
   ClipboardList,
   Edit,
+  ArrowLeftRight,
   ListOrdered,
   Loader2,
   MapPin,
@@ -37,6 +38,7 @@ import { Skeleton } from "@/components/ui/skeleton";
 import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/components/ui/tabs";
 import { EditGameDialog } from "@/components/edit-game-dialog";
 import { GameSheetPrint } from "@/components/basketball/game-sheet-print";
+import { FivesBoard } from "@/components/basketball/fives-board";
 import { QueueList } from "@/components/basketball/queue-list";
 import { useToast } from "@/hooks/use-toast";
 import { usePermission } from "@/hooks/use-permission";
@@ -46,6 +48,7 @@ import { QuickScoreDialog } from "@/components/quick-score-dialog";
 import { SeasonPriorityButton, SeasonPriorityNotes, useSeasonPriority } from "@/components/basketball/season-priority";
 import { FlexFiveDialog, FlexLengthField, type FlexChoice } from "@/components/basketball/flex-controls";
 import { FixOrderForRules } from "@/components/basketball/fix-order-button";
+import { fivesFromOrder, fivesOrder, fivesToShifts, flipFives, homeSpots, settleFives, type Fives } from "@/lib/basketball-fives";
 import { effectiveStatus } from "@/lib/game-status";
 import {
   buildRotation,
@@ -70,6 +73,7 @@ import {
   fetchBasketballSetup,
   fetchGameLineup,
   normalizeLineup,
+  gameFives,
   gameLineupKey,
   gameRotationInput,
   rotationPlayers,
@@ -124,7 +128,10 @@ function flexSettings(choice: FlexChoice, setup: BasketballSetup): { flexShifts:
 
 interface GameStatsRow { playerId: number; name: string; number: number | null; started: boolean; seconds: number }
 
-/** Set Lineup / Edit Available: who's here, starting order, subs at a time. */
+/** A game's lineup saved as these two fives. */
+const withFives = (f: Fives) => ({ order: fivesOrder(f).map(Number), customShifts: fivesToShifts(f).map((shift) => shift.map(Number)) });
+
+/** Set Lineup / Edit Available: who's here, subs at a time, who starts. */
 function SetLineupDialog({
   open,
   onClose,
@@ -151,7 +158,8 @@ function SetLineupDialog({
   const [shiftMinutes, setShiftMinutes] = useState<number>(start.shiftMinutes ?? setup.settings.shiftMinutes);
   const [flex, setFlex] = useState<FlexChoice>(flexChoiceOf(start, setup));
   // A game loaded from the coach's own sheet keeps following it unless they switch it off.
-  const hasPlan = !!initial?.customShifts?.length;
+  const savedFives = useMemo(() => gameFives(setup, initial), [setup, initial]);
+  const hasPlan = !!initial?.customShifts?.length && !savedFives;
   const [keepPlan, setKeepPlan] = useState(hasPlan);
   const validShift = Number.isFinite(shiftMinutes) && shiftMinutes >= 0.5 && shiftMinutes <= setup.settings.halfMinutes;
   const shiftsPerHalf = validShift ? Math.ceil(setup.settings.halfMinutes / shiftMinutes - 1e-9) : 0;
@@ -165,6 +173,39 @@ function SetLineupDialog({
     [setup, subSize, shiftMinutes, validShift, flex],
   );
   const priority = useSeasonPriority(players, prioritySettings, order, absentList);
+  // Five at a time: the coach sets the two fives. Until they change something,
+  // they follow the starting order; whoever is out leaves and comes back on their own.
+  const byFives = subSize === 5 && !keepPlan && present.length >= 5;
+  const [fivesSet, setFives] = useState<Fives | null>(savedFives);
+  const fives = useMemo(() => {
+    if (!byFives) return null;
+    return fivesSet ? settleFives(fivesSet, present.map((p) => p.id)) : fivesFromOrder(players, setup.settings, order, absentList);
+    // eslint-disable-next-line react-hooks/exhaustive-deps -- `present` is players minus absentList
+  }, [byFives, fivesSet, players, setup, order, absentList]);
+  const preview = useMemo(
+    () =>
+      fives && validShift
+        ? buildRotation({
+            players,
+            settings: prioritySettings,
+            order: fivesOrder(fives),
+            homes: homeSpots(fives),
+            absentIds: absentList,
+            pairing: { neverTogether: setup.rules.neverTogether ?? [], atLeastOne: setup.rules.atLeastOne ?? [] },
+          })
+        : null,
+    [fives, validShift, players, prioritySettings, absentList, setup],
+  );
+  const plannedMin = new Map(preview?.minutes.map((m) => [m.id, m.minutes]));
+  const changeOrder = (next: string[]) => {
+    setOrder(next);
+    if (byFives) setFives(fivesFromOrder(players, setup.settings, next, absentList));
+  };
+  const pickSubSize = (n: number) => {
+    // Leaving the fives: the same players still start where the groups allow it.
+    if (fives && n !== 5) setOrder([...fivesOrder(fives), ...order.filter((id) => !fivesOrder(fives).includes(id))]);
+    setSubSize(n);
+  };
 
   return (
     <Dialog open={open} onOpenChange={(o) => !o && onClose()}>
@@ -172,7 +213,7 @@ function SetLineupDialog({
         <DialogHeader>
           <DialogTitle>{initial ? "Edit lineup" : "Set lineup"}</DialogTitle>
           <DialogDescription>
-            Pick who's here, the shift length, how many sub at a time, and the starting order. Roles and half length come from the Bench Sheet.
+            Who's here, how many sub at a time, and who starts. You can change it any time before the game.
           </DialogDescription>
         </DialogHeader>
 
@@ -189,6 +230,124 @@ function SetLineupDialog({
               </span>
             </label>
           )}
+          <div>
+            <div className="mb-2 flex items-center justify-between">
+              <Label>Available players ({present.length} of {players.length})</Label>
+              <div className="flex gap-2 text-xs">
+                <button type="button" className="text-primary hover:underline" onClick={() => setAbsent(new Set())}>Select all</button>
+                <span className="text-muted-foreground">·</span>
+                <button type="button" className="text-primary hover:underline" onClick={() => setAbsent(new Set(players.map((p) => p.id)))}>Clear</button>
+              </div>
+            </div>
+            <div className="grid grid-cols-2 gap-1.5 sm:grid-cols-4">
+              {players.map((p) => (
+                <label key={p.id} className="flex min-h-10 cursor-pointer items-center gap-2 rounded-md border px-2.5 text-sm">
+                  <Checkbox
+                    checked={!absent.has(p.id)}
+                    onCheckedChange={(v) =>
+                      setAbsent((prev) => {
+                        const next = new Set(prev);
+                        if (v) next.delete(p.id);
+                        else next.add(p.id);
+                        return next;
+                      })
+                    }
+                  />
+                  <span className="truncate font-medium">{p.name}</span>
+                  <span className="ml-auto text-[11px] text-muted-foreground">
+                    {groupsFor(setup.settings).find((g) => g.key === roleIn(setup.settings.groupLayout, p))?.short ?? ""}
+                    {p.big ? "·Big" : ""}
+                  </span>
+                </label>
+              ))}
+            </div>
+          </div>
+
+          <div>
+            <Label className="mb-2 block">Subs at a time{asks && <span className="ml-1 text-destructive">*</span>}</Label>
+            <div className="grid grid-cols-5 gap-2" role="radiogroup" aria-label="Subs at a time">
+              {Array.from({ length: MAX_SUB_SIZE - MIN_SUB_SIZE + 1 }, (_, i) => i + MIN_SUB_SIZE).map((n) => (
+                <button
+                  key={n}
+                  type="button"
+                  role="radio"
+                  aria-checked={subSize === n}
+                  onClick={() => pickSubSize(n)}
+                  className={`min-h-11 rounded-md border-2 text-lg font-bold transition-colors ${subSize === n ? "border-primary bg-primary text-primary-foreground" : "border-border hover:bg-muted"}`}
+                >
+                  {n}
+                </button>
+              ))}
+            </div>
+            <p className="mt-1.5 text-xs text-muted-foreground">
+              {subSize === 5
+                ? "Five in, five out: you set the two fives below."
+                : subSize > 0
+                  ? `Split evenly across ${groupsFor(setup.settings).map((g) => g.label.toLowerCase()).join(" / ")}; any extra rotates between groups. Players only swap within their group.`
+                  : "Choose how many players change each sub."}
+              {setup.defaultSubSize !== null ? ` Your default is ${setup.defaultSubSize} (Settings → Rotation).` : ""}
+            </p>
+          </div>
+
+          <div>
+            <div className="mb-2 flex flex-wrap items-center gap-2">
+              <Label className="mr-auto">{byFives ? "Your two fives" : "Who starts"}</Label>
+              {fives && fives.second.some((id) => id !== null) && (
+                <Button type="button" variant="outline" size="sm" className="gap-1" onClick={() => setFives(flipFives(fives))}>
+                  <ArrowLeftRight className="h-4 w-4" /> Second five starts
+                </Button>
+              )}
+              <Button
+                type="button"
+                variant="outline"
+                size="sm"
+                className="gap-1"
+                onClick={() => changeOrder(reshuffleStartingOrder(players, setup.settings, [...absent]))}
+              >
+                <Shuffle className="h-4 w-4" /> Reshuffle
+              </Button>
+              <SeasonPriorityButton ready={priority.ready} onClick={() => { const next = priority.prioritize(); if (next) changeOrder(next); }} />
+              {!keepPlan && !byFives && (
+                <FixOrderForRules
+                  input={{ players, settings: prioritySettings, order, absentIds: absentList, pairing: { neverTogether: setup.rules.neverTogether ?? [], atLeastOne: setup.rules.atLeastOne ?? [] } }}
+                  onOrder={setOrder}
+                />
+              )}
+            </div>
+            {fives ? (
+              <>
+                <FivesBoard
+                  fives={fives}
+                  onChange={setFives}
+                  nameOf={(id) => players.find((p) => p.id === id)?.name ?? id}
+                  detailOf={(id) => (plannedMin.has(id) ? `${formatClock(plannedMin.get(id)!)} planned` : undefined)}
+                />
+                {preview && preview.warnings.some((w) => w.startsWith("Pairing")) && (
+                  <ul className="mt-2 list-disc rounded-md border border-amber-300 bg-amber-50 py-2 pl-7 pr-3 text-sm text-amber-900">
+                    {preview.warnings.filter((w) => w.startsWith("Pairing")).map((w) => <li key={w}>{w}</li>)}
+                  </ul>
+                )}
+                {present.length < 10 && (
+                  <p className="mt-2 text-xs text-muted-foreground">
+                    {present.length === 5 ? "Only 5 here, so nobody subs." : `Only ${present.length} here, so ${present.length - 5} go in at a time and the rest stay on. Who stays changes each sub, so everyone plays about the same.`}
+                  </p>
+                )}
+              </>
+            ) : (
+              <>
+                <div className={`grid gap-4 ${queues.length >= 3 ? "md:grid-cols-3" : queues.length === 2 ? "sm:grid-cols-2" : ""}`}>
+                  {queues.map((q, i) => (
+                    <QueueList key={q.group.key} title={q.group.label} players={q.players} starters={keepPlan ? 0 : q.group.spots.length} onReorder={(ids) => setOrder(reorderGroup(queues, i, ids.map(String), order))} />
+                  ))}
+                </div>
+                <p className="mt-2 text-xs text-muted-foreground">
+                  Use the arrows (or drag) to move someone up or down. Everyone below the starters comes in, in this order, for a player in the same group.
+                </p>
+                {!keepPlan && <SeasonPriorityNotes notes={priority.notes} />}
+              </>
+            )}
+          </div>
+
           <div className="grid gap-4 sm:grid-cols-2">
             <label className="block text-sm font-semibold">
               Shift length (min)
@@ -218,96 +377,6 @@ function SetLineupDialog({
               </span>
             </div>
           </div>
-
-          <div>
-            <Label className="mb-2 block">Subs at a time{asks && <span className="ml-1 text-destructive">*</span>}</Label>
-            <div className="grid grid-cols-5 gap-2" role="radiogroup" aria-label="Subs at a time">
-              {Array.from({ length: MAX_SUB_SIZE - MIN_SUB_SIZE + 1 }, (_, i) => i + MIN_SUB_SIZE).map((n) => (
-                <button
-                  key={n}
-                  type="button"
-                  role="radio"
-                  aria-checked={subSize === n}
-                  onClick={() => setSubSize(n)}
-                  className={`min-h-11 rounded-md border-2 text-lg font-bold transition-colors ${subSize === n ? "border-primary bg-primary text-primary-foreground" : "border-border hover:bg-muted"}`}
-                >
-                  {n}
-                </button>
-              ))}
-            </div>
-            <p className="mt-1.5 text-xs text-muted-foreground">
-              {subSize === 5
-                ? "A full line change when the bench is deep enough."
-                : subSize > 0
-                  ? `Split evenly across ${groupsFor(setup.settings).map((g) => g.label.toLowerCase()).join(" / ")}; any extra rotates between groups. Players only swap within their group.`
-                  : "Choose how many players change each sub."}
-              {setup.defaultSubSize !== null ? ` Your default is ${setup.defaultSubSize} (Settings → Rotation).` : ""}
-            </p>
-          </div>
-
-          <div>
-            <div className="mb-2 flex items-center justify-between">
-              <Label>Available players ({present.length} of {players.length})</Label>
-              <div className="flex gap-2 text-xs">
-                <button type="button" className="text-primary hover:underline" onClick={() => setAbsent(new Set())}>Select all</button>
-                <span className="text-muted-foreground">·</span>
-                <button type="button" className="text-primary hover:underline" onClick={() => setAbsent(new Set(players.map((p) => p.id)))}>Clear</button>
-              </div>
-            </div>
-            <div className="grid grid-cols-2 gap-1.5 sm:grid-cols-3">
-              {players.map((p) => (
-                <label key={p.id} className="flex min-h-10 cursor-pointer items-center gap-2 rounded-md border px-2.5 text-sm">
-                  <Checkbox
-                    checked={!absent.has(p.id)}
-                    onCheckedChange={(v) =>
-                      setAbsent((prev) => {
-                        const next = new Set(prev);
-                        if (v) next.delete(p.id);
-                        else next.add(p.id);
-                        return next;
-                      })
-                    }
-                  />
-                  <span className="truncate font-medium">{p.name}</span>
-                  <span className="ml-auto text-[11px] text-muted-foreground">
-                    {groupsFor(setup.settings).find((g) => g.key === roleIn(setup.settings.groupLayout, p))?.short ?? ""}
-                    {p.big ? "·Big" : ""}
-                  </span>
-                </label>
-              ))}
-            </div>
-          </div>
-
-          <div>
-            <div className="mb-2 flex items-center justify-between">
-              <Label>Starting order</Label>
-              <Button
-                type="button"
-                variant="outline"
-                size="sm"
-                className="gap-1"
-                onClick={() => setOrder(reshuffleStartingOrder(players, setup.settings, [...absent]))}
-              >
-                <Shuffle className="h-4 w-4" /> Reshuffle
-              </Button>
-              <SeasonPriorityButton ready={priority.ready} onClick={() => { const next = priority.prioritize(); if (next) setOrder(next); }} />
-              {!keepPlan && (
-                <FixOrderForRules
-                  input={{ players, settings: prioritySettings, order, absentIds: absentList, pairing: { neverTogether: setup.rules.neverTogether ?? [], atLeastOne: setup.rules.atLeastOne ?? [] } }}
-                  onOrder={setOrder}
-                />
-              )}
-            </div>
-            <div className={`grid gap-4 ${queues.length >= 3 ? "md:grid-cols-3" : queues.length === 2 ? "sm:grid-cols-2" : ""}`}>
-              {queues.map((q, i) => (
-                <QueueList key={q.group.key} title={q.group.label} players={q.players} onReorder={(ids) => setOrder(reorderGroup(queues, i, ids.map(String), order))} />
-              ))}
-            </div>
-            <p className="mt-2 text-xs text-muted-foreground">
-              The players at the top of each group start.
-            </p>
-            {!keepPlan && <SeasonPriorityNotes notes={priority.notes} />}
-          </div>
         </div>
 
         <DialogFooter>
@@ -317,12 +386,12 @@ function SetLineupDialog({
             onClick={() =>
               onSave({
                 absentIds: [...absent].map(Number),
-                order: [...queues.flatMap((q) => q.players.map((p) => p.id)), ...order].filter((id, i, all) => all.indexOf(id) === i).map(Number),
+                order: [...(fives ? fivesOrder(fives) : queues.flatMap((q) => q.players.map((p) => p.id))), ...order].filter((id, i, all) => all.indexOf(id) === i).map(Number),
                 subSize,
                 shiftMinutes: shiftMinutes === setup.settings.shiftMinutes ? null : shiftMinutes,
                 flexShifts: flexSettings(flex, setup).flexShifts,
                 flex: { minutes: flexSettings(flex, setup).flexMinutes, ids: (initial?.flex?.ids ?? []).filter((id) => !absent.has(String(id))) },
-                customShifts: keepPlan ? initial?.customShifts ?? null : null,
+                customShifts: keepPlan ? initial?.customShifts ?? null : fives ? withFives(fives).customShifts : null,
               })
             }
             className="gap-2"
@@ -459,6 +528,7 @@ export default function BasketballGame() {
   const recorded = [...(stats?.players ?? [])].sort(
     (a, b) => Number(b.started) - Number(a.started) || b.seconds - a.seconds || a.name.localeCompare(b.name),
   );
+  const ownPlan = !!lineup?.customShifts && !(setup && gameFives(setup, lineup));
   const presentCount = setup && lineup ? setup.players.length - lineup.absentIds.length : 0;
 
   const GridRow = ({ row, first }: { row: RotationRow; first: boolean }) => {
@@ -566,7 +636,7 @@ export default function BasketballGame() {
             {setup && (
               <span>
                 {formatMinutes(setup.settings.halfMinutes)}-min {periodsOf(setup.settings) === 4 ? "quarters" : "halves"} · {formatMinutes(shiftMinutes)}-min shifts
-                {lineup ? (lineup.customShifts ? " · your own plan" : ` · ${lineup.subSize} at a time`) : ""}
+                {lineup ? (ownPlan ? " · your own plan" : ` · ${lineup.subSize} at a time`) : ""}
               </span>
             )}
           </div>
@@ -660,7 +730,7 @@ export default function BasketballGame() {
                       </Button>
                     </div>
                   </div>
-                  {!lineup.customShifts && <div>
+                  {!ownPlan && <div>
                     <div className="mb-1 text-xs font-semibold uppercase tracking-wider text-muted-foreground">Subs at a time</div>
                     <div className="flex gap-1" role="radiogroup" aria-label="Subs at a time">
                       {[1, 2, 3, 4, 5].map((n) => (
@@ -670,7 +740,16 @@ export default function BasketballGame() {
                           role="radio"
                           aria-checked={lineup.subSize === n}
                           disabled={quickSave.isPending}
-                          onClick={() => quickSave.mutate({ subSize: n })}
+                          onClick={() => {
+                            if (n === lineup.subSize) return;
+                            const here = setup.players.length - lineup.absentIds.length;
+                            quickSave.mutate({
+                              subSize: n,
+                              ...(n === 5 && here >= 5
+                                ? withFives(fivesFromOrder(rotationPlayers(setup), setup.settings, lineup.order.map(String), lineup.absentIds.map(String)))
+                                : { customShifts: null }),
+                            });
+                          }}
                           className={`h-9 w-9 rounded-md border-2 text-sm font-bold ${lineup.subSize === n ? "border-primary bg-primary text-primary-foreground" : "border-border bg-background hover:bg-muted"}`}
                         >
                           {n}
@@ -700,7 +779,7 @@ export default function BasketballGame() {
                   <ClipboardList className="h-10 w-10 text-muted-foreground/40" />
                   <div>
                     <p className="font-semibold">No Lineup Yet</p>
-                    <p className="text-sm text-muted-foreground">Set who's here, how many sub at a time, and the starting order.</p>
+                    <p className="text-sm text-muted-foreground">Set who's here, how many sub at a time, and who starts.</p>
                   </div>
                   {canEdit && (
                     <Button onClick={() => setLineupOpen(true)} className="gap-2"><Wand2 className="h-4 w-4" /> Set Lineup</Button>
@@ -743,7 +822,7 @@ export default function BasketballGame() {
                     </table>
                   </div>
                   <p className="mt-3 text-xs text-muted-foreground">
-                    {presentCount} players here · {lineup.customShifts ? "following your own plan" : `${lineup.subSize} sub at a time`}. Run it live on the Court Display: it alerts you at each sub and you can change things on the fly.
+                    {presentCount} players here · {ownPlan ? "following your own plan" : `${lineup.subSize} sub at a time`}. Run it live on the Court Display: it alerts you at each sub and you can change things on the fly.
                   </p>
                   {createPortal(
                     <div id="game-sheet-print">

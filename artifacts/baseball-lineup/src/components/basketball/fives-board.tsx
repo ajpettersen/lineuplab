@@ -1,0 +1,109 @@
+import { useState } from "react";
+import { createPortal } from "react-dom";
+import { DndContext, DragOverlay, MouseSensor, TouchSensor, pointerWithin, useDraggable, useDroppable, useSensor, useSensors } from "@dnd-kit/core";
+import { openSpot, tradeFives, type Fives } from "@/lib/basketball-fives";
+import { SPOT_CODES, type CourtSpot } from "@/lib/basketball-rotation";
+
+function Tile({ id, name, detail, spot, starter, picked, onTap }: { id: string; name: string | null; detail?: string; spot?: CourtSpot; starter?: boolean; picked: boolean; onTap: () => void }) {
+  const drag = useDraggable({ id, disabled: name === null });
+  const drop = useDroppable({ id });
+  const over = drop.isOver && !drag.isDragging;
+  return (
+    <button
+      type="button"
+      ref={(node) => {
+        drag.setNodeRef(node);
+        drop.setNodeRef(node);
+      }}
+      {...drag.listeners}
+      onClick={onTap}
+      aria-pressed={picked}
+      aria-label={`${spot ? `${SPOT_CODES[spot]}: ` : ""}${name ?? "open spot"}`}
+      className={`flex min-h-12 w-full touch-manipulation select-none items-center gap-2 rounded-md border-2 px-2 py-1 text-left [-webkit-touch-callout:none] ${name ? "cursor-grab" : "border-dashed"} ${drag.isDragging ? "opacity-30" : ""} ${
+        picked ? "border-primary bg-primary text-primary-foreground" : over ? "border-primary bg-background ring-2 ring-primary" : starter ? "border-primary/40 bg-background" : "border-border bg-background"
+      }`}
+    >
+      {spot && (
+        <span className={`w-7 shrink-0 text-center text-xs font-bold leading-tight ${picked ? "" : "text-muted-foreground"}`}>
+          <span className="block text-base leading-none">{spot}</span>
+          {SPOT_CODES[spot]}
+        </span>
+      )}
+      <span className="min-w-0 flex-1">
+        <span className={`block truncate leading-tight ${name ? "font-bold" : "text-sm text-muted-foreground"}`}>{name ?? "One stays on"}</span>
+        {detail && <span className={`block text-xs tabular-nums leading-tight ${picked ? "opacity-90" : "text-muted-foreground"}`}>{detail}</span>}
+      </span>
+    </button>
+  );
+}
+
+/**
+ * Five in, five out: the two fives side by side by position. Tap two players
+ * (or drag one onto the other) and they trade places, whoever they are.
+ */
+export function FivesBoard({ fives, onChange, nameOf, detailOf }: { fives: Fives; onChange: (next: Fives) => void; nameOf: (id: string) => string; detailOf: (id: string) => string | undefined }) {
+  const [picked, setPicked] = useState<string | null>(null);
+  const [dragging, setDragging] = useState<string | null>(null);
+  // Touch needs a brief hold, so the page still scrolls under a finger.
+  const sensors = useSensors(
+    useSensor(MouseSensor, { activationConstraint: { distance: 5 } }),
+    useSensor(TouchSensor, { activationConstraint: { delay: 150, tolerance: 8 } }),
+  );
+  const trade = (a: string, b: string) => {
+    onChange(tradeFives(fives, a, b));
+    setPicked(null);
+  };
+  const tap = (id: string) => (picked === null ? !id.startsWith("open-") && setPicked(id) : picked === id ? setPicked(null) : trade(picked, id));
+  const tile = (id: string, spot?: CourtSpot, starter = false) => (
+    <Tile key={id} id={id} name={id.startsWith("open-") ? null : nameOf(id)} detail={detailOf(id)} spot={spot} starter={starter} picked={picked === id} onTap={() => tap(id)} />
+  );
+  const list = (title: string, note: string, players: (string | null)[], starter: boolean) => (
+    <section aria-label={title} className={`grid min-w-0 grid-cols-[minmax(0,1fr)] content-start gap-1.5 rounded-lg border-2 p-2 sm:p-3 ${starter ? "border-primary bg-primary/5" : "border-border bg-muted/30"}`}>
+      <h3 className="leading-tight">
+        <span className="block font-display text-lg font-bold uppercase">{title}</span>
+        <span className="block text-xs text-muted-foreground">{note}</span>
+      </h3>
+      {players.map((id, k) => (id === null && starter ? null : tile(id ?? openSpot(k), (k + 1) as CourtSpot, starter)))}
+    </section>
+  );
+  const hasSecond = fives.second.some((id) => id !== null);
+  return (
+    <DndContext
+      sensors={sensors}
+      collisionDetection={pointerWithin}
+      onDragStart={(e) => {
+        setDragging(String(e.active.id));
+        setPicked(null);
+      }}
+      onDragCancel={() => setDragging(null)}
+      onDragEnd={({ active, over }) => {
+        setDragging(null);
+        if (over && over.id !== active.id) trade(String(active.id), String(over.id));
+      }}
+    >
+      <p className={`mb-2 rounded-md px-3 py-2 text-sm font-semibold ${picked ? "bg-primary text-primary-foreground" : "bg-muted"}`} aria-live="polite">
+        {picked ? `Now tap who ${nameOf(picked)} trades places with.` : "To change it, tap two players and they trade places. Or drag one onto the other."}
+      </p>
+      <div className="grid grid-cols-2 gap-2 sm:gap-3">
+        {list("First five", "Starts the game", fives.first, true)}
+        {hasSecond && list("Second five", "In at the first sub", fives.second, false)}
+      </div>
+      {fives.extras.length > 0 && (
+        <section aria-label="Next in" className="mt-2 rounded-lg border-2 p-2 sm:p-3">
+          <h3 className="mb-1.5 leading-tight">
+            <span className="block font-display text-lg font-bold uppercase">Next in</span>
+            <span className="block text-xs text-muted-foreground">First on at the second sub. With more than 10 players the groups shift each time, so everyone plays about the same.</span>
+          </h3>
+          <div className="grid grid-cols-2 gap-1.5 sm:grid-cols-3">{fives.extras.map((id) => tile(id))}</div>
+        </section>
+      )}
+      {/* Outside the dialog box: its centering would throw the name off the finger. */}
+      {createPortal(
+        <DragOverlay dropAnimation={null} zIndex={100}>
+          {dragging && <span className="inline-block rounded-full border-2 border-primary bg-background px-4 py-2 text-lg font-bold shadow-lg">{nameOf(dragging)}</span>}
+        </DragOverlay>,
+        document.body,
+      )}
+    </DndContext>
+  );
+}

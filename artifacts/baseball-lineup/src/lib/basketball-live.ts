@@ -57,6 +57,8 @@ interface Lineup {
   /** Kept so Undo also takes back "the lineup changed from the plan" and a used-up pick for the next sub. */
   offPlan?: boolean;
   nextFive?: NextFive | null;
+  /** The coach's own fives: where each player plays. One queue, five at a time. */
+  homes?: Record<string, CourtSpot>;
 }
 
 export interface LiveState extends Lineup {
@@ -333,6 +335,7 @@ export function startState(input: RotationInput): LiveState {
     subsMade: 0,
     outIds: [],
     flexIds: input.flexIds?.length ? [...input.flexIds] : null,
+    ...(input.homes && !script ? { homes: { ...input.homes } } : {}),
     phase: "pregame",
     half: 1,
     clockSec: input.settings.halfMinutes * 60,
@@ -529,20 +532,40 @@ export function pairsForFive(s: LiveState, ids: string[], chosen: { in: string; 
     outs.splice(outs.indexOf(p.out), 1);
     ins.splice(ins.indexOf(p.in), 1);
   }
-  for (const out of [...outs]) {
-    const i = ins.findIndex((id) => role(id) === role(out));
-    if (i < 0) continue;
-    pairs.push({ in: ins.splice(i, 1)[0], out });
-    outs.splice(outs.indexOf(out), 1);
-  }
+  const match = (same: (a: string, b: string) => boolean) => {
+    for (const out of [...outs]) {
+      const i = ins.findIndex((id) => same(id, out));
+      if (i < 0) continue;
+      pairs.push({ in: ins.splice(i, 1)[0], out });
+      outs.splice(outs.indexOf(out), 1);
+    }
+  };
+  // The coach's fives: the same spot in the other five first.
+  if (s.homes) match((a, b) => !!s.homes![a] && s.homes![a] === s.homes![b]);
+  match((a, b) => role(a) === role(b));
   outs.forEach((out, i) => ins[i] && pairs.push({ in: ins[i], out }));
   return pairs;
 }
 
+/** The same spots with each pair's traded (only when the coach set the fives). */
+function tradeHomes(s: LiveState, pairs: { in: string; out: string }[]): Pick<Lineup, "homes"> {
+  if (!s.homes) return {};
+  const homes = { ...s.homes };
+  for (const p of pairs) {
+    for (const [id, from] of [[p.in, p.out], [p.out, p.in]]) {
+      const spot = s.homes[from];
+      if (spot) homes[id] = spot;
+      else delete homes[id];
+    }
+  }
+  return { homes };
+}
+
 /** The queues once this five is on: each pair trades places, so the rotation carries on from the new group. */
-function queuesWith(s: LiveState, ids: string[], chosen?: { in: string; out: string }[]): string[][] {
-  const trade = new Map(pairsForFive(s, ids, chosen).flatMap((p) => [[p.in, p.out], [p.out, p.in]] as [string, string][]));
-  return s.queues.map((q) => q.map((id) => trade.get(id) ?? id));
+function queuesWith(s: LiveState, ids: string[], chosen?: { in: string; out: string }[]): Pick<Lineup, "queues" | "homes"> {
+  const pairs = pairsForFive(s, ids, chosen);
+  const trade = new Map(pairs.flatMap((p) => [[p.in, p.out], [p.out, p.in]] as [string, string][]));
+  return { queues: s.queues.map((q) => q.map((id) => trade.get(id) ?? id)), ...tradeHomes(s, pairs) };
 }
 
 /**
@@ -555,7 +578,7 @@ export function manualSub(s: LiveState, now: number, ids: string[], chosen?: { i
   const waiting = due.phase !== "pregame" && due.subsMade < currentShift(due);
   return offPlanChange(s, now, (x) => ({
     ...x,
-    queues: queuesWith(x, ids, chosen),
+    ...queuesWith(x, ids, chosen),
     subsMade: waiting ? currentShift(x) : x.subsMade,
     nextFive: waiting ? null : x.nextFive ?? null,
   }));
@@ -757,7 +780,7 @@ export function secondsToNextSub(s: LiveState): number | null {
 }
 
 function lineup(s: LiveState): Lineup {
-  return { queues: s.queues, starts: s.starts, subsMade: s.subsMade, groups: s.groups, script: s.script ?? null, offPlan: s.offPlan ?? false, nextFive: s.nextFive ?? null };
+  return { queues: s.queues, starts: s.starts, subsMade: s.subsMade, groups: s.groups, script: s.script ?? null, offPlan: s.offPlan ?? false, nextFive: s.nextFive ?? null, ...(s.homes ? { homes: s.homes } : {}) };
 }
 
 function withUndo(s: LiveState, now: number, change: (s: LiveState) => LiveState): LiveState {
@@ -775,7 +798,7 @@ export function makeSub(s: LiveState, now: number): LiveState {
   if (flexDone(s)) return s;
   if (flexIsNext(s)) return applyFlex(s, now);
   const mine = nextFiveIds(s);
-  if (mine) return offPlanChange(s, now, (x) => ({ ...x, queues: queuesWith(x, mine, x.nextFive?.pairs), subsMade: x.subsMade + 1, nextFive: null }));
+  if (mine) return offPlanChange(s, now, (x) => ({ ...x, ...queuesWith(x, mine, x.nextFive?.pairs), subsMade: x.subsMade + 1, nextFive: null }));
   return withUndo(s, now, (x) =>
     x.script ? { ...x, queues: [scriptedNext(x)], starts: [0], subsMade: x.subsMade + 1 } : { ...x, starts: advanced(x), subsMade: x.subsMade + 1 },
   );
@@ -803,7 +826,7 @@ export function swapPlayers(s: LiveState, now: number, a: string, b: string): Li
     if (!pa || !pb) return x;
     queues[pa[0]][pa[1]] = b;
     queues[pb[0]][pb[1]] = a;
-    return { ...x, queues };
+    return { ...x, queues, ...tradeHomes(x, [{ in: a, out: b }]) };
   });
 }
 
@@ -896,7 +919,7 @@ export function courtSpots(s: LiveState, previous: Map<string, CourtSpot> | null
   // The coach's plan says who plays where.
   if (s.script) return (s.queues[0] ?? []).slice(0, 5).map((id, k) => ({ spot: (k + 1) as CourtSpot, id }));
   const on = onCourt(s);
-  return stickySpots(s.groups.map((g, i) => ({ ids: on[i], spots: g.spots })), s.players, previous);
+  return stickySpots(s.groups.map((g, i) => ({ ids: on[i], spots: g.spots })), s.players, previous, s.homes ?? null);
 }
 
 // ── Rebalance rest of game ───────────────────────────────────────────────
@@ -932,13 +955,15 @@ export function planRebalance(
   const { first, currentLeftSec } = planStart(s);
   const planned = shiftSlots(s.settings).filter((x, i) => i >= first && !x.flex).map((x) => x.minutes * 60);
   const on = new Set(onCourtIds(s));
-  const groups = s.script ? groupsFor(s.settings) : s.groups;
+  // One queue (a plan or the coach's fives): go by the players' own groups.
+  const ownRoles = !!s.script || !!s.homes;
+  const groups = ownRoles ? groupsFor(s.settings) : s.groups;
   const available = s.players.filter((p) => !s.outIds.includes(p.id));
   const result = rebalance(
     {
       players: available.map((p) => ({
         id: p.id,
-        group: s.script ? p.role : groupOf(s, p.id)?.key ?? p.role,
+        group: ownRoles ? p.role : groupOf(s, p.id)?.key ?? p.role,
         playedSec: s.playedSec[p.id] ?? 0,
         targetSec: targets.get(p.id)?.targetSec ?? 0,
         on: on.has(p.id) && s.phase !== "halftime" ? true : on.has(p.id),

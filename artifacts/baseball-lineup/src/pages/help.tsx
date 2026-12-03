@@ -192,7 +192,7 @@ const BASKETBALL_FAQ: FaqEntry[] = [
         <Link href="/bench-sheet" className="text-primary underline underline-offset-2">
           Bench Sheet
         </Link>{" "}
-        (Team menu), or Set Lineup on a game. Put each player in a position group (Settings → Rotation picks the groups, e.g. 2 guards, 2 forwards, 1 center), mark your bigs, and set shift length, subs at a time and whether the last shift is your pick. Mark who's here, then reshuffle, drag the starting order, or tap Prioritize who's behind to give the starts and extra time to whoever is behind on season minutes. Each sub, whoever has been on longest in a group comes out for whoever has sat longest, straight through halftime. Print it as a one-page bench sheet, or load your own shift-by-shift plan.
+        (Team menu), or Set Lineup on a game. Put each player in a position group (Settings → Rotation picks the groups, e.g. 2 guards, 2 forwards, 1 center), mark your bigs, and set shift length, subs at a time and whether the last shift is your pick. Mark who's here, then reshuffle, drag the starting order, or tap Prioritize who's behind to give the starts and extra time to whoever is behind on season minutes. If you sub five at a time, Set Lineup shows your two fives by position: tap two players and they trade places. Otherwise, each sub, whoever has been on longest in a group comes out for whoever has sat longest, straight through halftime. Print it as a one-page bench sheet, or load your own shift-by-shift plan.
       </>
     ),
   },
