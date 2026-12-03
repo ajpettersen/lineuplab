@@ -32,7 +32,7 @@ export function CourtNav({ page, onPage }: { page: CourtPage; onPage: (page: Cou
             type="button"
             aria-current={on ? "page" : undefined}
             onClick={() => onPage(p.page)}
-            className={`flex h-14 flex-col items-center justify-center gap-0.5 border-t-4 text-xs font-bold pad:h-16 pad:text-sm ${
+            className={`flex h-14 flex-col items-center justify-center gap-0.5 border-t-4 text-xs font-bold pad:h-16 pad:text-sm low:h-14 ${
               on ? "border-primary bg-primary/10 text-primary" : "border-transparent text-muted-foreground hover:bg-muted"
             }`}
           >

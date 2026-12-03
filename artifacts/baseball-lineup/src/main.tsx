@@ -1,5 +1,6 @@
 import { createRoot } from "react-dom/client";
 import App from "./App";
+import { keepAppUpdated } from "./lib/app-update";
 import "./index.css";
 
 // Deploy-safe chunk recovery. When a new version is published the
@@ -22,5 +23,7 @@ window.addEventListener("vite:preloadError", (event) => {
   sessionStorage.setItem(RELOAD_GUARD_KEY, String(Date.now()));
   window.location.reload();
 });
+
+keepAppUpdated();
 
 createRoot(document.getElementById("root")!).render(<App />);

@@ -11,7 +11,9 @@
 @custom-variant dark (&:is(.dark *));
 /* Court Display: big enough for the one-screen layout (iPads, computers), not a
    phone on its side. Keep in step with PAD in hooks/use-media.ts. */
-@custom-variant pad (@media (min-width: 700px) and (min-height: 600px));
+@custom-variant pad (@media (min-width: 700px) and (min-height: 580px));
+/* …and when that layout is short on height (a laptop window, Safari with tabs): tighter. */
+@custom-variant low (@media (min-width: 700px) and (min-height: 580px) and (max-height: 700px));
 
 @theme inline {
   --color-background: hsl(var(--background));

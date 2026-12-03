@@ -90,7 +90,7 @@ export function TimeoutBar({ state, team, rule, label, onClick }: { state: LiveS
       type="button"
       onClick={onClick}
       aria-label={rule ? `${label}: ${left} of ${rule.count} timeouts left this ${rule.per}` : `${label}: ${used} timeouts used. Set how many each team gets`}
-      className="flex min-h-7 w-full flex-col items-stretch justify-center gap-1 rounded px-1 hover:bg-white/10 pad:w-[13.5rem]"
+      className="flex min-h-7 w-full flex-col items-stretch justify-center gap-1 rounded px-1 hover:bg-white/10"
     >
       {rule && (
         <span className="flex gap-1">

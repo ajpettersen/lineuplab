@@ -36,10 +36,8 @@ import {
   Timer,
   ChevronsRight,
   GripVertical,
-  Minus,
   Pause,
   Play,
-  Plus,
   RotateCcw,
   Undo2,
   UserMinus,
@@ -508,7 +506,7 @@ function OutZone({ active, hint }: { active: boolean; hint: React.ReactNode }) {
   return (
     <div
       ref={setNodeRef}
-      className={`flex h-12 shrink-0 items-center justify-center gap-2 rounded-md px-2 text-center text-sm leading-tight ${
+      className={`flex h-12 low:h-9 shrink-0 items-center justify-center gap-2 rounded-md px-2 text-center text-sm leading-tight ${
         active
           ? `border-2 border-dashed font-bold ${isOver ? "border-destructive bg-destructive/10 text-destructive" : "border-muted-foreground/40 text-muted-foreground"}`
           : "text-muted-foreground"
@@ -916,18 +914,17 @@ export default function BasketballCourtDisplay({ framed = false }: { /** Already
   const nudge = (way: 1 | -1, className = "") => (
     <Button
       variant="outline"
-      size="icon"
-      className={className}
+      className={`min-w-[3.75rem] px-2 font-bold tabular-nums ${className}`}
       aria-label={way === 1 ? `Add ${stepName} to the clock` : `Take ${stepName} off the clock`}
       title={way === 1 ? "Add time to the clock (takes it off the players on the floor)" : "Run the clock down (counts as time played for the players on the floor)"}
       onClick={() => act((s, t) => nudgeClock(s, t, way * clockStep))}
       disabled={view.phase === "final" || clockLocked}
     >
-      {way === 1 ? <Plus className="h-4 w-4" /> : <Minus className="h-4 w-4" />}
+      {way === 1 ? "+" : "−"}{clockStep === 60 ? "1m" : `${clockStep}s`}
     </Button>
   );
-  const stepPicker = (
-    <div className="flex overflow-hidden rounded-md border text-sm font-bold" role="radiogroup" aria-label="Clock button step">
+  const stepPicker = (board: boolean) => (
+    <div className={`flex overflow-hidden rounded-md border text-sm font-bold ${board ? "border-white/25" : ""}`} role="radiogroup" aria-label="Clock button step">
       {([1, 10, 60] as const).map((step) => (
         <button
           key={step}
@@ -935,7 +932,9 @@ export default function BasketballCourtDisplay({ framed = false }: { /** Already
           role="radio"
           aria-checked={clockStep === step}
           onClick={() => setClockStep(step)}
-          className={`h-10 px-3 ${clockStep === step ? "bg-primary text-primary-foreground" : "hover:bg-muted"}`}
+          className={board
+            ? `h-8 w-11 ${clockStep === step ? "bg-white text-black" : "text-white/80 hover:bg-white/20"}`
+            : `h-10 px-3 ${clockStep === step ? "bg-primary text-primary-foreground" : "hover:bg-muted"}`}
         >
           {step === 60 ? "1m" : `${step}s`}
         </button>
@@ -952,18 +951,18 @@ export default function BasketballCourtDisplay({ framed = false }: { /** Already
     const flip = team === "them";
     return (
       <div className={`flex min-w-0 flex-col items-center gap-1 pad:gap-2 pad:landscape:gap-3 ${flip ? "pad:landscape:flex-row-reverse" : "pad:landscape:flex-row"}`}>
-        <div className={`contents w-full min-w-0 flex-col gap-2 pad:landscape:flex pad:landscape:flex-1 ${flip ? "pad:items-start" : "pad:items-end"}`}>
+        <div className={`contents w-full min-w-0 flex-col gap-2 pad:landscape:flex pad:landscape:flex-1 low:gap-1 ${flip ? "pad:items-start" : "pad:items-end"}`}>
           <div className={`order-1 max-w-full truncate text-center font-display text-sm font-bold uppercase tracking-wide pad:text-xl ${team === "us" ? "text-[var(--board-highlight,#fcd34d)]" : "text-white/80"}`}>{label}</div>
           <div className="order-3 hidden gap-1 pad:flex">
             {[1, 2, 3].map((n) => (
-              <Button key={n} variant="outline" className={`h-12 w-10 px-0 text-lg font-bold landscape:w-12 ${onBoard}`} onClick={() => setState(addPoints(state ?? view, team, n, Date.now()))} aria-label={`${label} plus ${n}`}>+{n}</Button>
+              <Button key={n} variant="outline" className={`h-12 w-10 px-0 text-lg font-bold landscape:w-12 low:h-10 ${onBoard}`} onClick={() => setState(addPoints(state ?? view, team, n, Date.now()))} aria-label={`${label} plus ${n}`}>+{n}</Button>
             ))}
-            <Button variant="ghost" className="h-12 w-8 px-0 text-white/60 hover:bg-white/10 hover:text-white" aria-label={`Take a point off ${label}`} disabled={pts === 0} onClick={() => setState(addPoints(state ?? view, team, -1, Date.now()))}>−1</Button>
+            <Button variant="ghost" className="h-12 w-8 px-0 low:h-10 text-white/60 hover:bg-white/10 hover:text-white" aria-label={`Take a point off ${label}`} disabled={pts === 0} onClick={() => setState(addPoints(state ?? view, team, -1, Date.now()))}>−1</Button>
           </div>
-          <div className="order-4 hidden pad:block">{timeoutBar}</div>
+          <div className="order-4 hidden w-full max-w-[13.5rem] pad:block">{timeoutBar}</div>
         </div>
         <div className="order-2 flex items-center justify-center pad:min-w-[6.5rem]">
-          <span className={`min-w-12 text-center font-display font-bold leading-none tabular-nums pad:text-8xl ${pts > 99 ? "text-5xl" : "text-6xl"}`} aria-label={`${label} ${pts}`}>{pts}</span>
+          <span className={`min-w-12 text-center font-display font-bold leading-none tabular-nums pad:text-8xl low:text-7xl ${pts > 99 ? "text-5xl" : "text-6xl"}`} aria-label={`${label} ${pts}`}>{pts}</span>
           <button type="button" className="flex h-11 w-7 items-center justify-center text-lg text-white/60 disabled:opacity-30 pad:hidden" aria-label={`Take a point off ${label}`} disabled={pts === 0} onClick={() => setState(addPoints(state ?? view, team, -1, Date.now()))}>−</button>
         </div>
         <div className="order-3 grid w-full grid-cols-3 gap-1 pad:hidden">
@@ -1005,7 +1004,7 @@ export default function BasketballCourtDisplay({ framed = false }: { /** Already
     return (
       <li key={p.id} className={`flex min-h-14 items-center gap-2 overflow-hidden rounded-md border px-2 pad:min-h-0 pad:px-3 ${out ? "border-dashed bg-muted/50" : ""}`}>
         <div className="min-w-0 flex-1">
-          <div className={`flex items-baseline gap-2 ${tight ? "" : "pad:text-xl"}`}>
+          <div className={`flex items-baseline gap-2 ${tight ? "" : "pad:text-xl low:text-base"}`}>
             <span className={`truncate font-bold leading-tight ${out ? "text-muted-foreground" : ""}`}>{nameOf(p.id)}</span>
             <span className="truncate text-xs text-muted-foreground">{out ? "Out of the game" : `${groupFor(p.id)?.one ?? ""}${p.big ? " · Big" : ""}`}</span>
           </div>
@@ -1048,20 +1047,20 @@ export default function BasketballCourtDisplay({ framed = false }: { /** Already
     const rows = Math.max(5, on.length, off.length);
     const list = (title: string, who: BasketballPlayer[]) => (
       <section className="flex min-h-0 flex-col" aria-label={title}>
-        <h2 className="mb-1 font-display text-lg font-bold uppercase pad:text-xl">{title}</h2>
-        <ul className="grid gap-1.5 pad:min-h-0 pad:flex-1 pad:[grid-template-rows:repeat(var(--rows),minmax(0,5.5rem))]" style={{ "--rows": rows } as React.CSSProperties}>
+        <h2 className="mb-1 font-display text-lg font-bold uppercase pad:text-xl low:mb-0 low:text-base">{title}</h2>
+        <ul className="grid gap-1.5 low:gap-1 pad:min-h-0 pad:flex-1 pad:[grid-template-rows:repeat(var(--rows),minmax(0,5.5rem))]" style={{ "--rows": rows } as React.CSSProperties}>
           {who.map((p) => playerCard(p, rows > 6))}
         </ul>
       </section>
     );
     return (
-      <main className="flex flex-1 flex-col gap-2 p-3 pad:min-h-0 pad:px-5 pad:py-3">
+      <main className="flex flex-1 flex-col gap-2 p-3 pad:min-h-0 pad:px-5 pad:py-3 low:gap-1 low:py-1">
         {teamFouls}
         <div className="grid gap-4 pad:min-h-0 pad:flex-1 pad:grid-cols-2">
           {list("On court", on)}
           {list("Bench", off)}
         </div>
-        <p className="text-xs text-muted-foreground">
+        <p className="text-xs text-muted-foreground low:hidden">
           Owed and over compare each player with an even share of the game so far{seasonLines ? ", nudged by season minutes" : ""}. The {FOUL_OUT}th foul takes a player out.
         </p>
       </main>
@@ -1106,17 +1105,17 @@ export default function BasketballCourtDisplay({ framed = false }: { /** Already
   };
   const icon = "h-5 w-5";
   const morePage = () => (
-    <main className="flex flex-1 flex-col gap-3 p-3 pad:min-h-0 pad:p-5">
+    <main className="flex flex-1 flex-col gap-3 p-3 pad:min-h-0 pad:p-5 low:gap-2 low:py-2">
       <div className="flex shrink-0 flex-wrap items-center justify-between gap-2 rounded-lg border-2 px-3 py-2 pad:px-4">
         <span className="flex items-center gap-3 font-bold pad:text-lg"><Timer className={`${icon} text-primary`} /> Fix the clock</span>
         <span className="flex items-center gap-2">
           {nudge(-1)}
           <span className="min-w-16 text-center font-display text-2xl font-bold tabular-nums">{fmt(view.clockSec)}</span>
           {nudge(1)}
-          {stepPicker}
+          {stepPicker(false)}
         </span>
       </div>
-      <div className="grid gap-2 pad:min-h-0 pad:flex-1 pad:auto-rows-[minmax(0,6.5rem)] pad:grid-cols-2 pad:gap-3 pad:landscape:grid-cols-3">
+      <div className="grid gap-2 pad:min-h-0 pad:flex-1 pad:auto-rows-[minmax(0,6.5rem)] pad:grid-cols-2 pad:gap-3 low:gap-2 pad:landscape:grid-cols-3 low:landscape:grid-cols-4">
         {view.phase !== "final" && view.phase !== "pregame" && (
           <MoreTile icon={<ArrowLeftRight className={icon} />} title="Manual sub" text="Choose who goes in for whom" onClick={() => setManualOpen(true)} />
         )}
@@ -1141,7 +1140,7 @@ export default function BasketballCourtDisplay({ framed = false }: { /** Already
     <div className="flex min-h-[100dvh] flex-col bg-background pb-[calc(4rem+env(safe-area-inset-bottom))] text-foreground pad:fixed pad:inset-0 pad:min-h-0 pad:overflow-hidden pad:overscroll-none pad:pb-0">
       {/* Scoreboard: the score on either side of the clock. Team colors, dark in both modes. */}
       <header
-        className="relative shrink-0 border-b-4 border-[var(--board-stripe,hsl(var(--accent)))] bg-[var(--board,#0b1220)] pb-2 text-white pad:pb-3"
+        className="relative shrink-0 border-b-4 border-[var(--board-stripe,hsl(var(--accent)))] bg-[var(--board,#0b1220)] pb-2 text-white pad:pb-3 low:pb-1.5"
         style={{
           // The app runs full-screen on iPad/iPhone with a see-through status bar.
           paddingTop: "max(0.5rem, env(safe-area-inset-top))",
@@ -1154,8 +1153,12 @@ export default function BasketballCourtDisplay({ framed = false }: { /** Already
         </Link>
         <div className="grid grid-cols-[minmax(0,1fr)_auto_minmax(0,1fr)] items-end gap-x-3 pt-7 pad:items-center pad:gap-x-4 pad:pt-0">
           {scoreSide("us")}
-          <div className="flex flex-col items-center gap-1.5 pad:gap-2">
-            <div className="text-xs font-bold uppercase tracking-widest text-white/70 pad:text-sm">{halfLabel}</div>
+          <div className="flex flex-col items-center gap-1.5 pad:gap-2 low:gap-1">
+            <div className="flex items-center gap-3">
+              <span className="whitespace-nowrap text-xs font-bold uppercase tracking-widest text-white/70 pad:text-sm">{halfLabel}</span>
+              {/* How far − and + move the clock. Phones: on the More page. */}
+              <span className="hidden pad:block">{stepPicker(true)}</span>
+            </div>
             <div className="flex items-center gap-2">
               {nudge(-1, `hidden pad:inline-flex ${onBoard}`)}
               {editingClock ? (
@@ -1176,7 +1179,7 @@ export default function BasketballCourtDisplay({ framed = false }: { /** Already
                   type="button"
                   onClick={() => { if (clockLocked) return; setClockInput(fmt(view.clockSec)); setEditingClock(true); }}
                   title="Tap to set the clock"
-                  className="min-w-28 rounded-md text-center font-display text-4xl font-bold leading-none tabular-nums text-[var(--board-highlight,#fcd34d)] pad:min-w-40 pad:text-6xl"
+                  className="min-w-28 rounded-md text-center font-display text-4xl font-bold leading-none tabular-nums text-[var(--board-highlight,#fcd34d)] pad:min-w-40 pad:text-6xl low:text-5xl"
                 >
                   {fmt(view.clockSec)}
                 </button>
@@ -1284,7 +1287,7 @@ export default function BasketballCourtDisplay({ framed = false }: { /** Already
         <div
           role="status"
           aria-live="assertive"
-          className={`flex shrink-0 flex-wrap items-center justify-between gap-2 px-3 py-2 pad:min-h-[4.25rem] pad:gap-x-4 pad:px-5 pad:landscape:flex-nowrap ${
+          className={`flex shrink-0 flex-wrap items-center justify-between gap-2 px-3 py-2 pad:min-h-[4.25rem] low:min-h-0 low:py-1 pad:gap-x-4 pad:px-5 pad:landscape:flex-nowrap ${
             due ? "animate-pulse bg-amber-400 text-black" : headsUp || pickFlexSoon ? "bg-amber-100 text-amber-950 dark:bg-amber-900/40 dark:text-amber-100" : "bg-muted/60"
           }`}
         >
@@ -1495,7 +1498,7 @@ export default function BasketballCourtDisplay({ framed = false }: { /** Already
         onDragEnd={onDragEnd}
       >
       <main
-        className={`flex flex-1 flex-col gap-2 p-2 pad:grid pad:min-h-0 pad:gap-3 pad:px-5 pad:py-3 pad:portrait:grid-rows-[minmax(0,1fr)_auto] pad:landscape:grid-cols-[minmax(0,1.15fr)_minmax(0,1fr)] pad:landscape:grid-rows-1`}
+        className={`flex flex-1 flex-col gap-2 p-2 pad:grid pad:min-h-0 pad:gap-3 pad:px-5 pad:py-3 low:py-1.5 pad:portrait:grid-rows-[minmax(0,1fr)_auto] pad:landscape:grid-cols-[minmax(0,1.15fr)_minmax(0,1fr)] pad:landscape:grid-rows-1`}
       >
         {/* Court: as big as the space allows, keeping its shape. */}
         <section className="pad:flex pad:min-h-0 pad:items-center pad:justify-center pad:[container-type:size]" aria-label="On court">
@@ -1509,7 +1512,7 @@ export default function BasketballCourtDisplay({ framed = false }: { /** Already
           {spots.some((s) => s.spot === null) && (
             <p className="text-center text-sm">Also on court: {joinNames(spots.filter((s) => s.spot === null).map((s) => nameOf(s.id)))}</p>
           )}
-          <h2 className="hidden font-display text-xl font-bold uppercase pad:landscape:block">Bench</h2>
+          <h2 className="hidden font-display text-xl font-bold uppercase pad:landscape:block low:landscape:hidden">Bench</h2>
           {benchIds.length === 0 ? (
             <p className="text-sm text-muted-foreground">Nobody on the bench.</p>
           ) : (

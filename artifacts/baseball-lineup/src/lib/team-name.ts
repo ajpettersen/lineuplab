@@ -27,14 +27,32 @@ const TEAM_MODIFIER_COLORS = new Set([
   "teal", "royal", "scarlet", "cardinal", "carolina", "forest",
 ]);
 
+// Towns that start with a color word, by the word after it: "White Bear Lake"
+// is a town, not Bear Lake's white team.
+const COLOR_TOWNS: Record<string, readonly string[]> = {
+  white: ["bear"],
+  red: ["wing", "lake"],
+  blue: ["earth", "springs"],
+  black: ["river"],
+  green: ["bay", "isle"],
+  silver: ["bay", "lake"],
+  orange: ["city"],
+  forest: ["lake", "hills"],
+  royal: ["oak"],
+};
+
 // e.g. "10AA", "12U", "U10", "11A", "13B", "8C", "AAA", "AA". Tested
 // case-insensitively (token is upper-cased before .test) so coaches who
 // type "12u" or "u10" still get the same shortening.
 const TEAM_LEVEL_RE = /^(?:\d{1,2}[A-Z]{1,3}|U\d{1,2}|A{1,3}|B|C)$/;
 
-function isModifier(token: string): boolean {
-  const raw = token.replace(/^[.,;:]+|[.,;:]+$/g, "");
+const bare = (token: string) => token.replace(/^[.,;:]+|[.,;:]+$/g, "");
+
+/** `next` is the word after it, which tells a town ("Forest Lake") from a color. */
+function isModifier(token: string, next?: string): boolean {
+  const raw = bare(token);
   if (!raw) return false;
+  if (next && COLOR_TOWNS[raw.toLowerCase()]?.includes(bare(next).toLowerCase())) return false;
   return (
     TEAM_MODIFIER_COLORS.has(raw.toLowerCase()) ||
     TEAM_LEVEL_RE.test(raw.toUpperCase())
@@ -54,7 +72,7 @@ function isModifier(token: string): boolean {
 function hasCityToken(name: string): boolean {
   return name
     .split(/\s+/)
-    .some((t) => t.length > 0 && !isModifier(t));
+    .some((t, i, all) => t.length > 0 && !isModifier(t, all[i + 1]));
 }
 
 /**
@@ -154,7 +172,7 @@ export function shortenTeamName(name: string | null | undefined): string {
   let bestLen = 0;
   let runStart = -1;
   for (let i = 0; i <= tokens.length; i += 1) {
-    const isMod = i < tokens.length ? isModifier(tokens[i]) : true;
+    const isMod = i < tokens.length ? isModifier(tokens[i], tokens[i + 1]) : true;
     if (!isMod && runStart === -1) {
       runStart = i;
     } else if (isMod && runStart !== -1) {
