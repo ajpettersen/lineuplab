@@ -1257,6 +1257,7 @@ export default function BasketballCourtDisplay({ framed = false }: { /** Already
       <PlaysViewer
         open={page === "plays"}
         onClose={() => setPage("court")}
+        exitHref={`/games/${gameId}`}
         canEdit={canWrite}
         defaultLayout={view.settings.groupLayout}
         benchSide={benchSideNow(view, view.benchSide ?? benchLocal)}
