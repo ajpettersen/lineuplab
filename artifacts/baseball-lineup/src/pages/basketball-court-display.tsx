@@ -577,6 +577,7 @@ export default function BasketballCourtDisplay({ framed = false }: { /** Already
     enabled: !!gameId,
     queryFn: () => fetchGameLineup(gameId),
     select: normalizeLineup,
+    staleTime: 0, // it may have just been changed on another device
   });
   const isLoading = setupLoading || lineupLoading;
 
@@ -1148,7 +1149,7 @@ export default function BasketballCourtDisplay({ framed = false }: { /** Already
         {view.phase !== "final" && !flexIn && (hasFlex || canSetFlexMinutes(view)) && (
           <MoreTile icon={<Trophy className={icon} />} title="Flex & closing five" text="Who finishes the game" onClick={() => setFlexOpen(true)} />
         )}
-        {view.phase !== "final" && <MoreTile icon={<Scale className={icon} />} title="Rebalance" text="Even out the rest of the game" onClick={() => setRebalanceOpen(true)} />}
+        {view.phase !== "final" && !inOvertime && !otNext && <MoreTile icon={<Scale className={icon} />} title="Rebalance" text="Even out the rest of the game" onClick={() => setRebalanceOpen(true)} />}
         <MoreTile icon={<Hand className={icon} />} title="Timeouts" text={timeoutRule ? `${timeoutRule.count} per ${timeoutRule.per} for each team` : "Set how many each team gets"} onClick={() => setTimeoutOpen("edit")} />
         <MoreTile icon={alertsOn ? <Bell className={icon} /> : <BellOff className={icon} />} title="Sub alerts" text="Chime when it's time to sub" state={alertsOn} onClick={() => (alertsOn ? setAlertsOn(false) : void enableAlerts())} />
         <MoreTile icon={dark ? <Moon className={icon} /> : <Sun className={icon} />} title="Dark mode" text="On this device" state={dark} onClick={() => setDark(!dark)} />
@@ -1372,7 +1373,7 @@ export default function BasketballCourtDisplay({ framed = false }: { /** Already
                 {subWhat()}
               </>
 ) : otNext || inOvertime ? (
-              <span className="font-semibold">Overtime. No planned subs: you choose who plays.</span>
+              <span className="font-semibold">Overtime. You choose the subs.</span>
             ) : flexIn && flexPicked ? (
               <span className="font-semibold">Your closing five are in. No more planned subs.</span>
             ) : pickFlexSoon ? (
@@ -1418,7 +1419,7 @@ export default function BasketballCourtDisplay({ framed = false }: { /** Already
                 Manual sub
               </Button>
             )}
-            {hasFlex && !flexIn && (!due || flexNext) && view.half + (view.phase === "halftime" ? 1 : 0) >= periodCount && (
+            {hasFlex && !inOvertime && !otNext && !flexIn && (!due || flexNext) && view.half + (view.phase === "halftime" ? 1 : 0) >= periodCount && (
               <Button variant={pickFlexSoon || (flex && !flexPicked) ? "default" : "outline"} onClick={() => setFlexOpen(true)} className={`gap-1 ${flexNext || pickFlexSoon ? "" : "hidden sm:inline-flex"}`}>
                 {flexPicked ? <Check className="h-4 w-4" /> : null} {due ? "Change" : "Closing five"}
               </Button>
@@ -1440,13 +1441,13 @@ export default function BasketballCourtDisplay({ framed = false }: { /** Already
         return (
           <div className="flex shrink-0 flex-wrap items-center justify-between gap-x-3 gap-y-1 border-b bg-amber-50 px-3 py-1.5 text-amber-950 pad:px-5 dark:bg-amber-950/40 dark:text-amber-100">
             <span className="font-semibold">Pairing rule: {problems.map((p) => p.text).join("; ")}.</span>
-            <Button size="sm" variant="outline" onClick={() => setRebalanceOpen(true)}>Rebalance rest of game</Button>
+            {!inOvertime && !otNext && <Button size="sm" variant="outline" onClick={() => setRebalanceOpen(true)}>Rebalance rest of game</Button>}
           </div>
         );
       })()}
 
       {/* After subs the plan didn't call for: offer to even out the rest of the game. */}
-      {view.offPlan && view.phase !== "final" && (
+      {view.offPlan && view.phase !== "final" && !inOvertime && !otNext && (
         <div className="flex shrink-0 flex-wrap items-center justify-between gap-x-3 gap-y-1 border-b bg-sky-50 px-3 py-1.5 text-sky-950 pad:px-5 dark:bg-sky-950/40 dark:text-sky-100">
           <span className="font-semibold">The lineup changed from the plan.</span>
           <div className="flex gap-2">
