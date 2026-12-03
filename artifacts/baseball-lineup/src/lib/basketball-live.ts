@@ -85,6 +85,8 @@ export interface LiveState extends Lineup {
   runningSince: number | null;
   /** Seconds each player has been on court. */
   playedSec: Record<string, number>;
+  /** Which lineup and setup this game came from, so a change before tip-off is noticed (withLatestLineup). */
+  from?: string;
   /** Earlier lineups, newest last, for Undo. */
   undo: Lineup[];
   /** Who was on court when the game started (for the Starts stat). */
@@ -321,6 +323,32 @@ export function firstFlexShift(s: Pick<LiveState, "settings">): number | null {
 }
 
 /** Start a game from the Bench Sheet / game lineup (same inputs as buildRotation). */
+/**
+ * A game touched on the court display before tip-off (a score, a swap) is
+ * saved from then on. If the lineup was changed after that, use the new one
+ * and keep the score, fouls, timeouts, clock and bench side. A game saved
+ * before `from` existed counts as changed. Once it has started, nothing does.
+ */
+export function withLatestLineup(saved: LiveState | null, latest: LiveState | null): LiveState | null {
+  if (!saved || !latest || saved.phase !== "pregame" || saved.from === latest.from) return saved;
+  const five = onCourtIds(latest);
+  const full = latest.settings.halfMinutes * 60;
+  const clockMoved = saved.clockSec !== saved.settings.halfMinutes * 60;
+  return {
+    ...latest,
+    clockSec: clockMoved ? Math.min(saved.clockSec, full) : full,
+    score: saved.score,
+    scoreLog: saved.scoreLog?.map((e) => ({ ...e, on: five })),
+    fouls: saved.fouls,
+    teamFouls: saved.teamFouls,
+    oppFouls: saved.oppFouls,
+    timeouts: saved.timeouts,
+    oppTimeouts: saved.oppTimeouts,
+    timeoutBy: saved.timeoutBy,
+    benchSide: saved.benchSide ?? latest.benchSide,
+  };
+}
+
 export function startState(input: RotationInput): LiveState {
   const start = startingQueues(input);
   const { present } = start;
@@ -352,6 +380,7 @@ export function startState(input: RotationInput): LiveState {
     clockSec: input.settings.halfMinutes * 60,
     runningSince: null,
     playedSec: Object.fromEntries(players.map((p) => [p.id, 0])),
+    from: JSON.stringify(input),
     undo: [],
   };
 }
