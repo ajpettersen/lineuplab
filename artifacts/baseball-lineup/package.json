@@ -17,6 +17,8 @@
     "test:basketball-lineups": "node test/basketball-lineups.test.ts",
     "test:basketball-live-sync": "node test/basketball-live-sync.test.ts",
     "test:basketball-flex": "node test/basketball-flex.test.ts",
+    "test:basketball-fairness": "node test/basketball-fairness.test.ts",
+    "test:basketball-spots": "node test/basketball-spots.test.ts",
     "test:basketball-fives": "node test/basketball-fives.test.ts",
     "test:short-names": "node test/short-names.test.ts",
     "test:basketball-sub-board": "node test/basketball-sub-board.test.ts",

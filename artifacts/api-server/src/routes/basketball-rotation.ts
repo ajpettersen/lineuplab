@@ -9,10 +9,11 @@ import {
   basketballLiveGamesTable,
   gamesTable,
   playersTable,
+  PERMISSION_RANK,
   type BasketballGameDay,
   type BasketballPlayerTags,
 } from "@workspace/db";
-import { assertPermission, gateWrites } from "../lib/permissions";
+import { assertPermission, gateWrites, getUserPermission } from "../lib/permissions";
 import { filterOwnedPlayerIds, getOwnedGame } from "../lib/ownership";
 import { basketballSeason } from "../lib/basketball-season";
 
@@ -86,7 +87,8 @@ async function rosterFor(userId: string) {
 
 router.get("/basketball-rotation", async (req, res): Promise<void> => {
   const userId = req.ownerUserId!;
-  const [roster, [saved]] = await Promise.all([
+  const [tier, roster, [saved]] = await Promise.all([
+    getUserPermission(req.userId!, userId),
     rosterFor(userId),
     db.select().from(basketballRotationSettingsTable).where(eq(basketballRotationSettingsTable.userId, userId)),
   ]);
@@ -105,7 +107,8 @@ router.get("/basketball-rotation", async (req, res): Promise<void> => {
           groupLayout: saved.groupLayout,
         }
       : { ...DEFAULTS, groupLayout: "guards-front" },
-    rules: saved?.rules ?? {},
+    // Which half a player is in is for coaches, not parents with view access.
+    rules: tier && PERMISSION_RANK[tier] >= PERMISSION_RANK.partial ? saved?.rules ?? {} : { ...saved?.rules, upperHalf: undefined },
     players: roster.map((p) => ({
       id: p.id,
       name: p.name,
@@ -153,6 +156,11 @@ const RulesPatchZ = z.object({
     .max(10)
     .nullable()
     .optional(),
+  fairness: z
+    .object({ minutes: z.number().int().min(50).max(90).nullable(), starts: z.number().int().min(50).max(90).nullable() })
+    .nullable()
+    .optional(),
+  upperHalf: z.array(z.string().regex(/^\d+$/)).max(40).nullable().optional(),
 });
 
 router.patch("/basketball-rotation/rules", async (req, res): Promise<void> => {
