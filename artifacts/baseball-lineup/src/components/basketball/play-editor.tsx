@@ -82,6 +82,7 @@ export function PlayEditor({
   onSave,
   onCancel,
   onDelete,
+  onDirty,
 }: {
   initial: BasketballPlay | null;
   defaultLayout: GroupLayoutId;
@@ -89,6 +90,8 @@ export function PlayEditor({
   onSave: (play: PlayDraft) => void;
   onCancel: () => void;
   onDelete?: () => void;
+  /** Whether there's anything here that isn't saved. */
+  onDirty?: (dirty: boolean) => void;
 }) {
   const [name, setName] = useState(initial?.name ?? "");
   const [notes, setNotes] = useState(initial?.notes ?? "");
@@ -102,6 +105,12 @@ export function PlayEditor({
   const [selected, setSelected] = useState<number | null>(null);
   const [lineDrag, setLineDrag] = useState<{ index: number; mode: "line" | "start" | "end"; last: Point } | null>(null);
   const svgRef = useRef<SVGSVGElement>(null);
+
+  const current = JSON.stringify([name, notes ?? "", groupLayout, data]);
+  const [opened] = useState(current);
+  const report = useRef(onDirty);
+  report.current = onDirty;
+  useEffect(() => report.current?.(current !== opened), [current, opened]);
 
   const selectedAction = selected !== null ? data.actions[selected] ?? null : null;
   const updateAction = (index: number, change: (a: PlayAction) => PlayAction) =>
@@ -121,10 +130,14 @@ export function PlayEditor({
         e.preventDefault();
         deleteAction(selected);
       }
-      if (e.key === "Escape") setSelected(null);
+      if (e.key === "Escape") {
+        // Just lets go of the line; the window around the editor stays open.
+        e.stopPropagation();
+        setSelected(null);
+      }
     };
-    window.addEventListener("keydown", onKey);
-    return () => window.removeEventListener("keydown", onKey);
+    window.addEventListener("keydown", onKey, true);
+    return () => window.removeEventListener("keydown", onKey, true);
   });
 
   const toCourt = (e: PointerEvent): Point => {

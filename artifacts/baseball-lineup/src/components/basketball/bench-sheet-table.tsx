@@ -15,7 +15,9 @@ function list(names: string[]) {
 
 function HalfTable({ half, rows, periods = 2 }: { half: number; rows: RotationRow[]; periods?: number }) {
   return (
-    <table className="bench-table">
+    <>
+    <HalfList half={half} rows={rows} periods={periods} />
+    <table className="bench-table max-sm:hidden">
       <caption>{periodName(half, periods)}</caption>
       <thead>
         <tr>
@@ -46,6 +48,35 @@ function HalfTable({ half, rows, periods = 2 }: { half: number; rows: RotationRo
         ))}
       </tbody>
     </table>
+    </>
+  );
+}
+
+/** The same shifts on a phone: one block each, so nothing is off the side of the screen. */
+function HalfList({ half, rows, periods }: { half: number; rows: RotationRow[]; periods: number }) {
+  return (
+    <section className="mb-4 text-sm leading-snug sm:hidden">
+      <h3 className="mb-1 text-base font-extrabold">{periodName(half, periods)}</h3>
+      <ol className="divide-y rounded-md border">
+        {rows.map((row) => (
+          <li key={row.shift} className={`flex gap-3 px-3 py-2 ${row.flex ? "bg-accent/20" : ""}`}>
+            <span className="w-12 shrink-0 text-base font-extrabold tabular-nums">{row.clock}</span>
+            {row.flex ? (
+              <span><strong>FLEX {formatClock(row.minutes)}</strong> / Coach's pick</span>
+            ) : (
+              <div className="min-w-0 flex-1 space-y-0.5">
+                {row.groups.map((g) => (
+                  <div key={g.key}><span className="text-muted-foreground">{g.label}:</span> <span className="font-semibold">{list(g.names)}</span></div>
+                ))}
+                {row.in.length > 0 && <div><span className="text-muted-foreground">In:</span> {list(row.in)}</div>}
+                {row.out.length > 0 && <div><span className="text-muted-foreground">Out:</span> {list(row.out)}</div>}
+                <div className="text-muted-foreground">Bench: {list(row.bench)}</div>
+              </div>
+            )}
+          </li>
+        ))}
+      </ol>
+    </section>
   );
 }
 
@@ -88,7 +119,7 @@ export function BenchSheetTable({ teamName, result, hasFlex }: { teamName: strin
                 <tr key={m.id}>
                   <td>{m.name}</td>
                   <td>
-                    {m.role === "guard" ? "Guard" : m.big ? "Front (Big)" : "Front"}
+                    {m.roleLabel}{m.role === "front" && m.big && " (Big)"}
                     {m.playingAs && <em> → {m.playingAs} today</em>}
                   </td>
                   <td className="bench-num">{formatMinutes(m.minutes)}</td>

@@ -1,6 +1,6 @@
 import { useEffect, useMemo, useState } from "react";
 import { createPortal } from "react-dom";
-import { Link } from "wouter";
+import { Link, useLocation } from "wouter";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { AlertCircle, ClipboardList, Loader2, Printer, Shuffle, Users } from "lucide-react";
 import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
@@ -9,6 +9,8 @@ import { Skeleton } from "@/components/ui/skeleton";
 import { Alert, AlertDescription } from "@/components/ui/alert";
 import { useToast } from "@/hooks/use-toast";
 import { toastError } from "@/lib/toast-error";
+import { useConfirm } from "@/lib/confirm";
+import { shortNames } from "@/lib/short-names";
 import { usePermission } from "@/hooks/use-permission";
 import { useTeamSettings } from "@/hooks/use-team-settings";
 import { BenchSheetTable } from "@/components/basketball/bench-sheet-table";
@@ -83,6 +85,8 @@ function NumberField({ label, value, step, min, onChange, disabled, hint }: {
 export default function BenchSheetPage() {
   const qc = useQueryClient();
   const { toast } = useToast();
+  const confirm = useConfirm();
+  const [, navigate] = useLocation();
   const { can } = usePermission();
   const canEdit = can("partial");
   const { teamName, sportProfile } = useTeamSettings();
@@ -127,6 +131,30 @@ export default function BenchSheetPage() {
     return () => window.removeEventListener("beforeunload", warn);
   }, [dirty, canEdit]);
 
+  // Links inside the app don't trigger beforeunload, so ask before following one.
+  useEffect(() => {
+    if (!dirty || !canEdit) return;
+    const onClick = (e: MouseEvent) => {
+      if (e.defaultPrevented || e.button !== 0 || e.metaKey || e.ctrlKey || e.shiftKey || e.altKey) return;
+      const link = (e.target as Element | null)?.closest?.("a[href]") as HTMLAnchorElement | null;
+      if (!link || link.target === "_blank" || link.origin !== window.location.origin) return;
+      e.preventDefault();
+      e.stopPropagation();
+      const path = link.pathname.startsWith(BASE) ? link.pathname.slice(BASE.length) || "/" : link.pathname;
+      void confirm({
+        title: "Leave without saving?",
+        description: "Your changes to the bench sheet haven't been saved.",
+        confirmText: "Leave without saving",
+        cancelText: "Stay here",
+        variant: "destructive",
+      }).then((leave) => {
+        if (leave) navigate(path + link.search + link.hash);
+      });
+    };
+    document.addEventListener("click", onClick, true);
+    return () => document.removeEventListener("click", onClick, true);
+  }, [dirty, canEdit, confirm, navigate]);
+
   // Roster players merged with the (possibly edited) tags, as the rotation sees them.
   const players: BasketballPlayer[] = useMemo(
     () =>
@@ -138,6 +166,11 @@ export default function BenchSheetPage() {
         : [],
     [data, draft],
   );
+  // The sheet itself goes by first names (as on the court display), so it fits a phone and one printed page.
+  const sheetPlayers = useMemo(() => {
+    const short = shortNames(players);
+    return players.map((p) => ({ ...p, name: short.get(p.id) ?? p.name }));
+  }, [players]);
   const absentIds = useMemo(() => (draft?.gameDay.absentIds ?? []).map(String), [draft]);
   const layout: GroupLayoutId = data?.settings.groupLayout ?? "guards-front";
   const groups = useMemo(() => (draft ? groupsFor({ ...draft.settings, groupLayout: layout }) : []), [draft, layout]);
@@ -154,14 +187,14 @@ export default function BenchSheetPage() {
     () =>
       draft &&
       buildRotation({
-        players,
+        players: sheetPlayers,
         // The team default (Settings → Rotation); 2 when the team asks each game.
         settings: { ...draft.settings, groupLayout: layout, subSize: data?.defaultSubSize ?? 2 },
         order: draft.gameDay.order.map(String),
         absentIds,
         pairing,
       }),
-    [draft, players, queues, absentIds, data?.defaultSubSize, pairing],
+    [draft, sheetPlayers, layout, absentIds, data?.defaultSubSize, pairing],
   );
   // Season priority: who's behind gets the starts and the extra time (with "why" notes).
   const prioritySettings = useMemo(
@@ -185,8 +218,8 @@ export default function BenchSheetPage() {
       </div>
       {canEdit && draft && (
         <div className="flex items-center gap-2">
-          {dirty && <span className="text-sm text-muted-foreground">Unsaved changes</span>}
-          <Button onClick={() => save.mutate(draft)} disabled={!dirty || save.isPending}>
+          {/* A first guess that's already right can be saved as it is. */}
+          <Button onClick={() => save.mutate(draft)} disabled={(!dirty && data?.saved !== false) || save.isPending}>
             {save.isPending && <Loader2 className="mr-2 h-4 w-4 animate-spin" />}
             Save
           </Button>
@@ -420,7 +453,7 @@ export default function BenchSheetPage() {
           </CardHeader>
           <CardContent>
             <div className="overflow-x-auto">
-              <div className="min-w-[640px]">
+              <div className="sm:min-w-[640px]">
                 <BenchSheetTable teamName={teamName} result={rotation} hasFlex={hasFlex} />
               </div>
             </div>
@@ -429,12 +462,12 @@ export default function BenchSheetPage() {
                 <GameSheetPrint
                   title={`${teamName || "Our team"} Bench Sheet`}
                   result={rotation}
-                  players={withLayoutRoles(players, { groupLayout: layout })}
-                  spotsByShift={spotsByShift(rotation, withLayoutRoles(players, { groupLayout: layout }))}
+                  players={withLayoutRoles(sheetPlayers, { groupLayout: layout })}
+                  spotsByShift={spotsByShift(rotation, withLayoutRoles(sheetPlayers, { groupLayout: layout }))}
                   halfMinutes={draft.settings.halfMinutes}
                   shiftMinutes={draft.settings.shiftMinutes}
                   subSize={data.defaultSubSize ?? 2}
-                  absentNames={data.players.filter((p) => absent.has(p.id)).map((p) => p.name)}
+                  absentNames={sheetPlayers.filter((p) => absent.has(Number(p.id))).map((p) => p.name)}
                 />
               </div>,
               document.body,
@@ -448,6 +481,17 @@ export default function BenchSheetPage() {
             <ul>{rotation.warnings.map((w) => <li key={w}>{w}</li>)}</ul>
           </AlertDescription>
         </Alert>
+      )}
+
+      {/* Save stays in reach however far down the page the change was (above the phone tab bar). */}
+      {dirty && canEdit && (
+        <div className="sticky bottom-[calc(4.5rem+env(safe-area-inset-bottom))] z-20 flex items-center justify-between gap-3 rounded-lg border-2 border-primary bg-background px-4 py-2 shadow-lg md:bottom-4">
+          <span className="text-sm font-semibold">Unsaved changes</span>
+          <Button className="h-11 px-6" onClick={() => save.mutate(draft)} disabled={save.isPending}>
+            {save.isPending && <Loader2 className="mr-2 h-4 w-4 animate-spin" />}
+            Save changes
+          </Button>
+        </div>
       )}
     </div>
   );

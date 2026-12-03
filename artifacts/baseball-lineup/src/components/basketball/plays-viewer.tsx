@@ -7,6 +7,7 @@ import { Button } from "@/components/ui/button";
 import { PAD, useMedia } from "@/hooks/use-media";
 import { useToast } from "@/hooks/use-toast";
 import { toastError } from "@/lib/toast-error";
+import { useConfirm } from "@/lib/confirm";
 import type { CourtSpot, GroupLayoutId } from "@/lib/basketball-rotation";
 import {
   clampToCourt,
@@ -64,6 +65,7 @@ export function PlaysViewer({
 }) {
   const qc = useQueryClient();
   const { toast } = useToast();
+  const confirm = useConfirm();
   const { data: plays = [], isLoading } = useQuery({ queryKey: PLAYS_KEY, queryFn: fetchPlays, enabled: open });
   const [playId, setPlayId] = useState<number | null>(null);
   const [listPage, setListPage] = useState(0);
@@ -142,7 +144,19 @@ export function PlaysViewer({
       toastError(toast, "Couldn't save the play. It's still here to run; try saving again later", err);
     },
   });
-  const openEditor = (d: PlayDraft | "new") => {
+  const openEditor = async (d: PlayDraft | "new") => {
+    // Only one unsaved drawing is kept, so starting another would lose it.
+    if (draft && d !== draft) {
+      const replace = await confirm({
+        title: `"${draft.name || "New play"}" isn't saved`,
+        description: "Drawing something else now throws it away. To keep it, go back, open it and save it.",
+        confirmText: "Throw it away",
+        cancelText: "Go back",
+        variant: "destructive",
+      });
+      if (!replace) return;
+      setDraft(null);
+    }
     stop();
     latest.current = null;
     setEditing(d);
@@ -247,21 +261,21 @@ export function PlaysViewer({
       aria-label="Plays"
     >
       <div className="flex flex-wrap items-center justify-between gap-2 border-b px-3 py-2 md:px-5">
-        <div className="flex min-w-0 items-center gap-2">
+        <div className="flex min-w-0 max-w-full items-center gap-1 sm:gap-2">
           {!editing && (
             <Link href={exitHref} className="shrink-0">
-              <Button variant="ghost" size="sm" className="gap-1 px-2"><ArrowLeft className="h-4 w-4" /> Exit</Button>
+              <Button variant="ghost" className="h-11 gap-1 px-2"><ArrowLeft className="h-4 w-4" /> Exit</Button>
             </Link>
           )}
           {play && !editing && (
-            <Button variant="ghost" size="sm" className="gap-1" onClick={() => show(null)}>
+            <Button variant="ghost" className="h-11 shrink-0 gap-1 px-2" onClick={() => show(null)}>
               <ChevronLeft className="h-4 w-4" /> All plays
             </Button>
           )}
-          <h2 className="font-display text-2xl font-bold uppercase">
+          <h2 className="line-clamp-2 min-w-0 font-display text-xl font-bold uppercase leading-tight sm:text-2xl sm:leading-tight">
             {editing ? (editing === "new" || !editing.id ? "Draw a play" : "Change the play") : play ? play.name : "Plays"}
           </h2>
-          {showDraft && draft && !editing && <span className="rounded-md bg-amber-100 px-2 py-1 text-xs font-bold text-amber-950 dark:bg-amber-900/50 dark:text-amber-100">Not saved</span>}
+          {showDraft && draft && !editing && <span className="shrink-0 rounded-md bg-amber-100 px-2 py-1 text-xs font-bold text-amber-950 dark:bg-amber-900/50 dark:text-amber-100">Not saved</span>}
           {note && <span className="hidden rounded-md bg-amber-100 px-2 py-1 text-sm font-semibold text-amber-950 sm:inline dark:bg-amber-900/50 dark:text-amber-100">{note}</span>}
         </div>
         <div className="flex items-center gap-2">
@@ -383,7 +397,7 @@ export function PlaysViewer({
                   </Button>
                 </div>
                 <div className="flex items-center justify-between gap-2">
-                  <div className="flex overflow-hidden rounded-md border text-sm font-semibold" role="radiogroup" aria-label="Speed">
+                  <div className="flex h-11 overflow-hidden rounded-md border text-sm font-semibold" role="radiogroup" aria-label="Speed">
                     {[false, true].map((isSlow) => (
                       <button
                         key={String(isSlow)}
@@ -391,15 +405,16 @@ export function PlaysViewer({
                         role="radio"
                         aria-checked={slow === isSlow}
                         onClick={() => setSlow(isSlow)}
-                        className={`px-3 py-1.5 ${slow === isSlow ? "bg-primary text-primary-foreground" : "hover:bg-muted"}`}
+                        className={`px-3 ${slow === isSlow ? "bg-primary text-primary-foreground" : "hover:bg-muted"}`}
                       >
                         {isSlow ? "Slow" : "Normal"}
                       </button>
                     ))}
                   </div>
-                  <button
-                    type="button"
-                    className="flex items-center gap-1 text-sm text-primary underline"
+                  <Button
+                    variant="outline"
+                    className="h-11 flex-1 gap-1"
+                    disabled={step === 0 && !anim && !showAll && Object.keys(moved).length === 0}
                     onClick={() => {
                       stop();
                       setStep(0);
@@ -408,11 +423,11 @@ export function PlaysViewer({
                     }}
                   >
                     <RotateCcw className="h-4 w-4" /> Start over
-                  </button>
+                  </Button>
                 </div>
-                <button
-                  type="button"
-                  className="text-sm text-primary underline"
+                <Button
+                  variant="outline"
+                  className="h-11 w-full"
                   onClick={() => {
                     stop();
                     setStep(0);
@@ -420,19 +435,19 @@ export function PlaysViewer({
                   }}
                 >
                   {showAll ? "Hide the lines" : "Show every line at once"}
-                </button>
+                </Button>
               </div>
             )}
             {canEdit && (
               <div className="flex flex-wrap gap-2">
-                <Button variant="outline" className="flex-1 gap-1" onClick={() => openEditor(showDraft && draft ? draft : { id: play.id, name: play.name, notes: play.notes, groupLayout: play.groupLayout, data: play.data })}>
+                <Button variant="outline" className="h-11 flex-1 gap-1" onClick={() => openEditor(showDraft && draft ? draft : { id: play.id, name: play.name, notes: play.notes, groupLayout: play.groupLayout, data: play.data })}>
                   <Pencil className="h-4 w-4" /> {showDraft ? "Keep drawing" : "Draw on it"}
                 </Button>
                 {showDraft && draft && (
-                  <Button variant="ghost" onClick={() => { setDraft(null); show(null); }}>Discard</Button>
+                  <Button variant="ghost" className="h-11" onClick={() => { setDraft(null); show(null); }}>Discard</Button>
                 )}
                 {showDraft && draft && (
-                  <Button className="flex-1 gap-1" disabled={save.isPending} onClick={() => save.mutate(draft)}>
+                  <Button className="h-11 flex-1 gap-1" disabled={save.isPending} onClick={() => save.mutate(draft)}>
                     {save.isPending && <Loader2 className="h-4 w-4 animate-spin" />} Save play
                   </Button>
                 )}
