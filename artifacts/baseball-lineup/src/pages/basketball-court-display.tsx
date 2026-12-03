@@ -27,6 +27,8 @@ import {
   BookOpen,
   Check,
   Hand,
+  Moon,
+  Sun,
   MoreHorizontal,
   Users,
   ChevronsRight,
@@ -46,6 +48,7 @@ import { useConfirm } from "@/lib/confirm";
 import { useToast } from "@/hooks/use-toast";
 import { toastError } from "@/lib/toast-error";
 import { FlexFiveDialog, FlexLengthField, type FlexChoice } from "@/components/basketball/flex-controls";
+import { useCourtDark } from "@/lib/use-court-dark";
 import { ManualSubDialog } from "@/components/basketball/manual-sub-dialog";
 import { useHeartbeat } from "@/hooks/use-heartbeat";
 import { useTeamSettings } from "@/hooks/use-team-settings";
@@ -567,6 +570,7 @@ export default function BasketballCourtDisplay() {
   const [clockStep, setClockStep] = useState<1 | 10 | 60>(1);
   const [clockInput, setClockInput] = useState("");
   const [alertsOn, setAlertsOn] = useState(true);
+  const [dark, setDark] = useCourtDark();
   const audio = useRef<AudioContext | null>(null);
 
   // Second-coach mode: the live game is shared with other coaches' devices.
@@ -1154,6 +1158,15 @@ export default function BasketballCourtDisplay() {
           >
             {alertsOn ? <Bell className="h-5 w-5" /> : <BellOff className="h-5 w-5" />}
           </Button>
+          <Button
+            variant="ghost"
+            size="icon"
+            className="hidden md:inline-flex"
+            aria-label={dark ? "Switch to light mode" : "Switch to dark mode"}
+            onClick={() => setDark(!dark)}
+          >
+            {dark ? <Sun className="h-5 w-5" /> : <Moon className="h-5 w-5" />}
+          </Button>
         </div>
       </header>
 
@@ -1549,6 +1562,12 @@ export default function BasketballCourtDisplay() {
                 Sub alerts (chime and vibration)
                 <Button size="sm" variant={alertsOn ? "default" : "outline"} onClick={() => (alertsOn ? setAlertsOn(false) : void enableAlerts())}>
                   {alertsOn ? "On" : "Off"}
+                </Button>
+              </label>
+              <label className="flex items-center justify-between gap-3 text-sm font-semibold">
+                Dark mode
+                <Button size="sm" variant={dark ? "default" : "outline"} aria-pressed={dark} onClick={() => setDark(!dark)}>
+                  {dark ? "On" : "Off"}
                 </Button>
               </label>
               {selected && onIds.has(selected) && (

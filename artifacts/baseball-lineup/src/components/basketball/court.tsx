@@ -19,7 +19,10 @@ export function CourtLines() {
   );
 }
 
-const STROKE = "#0f172a";
+// Light on a dark court (see .court-dark in index.css).
+const STROKE = "var(--play-line, #0f172a)";
+export const HOT_STROKE = "var(--play-hot, #b45309)";
+export const PEN_STROKE = "var(--play-pen, #dc2626)";
 
 /** The half court plus a strip down each side for our bench. */
 export const COURT_WITH_BENCH_VIEWBOX = "-42 0 584 470";
@@ -56,7 +59,7 @@ export function BenchMarker({ side, onPick }: { side: "left" | "right" | null; o
 export function ActionPath({ action, markerId, faded, highlight, big }: { action: PlayAction; markerId: string; faded?: boolean; highlight?: boolean; big?: boolean }) {
   const common: SVGProps<SVGPathElement> = {
     fill: "none",
-    stroke: highlight ? "#b45309" : STROKE,
+    stroke: highlight ? HOT_STROKE : STROKE,
     strokeWidth: (highlight ? 4 : 3) + (big ? 2 : 0),
     strokeLinecap: "round",
     strokeLinejoin: "round",
@@ -71,7 +74,7 @@ export function ActionPath({ action, markerId, faded, highlight, big }: { action
       </g>
     );
   }
-  if (action.type === "pen") return <path d={smoothPath(action.points)} {...common} stroke="#dc2626" strokeWidth={big ? 6 : 4} />;
+  if (action.type === "pen") return <path d={smoothPath(action.points)} {...common} stroke={PEN_STROKE} strokeWidth={big ? 6 : 4} />;
   const d = action.type === "dribble" ? zigzagPath(action.points) : smoothPath(action.points);
   return <path d={d} {...common} strokeDasharray={action.type === "pass" ? (big ? "12 11" : "9 7") : undefined} markerEnd={`url(#${markerId})`} />;
 }
@@ -138,7 +141,7 @@ export function PlayLayers({
           <path d="M 0 0 L 10 5 L 0 10 z" fill={STROKE} />
         </marker>
         <marker id={markerHot} viewBox="0 0 10 10" refX="8" refY="5" markerWidth="5" markerHeight="5" orient="auto-start-reverse">
-          <path d="M 0 0 L 10 5 L 0 10 z" fill="#b45309" />
+          <path d="M 0 0 L 10 5 L 0 10 z" fill={HOT_STROKE} />
         </marker>
       </defs>
       {actions.map((a, i) => {
@@ -149,8 +152,8 @@ export function PlayLayers({
       {showStepNumbers &&
         actions.map((a, i) => (
           <g key={`n${i}`} transform={`translate(${midOf(a.points).x} ${midOf(a.points).y - 12})`}>
-            <circle r="9" fill="#fff" stroke={STROKE} strokeWidth="1.5" />
-            <text textAnchor="middle" dy="0.35em" fontSize="11" fontWeight="700" fill={STROKE}>{a.step}</text>
+            <circle r="9" fill="#fff" stroke="#0f172a" strokeWidth="1.5" />
+            <text textAnchor="middle" dy="0.35em" fontSize="11" fontWeight="700" fill="#0f172a">{a.step}</text>
           </g>
         ))}
       {data.players.map((base) => {
