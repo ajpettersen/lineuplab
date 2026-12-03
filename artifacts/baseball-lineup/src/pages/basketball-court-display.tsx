@@ -1074,10 +1074,14 @@ export default function BasketballCourtDisplay({ framed = false }: { /** Already
             disabled={!canWrite}
             aria-label={`${p.name} is here: add to the game`}
             onClick={() => {
+              // A group that's short a player puts them straight on court.
+              const straightOn = onCourtIds(putBack(state, Date.now(), p)).includes(p.id);
               act((s, t) => putBack(s, t, p));
               toast({
                 title: `${notHereNames.get(p.id) ?? p.name} is in the game`,
-                description: view.script ? "On the bench. Your plan doesn't include them, so sub them in or use Rebalance." : "On the bench, next to go in.",
+                description: straightOn
+                  ? "On the court now, in the open spot."
+                  : view.script ? "On the bench. Your plan doesn't include them, so sub them in or use Rebalance." : "On the bench, next to go in.",
               });
             }}
           >
