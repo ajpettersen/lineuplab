@@ -69,6 +69,13 @@ export interface GameLineup {
   flexShifts?: number | null;
   /** The coach's own plan: per planned shift, player ids at spots 1–5. Null = generated. */
   customShifts?: number[][] | null;
+  /** The flex at the end of the game: its length (null = whole shifts, see flexShifts) and who's picked for it. */
+  flex?: GameFlex | null;
+}
+
+export interface GameFlex {
+  minutes: number | null;
+  ids: number[];
 }
 
 export const gameLineupKey = (gameId: number) => ["basketball-game-lineup", gameId] as const;
@@ -109,6 +116,7 @@ export function normalizeLineup(raw: GameLineup | null): GameLineup | null {
     order: orderOf(legacy),
     subSize: typeof raw.subSize === "number" ? raw.subSize : 2,
     customShifts: Array.isArray(raw.customShifts) && raw.customShifts.length ? raw.customShifts : null,
+    flex: raw.flex && typeof raw.flex === "object" ? { minutes: raw.flex.minutes ?? null, ids: Array.isArray(raw.flex.ids) ? raw.flex.ids : [] } : null,
   };
 }
 
@@ -144,7 +152,9 @@ export function gameRotationInput(setup: BasketballSetup, lineup: GameLineup | n
       subSize: lineup?.subSize ?? setup.defaultSubSize ?? 2,
       shiftMinutes: lineup?.shiftMinutes ?? setup.settings.shiftMinutes,
       flexShifts: lineup?.flexShifts ?? setup.settings.flexShifts,
+      flexMinutes: lineup?.flex?.minutes ?? null,
     },
+    flexIds: lineup?.flex?.ids.length ? lineup.flex.ids.map(String) : null,
     order: day.order.map(String),
     absentIds: day.absentIds.map(String),
     pairing: { neverTogether: setup.rules?.neverTogether ?? [], atLeastOne: setup.rules?.atLeastOne ?? [] },

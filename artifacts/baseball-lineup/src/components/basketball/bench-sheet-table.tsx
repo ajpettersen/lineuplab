@@ -33,7 +33,7 @@ function HalfTable({ half, rows, periods = 2 }: { half: number; rows: RotationRo
           <tr key={row.shift} className={row.flex ? "bench-flex" : undefined}>
             <td className="bench-clock">{row.clock}</td>
             {row.flex ? (
-              <td colSpan={row.groups.length + 3}><strong>FLEX</strong> / Coach's pick</td>
+              <td colSpan={row.groups.length + 3}><strong>FLEX {formatClock(row.minutes)}</strong> / Coach's pick</td>
             ) : (
               <>
                 {row.groups.map((g) => <td key={g.key}>{list(g.names)}</td>)}

@@ -45,6 +45,7 @@ import { useTeamSettings } from "@/hooks/use-team-settings";
 import { toastError } from "@/lib/toast-error";
 import { QuickScoreDialog } from "@/components/quick-score-dialog";
 import { SeasonPriorityButton, SeasonPriorityNotes, useSeasonPriority } from "@/components/basketball/season-priority";
+import { FlexFiveDialog, FlexLengthField, type FlexChoice } from "@/components/basketball/flex-controls";
 import { FixOrderForRules } from "@/components/basketball/fix-order-button";
 import { withSync } from "@/lib/sync-envelope";
 import { isVersionConflict } from "@/lib/conflict-registry";
@@ -115,6 +116,15 @@ function Chip({ name, color, muted }: { name: string; color: string; muted?: boo
   );
 }
 
+/** A game's flex as one choice: off, the last shift, or a length. */
+function flexChoiceOf(lineup: GameLineup | null, setup: BasketballSetup): FlexChoice {
+  if (lineup?.flex?.minutes) return lineup.flex.minutes;
+  return (lineup?.flexShifts ?? setup.settings.flexShifts) > 0 ? "shift" : null;
+}
+function flexSettings(choice: FlexChoice, setup: BasketballSetup): { flexShifts: number; flexMinutes: number | null } {
+  return { flexShifts: choice === null ? 0 : Math.max(1, setup.settings.flexShifts), flexMinutes: typeof choice === "number" ? choice : null };
+}
+
 interface GameStatsRow { playerId: number; name: string; number: number | null; started: boolean; seconds: number }
 
 /** Set Lineup / Edit Available: who's here, starting order, subs at a time. */
@@ -142,7 +152,7 @@ function SetLineupDialog({
   const asks = setup.defaultSubSize === null;
   // This game's shift length and whether the last shift is the coach's pick.
   const [shiftMinutes, setShiftMinutes] = useState<number>(start.shiftMinutes ?? setup.settings.shiftMinutes);
-  const [flexLast, setFlexLast] = useState<boolean>((start.flexShifts ?? setup.settings.flexShifts) > 0);
+  const [flex, setFlex] = useState<FlexChoice>(flexChoiceOf(start, setup));
   // A game loaded from the coach's own sheet keeps following it unless they switch it off.
   const hasPlan = !!initial?.customShifts?.length;
   const [keepPlan, setKeepPlan] = useState(hasPlan);
@@ -154,8 +164,8 @@ function SetLineupDialog({
   // Season priority: who's behind gets the starts and the extra time (with "why" notes).
   const absentList = useMemo(() => [...absent], [absent]);
   const prioritySettings = useMemo(
-    () => ({ ...setup.settings, subSize: subSize || 2, shiftMinutes: validShift ? shiftMinutes : setup.settings.shiftMinutes, flexShifts: flexLast ? Math.max(1, setup.settings.flexShifts) : 0 }),
-    [setup.settings, subSize, shiftMinutes, validShift, flexLast],
+    () => ({ ...setup.settings, subSize: subSize || 2, shiftMinutes: validShift ? shiftMinutes : setup.settings.shiftMinutes, ...flexSettings(flex, setup) }),
+    [setup, subSize, shiftMinutes, validShift, flex],
   );
   const priority = useSeasonPriority(players, prioritySettings, order, absentList);
 
@@ -199,13 +209,17 @@ function SetLineupDialog({
                 {validShift ? `${shiftsPerHalf} shifts a ${formatMinutes(setup.settings.halfMinutes)}-min ${periodsOf(setup.settings) === 4 ? "quarter" : "half"}` : `0.5 to ${formatMinutes(setup.settings.halfMinutes)} minutes`}
               </span>
             </label>
-            <label className="flex cursor-pointer items-start gap-3 rounded-md border p-3">
-              <Checkbox checked={flexLast} onCheckedChange={(v) => setFlexLast(!!v)} className="mt-0.5" />
-              <span>
-                <span className="block text-sm font-semibold">Flex the last shift</span>
-                <span className="block text-xs text-muted-foreground">The final shift of the game is your pick; the sheet suggests who.</span>
+            <div>
+              <div className="mb-1 text-sm font-semibold">Flex at the end of the game</div>
+              <FlexLengthField value={flex} onChange={setFlex} maxMinutes={setup.settings.halfMinutes} />
+              <span className="mt-1 block text-xs text-muted-foreground">
+                {typeof flex === "number"
+                  ? `The last ${formatClock(flex)} is your pick. The subs before it are evened out; earlier ${periodsOf(setup.settings) === 4 ? "quarters don't" : "halves don't"} change.`
+                  : flex === "shift"
+                    ? "The whole final shift is your pick."
+                    : "Every shift is planned."}
               </span>
-            </label>
+            </div>
           </div>
 
           <div>
@@ -309,7 +323,8 @@ function SetLineupDialog({
                 order: [...queues.flatMap((q) => q.players.map((p) => p.id)), ...order].filter((id, i, all) => all.indexOf(id) === i).map(Number),
                 subSize,
                 shiftMinutes: shiftMinutes === setup.settings.shiftMinutes ? null : shiftMinutes,
-                flexShifts: flexLast ? Math.max(1, setup.settings.flexShifts) : 0,
+                flexShifts: flexSettings(flex, setup).flexShifts,
+                flex: { minutes: flexSettings(flex, setup).flexMinutes, ids: (initial?.flex?.ids ?? []).filter((id) => !absent.has(String(id))) },
                 customShifts: keepPlan ? initial?.customShifts ?? null : null,
               })
             }
@@ -403,6 +418,7 @@ export default function BasketballGame() {
   });
   const [scoreOpen, setScoreOpen] = useState(() => typeof window !== "undefined" && new URLSearchParams(window.location.search).get("complete") === "1");
   const [lineupOpen, setLineupOpen] = useState(false);
+  const [flexOpen, setFlexOpen] = useState(false);
   const [ourScore, setOurScore] = useState("");
   const [opponentScore, setOpponentScore] = useState("");
 
@@ -443,7 +459,8 @@ export default function BasketballGame() {
   const final = game.status === "completed" && game.ourScore != null && game.opponentScore != null;
   // This game's lineup can change the shift length and turn the final flex shift on or off.
   const shiftMinutes = lineup?.shiftMinutes ?? setup?.settings.shiftMinutes ?? 0;
-  const hasFlex = (lineup?.flexShifts ?? setup?.settings.flexShifts ?? 0) > 0;
+  const flexChoice = setup ? flexChoiceOf(lineup ?? null, setup) : null;
+  const hasFlex = flexChoice !== null;
 
   const saveScore = () => {
     updateGame.mutate(
@@ -480,8 +497,25 @@ export default function BasketballGame() {
           </span>
         </td>
         {row.flex ? (
-          <td colSpan={7} className="px-1 py-2 text-sm font-semibold text-muted-foreground">
-            <span className="rounded-md bg-amber-100 px-2 py-1 text-amber-900">FLEX</span> Coach's pick
+          <td colSpan={7} className="px-1 py-2 text-sm">
+            <div className="flex flex-wrap items-center gap-x-3 gap-y-1">
+              <span className="rounded-md bg-amber-100 px-2 py-1 font-semibold text-amber-900">FLEX {formatClock(row.minutes)}</span>
+              {row.pick ? (
+                <>
+                  <span className="flex flex-wrap gap-1">{row.pick.ids.map((pid) => <Chip key={pid} name={nameOf(pid)} color={color(pid)} />)}</span>
+                  {row.pick.in.length > 0 && (
+                    <span className="text-xs">
+                      <span className="font-bold text-green-700">In</span> {row.pick.in.join(", ")} · <span className="font-bold text-red-700">Out</span> {row.pick.out.join(", ")}
+                    </span>
+                  )}
+                </>
+              ) : (
+                <span className="font-semibold text-muted-foreground">Coach's pick</span>
+              )}
+              {canEdit && row.pick !== undefined && rotation && row.shift === rotation.halves.flatMap((h) => h.rows).find((r) => r.flex)?.shift && (
+                <Button size="sm" variant="outline" className="h-8" onClick={() => setFlexOpen(true)}>{row.pick ? "Change" : "Pick closing five"}</Button>
+              )}
+            </div>
           </td>
         ) : (
           <>
@@ -670,14 +704,18 @@ export default function BasketballGame() {
                       ))}
                     </div>
                   </div>}
-                  <label className="flex h-9 cursor-pointer items-center gap-2 text-sm font-semibold">
-                    <Checkbox
-                      checked={hasFlex}
+                  <div>
+                    <div className="mb-1 text-xs font-semibold uppercase tracking-wider text-muted-foreground">Flex at the end</div>
+                    <FlexLengthField
+                      value={flexChoice}
+                      maxMinutes={setup.settings.halfMinutes}
                       disabled={quickSave.isPending}
-                      onCheckedChange={(v) => quickSave.mutate({ flexShifts: v ? Math.max(1, setup.settings.flexShifts) : 0 })}
+                      onChange={(choice) => {
+                        const f = flexSettings(choice, setup);
+                        quickSave.mutate({ flexShifts: f.flexShifts, flex: { minutes: f.flexMinutes, ids: lineup.flex?.ids ?? [] } });
+                      }}
                     />
-                    Flex the last shift
-                  </label>
+                  </div>
                   {quickSave.isPending && <Loader2 className="h-4 w-4 animate-spin text-muted-foreground" />}
                 </div>
               )}
@@ -828,6 +866,25 @@ export default function BasketballGame() {
 
         </TabsContent>
       </Tabs>
+
+      {flexOpen && setup && lineup && rotation && (
+        <FlexFiveDialog
+          players={[...rotation.minutes]
+            .sort((a, b) => a.minutes - b.minutes || a.name.localeCompare(b.name))
+            .map((m) => ({ id: m.id, name: m.name, detail: formatClock(m.minutes) }))}
+          initial={(lineup.flex?.ids ?? []).map(String)}
+          suggested={[
+            ...new Set([...rotation.flexSuggestionIds.slice(0, 5), ...[...rotation.minutes].sort((a, b) => a.minutes - b.minutes).map((m) => m.id)]),
+          ].slice(0, 5)}
+          detailLabel="planned minutes before the flex"
+          saving={quickSave.isPending}
+          onClose={() => setFlexOpen(false)}
+          onSave={(ids) => {
+            quickSave.mutate({ flex: { minutes: lineup.flex?.minutes ?? null, ids: ids.map(Number) } });
+            setFlexOpen(false);
+          }}
+        />
+      )}
 
       {lineupOpen && setup && (
         <SetLineupDialog

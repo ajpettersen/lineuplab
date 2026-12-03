@@ -25,7 +25,7 @@ const PlayZ = z.object({
     actions: z
       .array(
         z.object({
-          type: z.enum(["cut", "pass", "dribble", "screen"]),
+          type: z.enum(["cut", "pass", "dribble", "screen", "pen"]),
           step: z.number().int().min(1).max(10),
           points: z.array(PointZ).min(2).max(200),
         }),

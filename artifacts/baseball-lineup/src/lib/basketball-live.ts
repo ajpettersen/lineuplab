@@ -16,11 +16,12 @@
 // Pure functions over plain JSON, so the state can live in localStorage and be
 // tested with plain Node (test/basketball-live.test.ts).
 
-import { rebalance, type RebalanceResult, type RebalanceRules } from "./basketball-rebalance.ts";
+import { placeInSpots, rebalance, type RebalanceResult, type RebalanceRules } from "./basketball-rebalance.ts";
 import {
   CUSTOM_GROUP,
   groupsFor,
   periodsOf,
+  shiftSlots,
   startingQueues,
   stickySpots,
   subSplit,
@@ -75,6 +76,10 @@ export interface LiveState extends Lineup {
    * spot order, and each sub brings on the plan's next five.
    */
   script?: string[][] | null;
+  /** The coach's picks for the flex at the end (up to five), chosen ahead of time or during the game. */
+  flexIds?: string[] | null;
+  /** Which side our bench is on in the first half, facing our basket (it flips when teams switch baskets). */
+  benchSide?: "left" | "right";
   /** Personal fouls this game, by player id. */
   fouls?: Record<string, number>;
   /** Our team fouls by half ("1", "2"); they reset each half. */
@@ -241,12 +246,10 @@ export function foulsOf(s: LiveState, id: string): number {
 
 const EPS = 1e-6;
 
-export function shiftLengths(settings: BasketballSettings): number[] {
-  const full = Math.floor(settings.halfMinutes / settings.shiftMinutes + 1e-9);
-  const rest = settings.halfMinutes - full * settings.shiftMinutes;
-  const lengths = Array.from({ length: full }, () => settings.shiftMinutes * 60);
-  if (rest > 1e-6) lengths.push(rest * 60);
-  return lengths;
+/** Index of the first flex shift, or null when nothing is left to the coach. */
+export function firstFlexShift(s: Pick<LiveState, "settings">): number | null {
+  const i = shiftSlots(s.settings).findIndex((x) => x.flex);
+  return i < 0 ? null : i;
 }
 
 /** Start a game from the Bench Sheet / game lineup (same inputs as buildRotation). */
@@ -274,6 +277,7 @@ export function startState(input: RotationInput): LiveState {
     starts: queues.map(() => 0),
     subsMade: 0,
     outIds: [],
+    flexIds: input.flexIds?.length ? [...input.flexIds] : null,
     phase: "pregame",
     half: 1,
     clockSec: input.settings.halfMinutes * 60,
@@ -371,25 +375,130 @@ export function nudgeClock(s: LiveState, now: number, deltaSec: number): LiveSta
 
 /** Which shift of the game the clock is in (0-based, across both halves). */
 export function currentShift(s: LiveState): number {
-  const lengths = shiftLengths(s.settings);
+  const slots = shiftSlots(s.settings);
   if (s.phase === "pregame") return 0;
-  if (s.phase === "halftime") return lengths.length * s.half; // the next period's first shift is next
-  let elapsed = s.settings.halfMinutes * 60 - s.clockSec;
-  let index = 0;
-  while (index < lengths.length - 1 && elapsed >= lengths[index] - EPS) {
-    elapsed -= lengths[index];
-    index++;
-  }
-  return (s.half - 1) * lengths.length + index;
+  if (s.phase === "halftime") return slots.findIndex((x) => x.period === s.half + 1); // the next period's first shift is next
+  const elapsed = s.settings.halfMinutes * 60 - s.clockSec;
+  let index = slots.findIndex((x) => x.period === s.half);
+  slots.forEach((x, i) => {
+    if (x.period === s.half && elapsed >= x.startMin * 60 - EPS) index = i;
+  });
+  return index;
 }
 
 export function totalShifts(s: LiveState): number {
-  return shiftLengths(s.settings).length * periodsIn(s);
+  return shiftSlots(s.settings).length;
 }
 
 /** True from the first flex shift on: the coach picks, no planned subs. */
 export function isFlexShift(s: LiveState, shift: number): boolean {
-  return shift >= totalShifts(s) - Math.min(Math.floor(s.settings.flexShifts), totalShifts(s));
+  return !!shiftSlots(s.settings)[shift]?.flex;
+}
+
+/**
+ * Is the next change the flex? True once every planned sub is done, or when
+ * the clock is already in the flex. (False after the flex group went in.)
+ */
+export function flexIsNext(s: LiveState): boolean {
+  const first = firstFlexShift(s);
+  if (first === null || s.subsMade >= first) return false;
+  return s.subsMade + 1 >= first || currentShift(s) >= first;
+}
+
+/** True once the flex group went in, or the coach skipped it. */
+export function flexDone(s: LiveState): boolean {
+  const first = firstFlexShift(s);
+  return first !== null && s.subsMade >= first;
+}
+
+/**
+ * Our bench, left or right as you face the basket we shoot at. Teams switch
+ * baskets at halftime, so it's on the other side after that. During the
+ * halftime break it's already the second half's side.
+ */
+export function benchSideNow(s: Pick<LiveState, "half" | "phase" | "settings">, firstHalf: "left" | "right" | null | undefined): "left" | "right" | null {
+  if (!firstHalf) return null;
+  const period = s.phase === "halftime" ? s.half + 1 : s.half;
+  return period > periodsIn(s) / 2 ? (firstHalf === "left" ? "right" : "left") : firstHalf;
+}
+
+/** Seconds of game clock until the flex starts, when it's in this period and hasn't begun. */
+export function secondsToFlex(s: LiveState): number | null {
+  if (s.phase !== "live" && s.phase !== "pregame") return null;
+  const slot = shiftSlots(s.settings).find((x) => x.flex);
+  if (!slot || slot.period !== s.half) return null;
+  const left = slot.startMin * 60 - (s.settings.halfMinutes * 60 - s.clockSec);
+  return left > EPS ? left : null;
+}
+
+/**
+ * The five for the flex, in spot order, from the coach's picks: anyone who
+ * left the game, or a spot left open, is covered by whoever is on court,
+ * then the least time. Empty when nobody is picked.
+ */
+export function flexFive(s: LiveState): string[] {
+  const inGame = s.queues.flat();
+  const picks = [...new Set(s.flexIds ?? [])].filter((id) => inGame.includes(id)).slice(0, 5);
+  if (picks.length === 0) return [];
+  const on = onCourtIds(s);
+  const fill = inGame
+    .filter((id) => !picks.includes(id))
+    .sort((a, b) => Number(on.includes(b)) - Number(on.includes(a)) || (s.playedSec[a] ?? 0) - (s.playedSec[b] ?? 0));
+  const five = [...picks, ...fill].slice(0, 5);
+  const role = (id: string) => s.players.find((p) => p.id === id)?.role ?? null;
+  return placeInSpots(fiveBySpot(s), five, groupsFor(s.settings), role);
+}
+
+/** Pick (or clear) the flex group. Nothing changes on court until the flex sub is made. */
+export function setFlexIds(s: LiveState, ids: string[]): LiveState {
+  const unique = [...new Set(ids)].slice(0, 5);
+  return { ...s, flexIds: unique.length ? unique : null };
+}
+
+/**
+ * Change how long the flex is. Only before the last period starts: after
+ * that it would move subs that already happened.
+ */
+export function canSetFlexMinutes(s: LiveState): boolean {
+  return s.phase !== "final" && s.half < periodsIn(s);
+}
+export function setFlexMinutes(s: LiveState, minutes: number | null): LiveState {
+  if (!canSetFlexMinutes(s)) return s;
+  const ok = minutes !== null && minutes > 0 && minutes < s.settings.halfMinutes;
+  return { ...s, settings: { ...s.settings, flexMinutes: ok ? minutes : null } };
+}
+
+/** Put the flex group in now; any planned subs left are done with. */
+export function applyFlex(s: LiveState, now: number): LiveState {
+  const first = firstFlexShift(s);
+  if (first === null || flexFive(s).length === 0) return s;
+  return withUndo(s, now, (x) => {
+    const five = flexFive(x);
+    return {
+      ...x,
+      groups: [CUSTOM_GROUP],
+      script: [five],
+      queues: [[...five, ...x.queues.flat().filter((id) => !five.includes(id))]],
+      starts: [0],
+      subsMade: Math.max(first, currentShift(x)),
+      offPlan: false,
+    };
+  });
+}
+
+/** Who a change to exactly this five brings in and takes out, by spot where possible. */
+function pairsTo(before: string[], after: string[]): { in: string; out: string }[] {
+  const outs = before.filter((id) => !after.includes(id));
+  const pairs: { in: string; out: string }[] = [];
+  const left: string[] = [];
+  after.forEach((id, k) => {
+    if (before.includes(id)) return;
+    if (outs.includes(before[k])) pairs.push({ in: id, out: before[k] });
+    else left.push(id);
+  });
+  const free = outs.filter((id) => !pairs.some((p) => p.out === id));
+  left.forEach((id, j) => free[j] && pairs.push({ in: id, out: free[j] }));
+  return pairs;
 }
 
 /**
@@ -436,6 +545,11 @@ function advanced(s: LiveState): number[] {
  * who has been on longest is replaced by the one who has sat longest.
  */
 export function nextSubPairs(s: LiveState): { in: string; out: string }[] {
+  if (flexDone(s)) return [];
+  if (flexIsNext(s)) {
+    const five = flexFive(s);
+    return five.length ? pairsTo(fiveBySpot(s), five) : [];
+  }
   if (s.script) {
     // Who comes in takes the spot of whoever was there, when they're coming off.
     const before = (s.queues[0] ?? []).slice(0, 5);
@@ -475,35 +589,35 @@ export function setSubSize(s: LiveState, subSize: number): LiveState {
 
 /** Who the next planned sub brings in and takes out. */
 export function nextSub(s: LiveState): { in: string[]; out: string[] } {
+  if (flexDone(s)) return { in: [], out: [] };
   const before = new Set(onCourtIds(s));
+  if (flexIsNext(s)) {
+    // The flex is the coach's call: only a change if they've picked who's in.
+    const five = flexFive(s);
+    if (five.length === 0) return { in: [], out: [] };
+    return { in: five.filter((id) => !before.has(id)), out: [...before].filter((id) => !five.includes(id)) };
+  }
   const after = new Set(s.script ? scriptedNext(s).slice(0, 5) : onCourtIds({ ...s, starts: advanced(s) }));
   return { in: [...after].filter((id) => !before.has(id)), out: [...before].filter((id) => !after.has(id)) };
 }
 
 /**
  * Is a planned sub waiting? It is once the clock reaches a new shift that
- * hasn't had its sub yet (jumping ahead counts for the next one), and never
- * during flex shifts.
+ * hasn't had its sub yet (jumping ahead counts for the next one). The flex
+ * has one only when the coach has picked who's in.
  */
 export function subDue(s: LiveState): boolean {
   if (s.phase === "pregame" || s.phase === "final") return false;
-  const shift = currentShift(s);
-  if (isFlexShift(s, shift)) return false;
-  return s.subsMade < shift && nextSub(s).in.length > 0;
+  return s.subsMade < currentShift(s) && nextSub(s).in.length > 0;
 }
 
 /** Seconds of game clock until the next sub time in this half, or null if none is left. */
 export function secondsToNextSub(s: LiveState): number | null {
   if (s.phase !== "live" && s.phase !== "pregame") return null;
-  const lengths = shiftLengths(s.settings);
   const elapsed = s.settings.halfMinutes * 60 - s.clockSec;
-  let boundary = 0;
-  for (let i = 0; i < lengths.length - 1; i++) {
-    boundary += lengths[i];
-    const shift = (s.half - 1) * lengths.length + i + 1;
-    if (boundary > elapsed + EPS) return isFlexShift(s, shift) ? null : boundary - elapsed;
-  }
-  return null;
+  const next = shiftSlots(s.settings).find((x) => x.period === s.half && x.startMin * 60 > elapsed + EPS);
+  if (!next || (next.flex && !s.flexIds?.length)) return null;
+  return next.startMin * 60 - elapsed;
 }
 
 function lineup(s: LiveState): Lineup {
@@ -517,6 +631,8 @@ function withUndo(s: LiveState, now: number, change: (s: LiveState) => LiveState
 
 /** Make the next planned sub (when it's due, or early to jump ahead). */
 export function makeSub(s: LiveState, now: number): LiveState {
+  if (flexDone(s)) return s;
+  if (flexIsNext(s)) return applyFlex(s, now);
   return withUndo(s, now, (x) =>
     x.script ? { ...x, queues: [scriptedNext(x)], starts: [0], subsMade: x.subsMade + 1 } : { ...x, starts: advanced(x), subsMade: x.subsMade + 1 },
   );
@@ -643,11 +759,10 @@ export function courtSpots(s: LiveState, previous: Map<string, CourtSpot> | null
 
 /** Shift index where a rebalanced plan starts, and seconds left in the current one. */
 function planStart(s: LiveState): { first: number; currentLeftSec: number } {
-  const lengths = shiftLengths(s.settings);
-  const all = Array.from({ length: periodsIn(s) }, () => lengths).flat();
   const cur = currentShift(s);
   if (s.phase === "halftime") return { first: cur, currentLeftSec: 0 };
-  const end = all.slice(0, cur + 1).reduce((a, b) => a + b, 0);
+  const slot = shiftSlots(s.settings)[cur];
+  const end = ((slot.period - 1) * s.settings.halfMinutes + slot.startMin + slot.minutes) * 60;
   return { first: cur + 1, currentLeftSec: Math.max(0, end - elapsedGameSec(s)) };
 }
 
@@ -671,9 +786,7 @@ export function planRebalance(
   nameOf: (id: string) => string = (id) => id,
 ): RebalanceResult & { firstShift: number } {
   const { first, currentLeftSec } = planStart(s);
-  const lengths = shiftLengths(s.settings);
-  const all = Array.from({ length: periodsIn(s) }, () => lengths).flat();
-  const planned = all.map((len, i) => ({ len, i })).filter((x) => x.i >= first && !isFlexShift(s, x.i)).map((x) => x.len);
+  const planned = shiftSlots(s.settings).filter((x, i) => i >= first && !x.flex).map((x) => x.minutes * 60);
   const on = new Set(onCourtIds(s));
   const groups = s.script ? groupsFor(s.settings) : s.groups;
   const available = s.players.filter((p) => !s.outIds.includes(p.id));

@@ -78,3 +78,6 @@ CREATE TABLE IF NOT EXISTS "basketball_live_games" (
   "updated_at" timestamp with time zone NOT NULL DEFAULT now()
 );
 CREATE INDEX IF NOT EXISTS "basketball_live_games_user_id_idx" ON "basketball_live_games" ("user_id");
+
+-- The flex at the end of a game: its length in minutes and who's picked for it.
+ALTER TABLE "basketball_game_lineups" ADD COLUMN IF NOT EXISTS "flex" jsonb;

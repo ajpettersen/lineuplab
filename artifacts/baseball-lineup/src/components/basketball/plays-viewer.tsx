@@ -1,14 +1,35 @@
-import { useEffect, useMemo, useState } from "react";
-import { useQuery } from "@tanstack/react-query";
-import { ChevronLeft, ChevronRight, Pause, Play, RotateCcw, X } from "lucide-react";
+import { useEffect, useMemo, useRef, useState, type PointerEvent } from "react";
+import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
+import { format } from "date-fns";
+import { ArrowLeftRight, ChevronLeft, ChevronRight, Loader2, Pause, Pencil, Play, Plus, RotateCcw, X } from "lucide-react";
 import { Button } from "@/components/ui/button";
-import type { CourtSpot } from "@/lib/basketball-rotation";
-import { fetchPlays, frameAt, holderAt, playTimeline, PLAYS_KEY, stepCount } from "@/lib/basketball-plays";
-import { PlayDiagram } from "@/components/basketball/court";
+import { useToast } from "@/hooks/use-toast";
+import { toastError } from "@/lib/toast-error";
+import type { CourtSpot, GroupLayoutId } from "@/lib/basketball-rotation";
+import {
+  clampToCourt,
+  fetchPlays,
+  frameAt,
+  holderAt,
+  playTimeline,
+  PLAYS_KEY,
+  savePlay,
+  stepCount,
+  type BasketballPlay,
+  type Point,
+} from "@/lib/basketball-plays";
+import { BenchMarker, COURT_WITH_BENCH_VIEWBOX, PlayDiagram } from "@/components/basketball/court";
+import type { PlayDraft } from "@/components/basketball/play-editor";
+import { PlayWhiteboard } from "@/components/basketball/play-whiteboard";
+
+/** A drawing that's there but not saved yet. */
+const asPlay = (d: PlayDraft): BasketballPlay => ({ ...d, id: d.id ?? 0, name: d.name || "New play", sortOrder: 0 });
 
 /**
  * Full-screen plays for a timeout (court display → Plays). Shows a play big,
  * with the names of whoever is at each spot right now, one step at a time.
+ * Players can be dragged around to talk something through, and a new play can
+ * be drawn and run right here, saved or not.
  */
 export function PlaysViewer({
   open,
@@ -17,6 +38,10 @@ export function PlaysViewer({
   clockRunning,
   onPauseClock,
   note = null,
+  canEdit = false,
+  defaultLayout = "guards-front",
+  benchSide,
+  onBenchSide,
 }: {
   open: boolean;
   onClose: () => void;
@@ -25,7 +50,15 @@ export function PlaysViewer({
   onPauseClock: () => void;
   /** e.g. "Timeout 2 this half · clock stopped at 12:34". */
   note?: string | null;
+  /** May draw and save plays. */
+  canEdit?: boolean;
+  defaultLayout?: GroupLayoutId;
+  /** Which side our bench is on, facing the basket we're shooting at now (null = not set yet). */
+  benchSide: "left" | "right" | null;
+  onBenchSide: (side: "left" | "right") => void;
 }) {
+  const qc = useQueryClient();
+  const { toast } = useToast();
   const { data: plays = [], isLoading } = useQuery({ queryKey: PLAYS_KEY, queryFn: fetchPlays, enabled: open });
   const [playId, setPlayId] = useState<number | null>(null);
   // `step` = how many steps have been played (0 = set up). While a step plays,
@@ -35,7 +68,15 @@ export function PlaysViewer({
   const [autoPlay, setAutoPlay] = useState(false);
   const [slow, setSlow] = useState(false);
   const [showAll, setShowAll] = useState(false);
-  const play = plays.find((p) => p.id === playId) ?? null;
+  // Drawing here: what's open in the editor, and a drawing that isn't saved yet
+  // (it survives closing Plays, so a timeout running out doesn't lose it).
+  const [editing, setEditing] = useState<PlayDraft | "new" | null>(null);
+  const [draft, setDraft] = useState<PlayDraft | null>(null);
+  const [showDraft, setShowDraft] = useState(false);
+  const latest = useRef<PlayDraft | null>(null);
+  // Players dragged around by hand; only on screen, never saved.
+  const [moved, setMoved] = useState<Partial<Record<CourtSpot, Point>>>({});
+  const play = showDraft && draft ? asPlay(draft) : plays.find((p) => p.id === playId) ?? null;
   const steps = play ? stepCount(play.data) : 1;
   const hasSteps = !!play && play.data.actions.length > 0;
   const timeline = useMemo(() => (play ? playTimeline(play.data) : []), [play]);
@@ -69,13 +110,74 @@ export function PlaysViewer({
     setAnim(null);
     setAutoPlay(false);
   };
+  const show = (id: number | null, asDraft = false) => {
+    stop();
+    setStep(0);
+    setShowAll(false);
+    setMoved({});
+    setPlayId(id);
+    setShowDraft(asDraft);
+  };
+  const save = useMutation({
+    mutationFn: (d: PlayDraft) => savePlay({ ...d, name: d.name || `Play ${format(new Date(), "MMM d, h:mm a")}` }),
+    onSuccess: (saved) => {
+      qc.setQueryData<BasketballPlay[]>(PLAYS_KEY, (old = []) => (old.some((p) => p.id === saved.id) ? old.map((p) => (p.id === saved.id ? saved : p)) : [...old, saved]));
+      void qc.invalidateQueries({ queryKey: PLAYS_KEY });
+      setEditing(null);
+      setDraft(null);
+      show(saved.id);
+      toast({ title: `Saved "${saved.name}"` });
+    },
+    onError: (err, d) => {
+      // Keep the drawing: it can still be run, and saved later.
+      setDraft(d);
+      toastError(toast, "Couldn't save the play. It's still here to run; try saving again later", err);
+    },
+  });
+  const openEditor = (d: PlayDraft | "new") => {
+    stop();
+    latest.current = null;
+    setEditing(d);
+  };
+  /** Leaving the whiteboard keeps the drawing as an unsaved play, if there's anything new on it. */
+  const keepDrawing = () => {
+    if (editing && latest.current && latest.current.data.actions.length > 0 && JSON.stringify(latest.current.data) !== JSON.stringify(editing === "new" ? null : editing.data)) {
+      setDraft(latest.current);
+      setPlayId(null);
+      setShowDraft(true);
+    }
+  };
+  const close = () => {
+    keepDrawing();
+    setEditing(null);
+    onClose();
+  };
+  const dragProps = (spot: CourtSpot) => ({
+    style: { cursor: anim ? undefined : "grab", touchAction: "none" as const },
+    onPointerDown: (e: PointerEvent<SVGGElement>) => {
+      if (anim) return;
+      e.preventDefault();
+      e.currentTarget.setPointerCapture(e.pointerId);
+    },
+    onPointerMove: (e: PointerEvent<SVGGElement>) => {
+      const svg = e.currentTarget.ownerSVGElement;
+      if (anim || !svg || !e.currentTarget.hasPointerCapture(e.pointerId)) return;
+      const pt = svg.createSVGPoint();
+      pt.x = e.clientX;
+      pt.y = e.clientY;
+      const at = pt.matrixTransform(svg.getScreenCTM()!.inverse());
+      setMoved((m) => ({ ...m, [spot]: clampToCourt({ x: at.x, y: at.y }) }));
+    },
+  });
   const playStep = (n: number) => {
+    setMoved({});
     setShowAll(false);
     setStep(n - 1);
     setAutoPlay(false);
     setAnim({ step: n, t: 0 });
   };
   const playAll = () => {
+    setMoved({});
     setShowAll(false);
     setStep(0);
     setAutoPlay(true);
@@ -84,7 +186,7 @@ export function PlaysViewer({
 
   // What to draw: moving players while a step plays; otherwise everyone where
   // the last step left them, with the next step's arrows showing what's coming.
-  const view = (() => {
+  const view: Partial<Parameters<typeof PlayDiagram>[0]> = (() => {
     if (!play || !hasSteps) return {};
     if (showAll) return { actionStyle: () => "normal" as const };
     if (anim) {
@@ -107,18 +209,19 @@ export function PlaysViewer({
   })();
 
   useEffect(() => {
-    if (!open) return;
+    if (!open || editing) return;
     const onKey = (e: KeyboardEvent) => {
       if (e.key === "Escape") onClose();
       if (e.key === "ArrowRight" && !anim && step < steps) playStep(step + 1);
       if (e.key === "ArrowLeft") {
         stop();
+        setMoved({});
         setStep((s) => Math.max(0, s - 1));
       }
     };
     window.addEventListener("keydown", onKey);
     return () => window.removeEventListener("keydown", onKey);
-  }, [open, onClose, steps]);
+  }, [open, onClose, steps, editing, anim !== null, step]); // eslint-disable-line react-hooks/exhaustive-deps
 
   if (!open) return null;
   return (
@@ -131,12 +234,15 @@ export function PlaysViewer({
     >
       <div className="flex flex-wrap items-center justify-between gap-2 border-b px-3 py-2 md:px-5">
         <div className="flex items-center gap-2">
-          {play && (
-            <Button variant="ghost" size="sm" className="gap-1" onClick={() => setPlayId(null)}>
+          {play && !editing && (
+            <Button variant="ghost" size="sm" className="gap-1" onClick={() => show(null)}>
               <ChevronLeft className="h-4 w-4" /> All plays
             </Button>
           )}
-          <h2 className="font-display text-2xl font-bold uppercase">{play ? play.name : "Plays"}</h2>
+          <h2 className="font-display text-2xl font-bold uppercase">
+            {editing ? (editing === "new" || !editing.id ? "Draw a play" : "Change the play") : play ? play.name : "Plays"}
+          </h2>
+          {showDraft && draft && !editing && <span className="rounded-md bg-amber-100 px-2 py-1 text-xs font-bold text-amber-950 dark:bg-amber-900/50 dark:text-amber-100">Not saved</span>}
           {note && <span className="hidden rounded-md bg-amber-100 px-2 py-1 text-sm font-semibold text-amber-950 sm:inline dark:bg-amber-900/50 dark:text-amber-100">{note}</span>}
         </div>
         <div className="flex items-center gap-2">
@@ -145,30 +251,65 @@ export function PlaysViewer({
               <Pause className="h-4 w-4" /> Pause clock
             </Button>
           )}
-          <Button variant="outline" className="gap-1" onClick={onClose}>
+          {(editing || play) && benchSide && (
+            <Button variant="outline" className="gap-1" onClick={() => onBenchSide(benchSide === "left" ? "right" : "left")}>
+              <ArrowLeftRight className="h-4 w-4" /> Flip bench
+            </Button>
+          )}
+          {editing && (
+            <Button variant="ghost" onClick={() => { keepDrawing(); setEditing(null); }}>Back</Button>
+          )}
+          {canEdit && !play && !editing && (
+            <Button className="gap-1" onClick={() => openEditor("new")}>
+              <Plus className="h-4 w-4" /> Draw a play
+            </Button>
+          )}
+          <Button variant="outline" className="gap-1" onClick={close}>
             <X className="h-4 w-4" /> Close
           </Button>
         </div>
       </div>
 
-      {!play ? (
+      {editing ? (
+        <PlayWhiteboard
+          key={editing === "new" ? "new" : `${editing.id ?? "draft"}`}
+          initial={editing === "new" ? null : editing}
+          defaultLayout={defaultLayout}
+          names={namesBySpot}
+          bench={<BenchMarker side={benchSide} onPick={onBenchSide} />}
+          saving={save.isPending}
+          onChange={(d) => { latest.current = d; }}
+          onRun={(d) => {
+            setDraft(d);
+            setEditing(null);
+            show(null, true);
+            playAll();
+          }}
+          onSave={(d) => save.mutate(d)}
+        />
+      ) : !play ? (
         <div className="flex-1 overflow-y-auto p-3 md:p-5">
+          {draft && (
+            <button
+              type="button"
+              onClick={() => show(null, true)}
+              className="mb-3 flex w-full items-center justify-between gap-3 rounded-md border-2 border-amber-400 bg-amber-50 px-3 py-2 text-left text-amber-950 dark:bg-amber-950/40 dark:text-amber-100"
+            >
+              <span><span className="font-bold">{draft.name || "New play"}</span> · not saved yet</span>
+              <span className="text-sm font-semibold underline">Open</span>
+            </button>
+          )}
           {isLoading ? (
             <p className="text-muted-foreground">Loading plays…</p>
           ) : plays.length === 0 ? (
-            <p className="text-muted-foreground">No plays yet. Draw them in Settings → Plays.</p>
+            <p className="text-muted-foreground">No plays yet. {canEdit ? "Tap Draw a play to make one." : "A coach can draw them here or in Settings → Plays."}</p>
           ) : (
             <ul className="grid grid-cols-2 gap-3 md:grid-cols-3 lg:grid-cols-4">
               {plays.map((p) => (
                 <li key={p.id}>
                   <button
                     type="button"
-                    onClick={() => {
-                      setPlayId(p.id);
-                      setStep(0);
-                      stop();
-                      setShowAll(false);
-                    }}
+                    onClick={() => show(p.id)}
                     className="w-full overflow-hidden rounded-md border text-left hover:border-primary"
                   >
                     <div className="aspect-[500/470] w-full">
@@ -182,10 +323,12 @@ export function PlaysViewer({
           )}
         </div>
       ) : (
-        <div className="grid min-h-0 flex-1 gap-4 p-3 md:grid-cols-[minmax(0,1fr)_18rem] md:p-5">
+        <div className="grid min-h-0 flex-1 gap-4 overflow-y-auto p-3 md:grid-cols-[minmax(0,1fr)_18rem] md:p-5">
           <div className="flex min-h-0 items-center justify-center">
-            <div className="aspect-[500/470] h-full max-h-full w-auto max-w-full">
-              <PlayDiagram data={play.data} groupLayout={play.groupLayout} names={namesBySpot} tokenScale={1.15} {...view} />
+            <div className="aspect-[584/470] max-h-full w-full max-w-[min(100%,calc((100dvh-9rem)*584/470))]">
+              <PlayDiagram viewBox={COURT_WITH_BENCH_VIEWBOX} data={play.data} groupLayout={play.groupLayout} names={namesBySpot} tokenScale={1.25} big {...view} positions={{ ...view.positions, ...moved }} tokenProps={dragProps}>
+                <BenchMarker side={benchSide} onPick={onBenchSide} />
+              </PlayDiagram>
             </div>
           </div>
           <div className="flex flex-col gap-3">
@@ -206,6 +349,7 @@ export function PlaysViewer({
                     onClick={() => {
                       stop();
                       setShowAll(false);
+                      setMoved({});
                       setStep((s2) => Math.max(0, (anim ? anim.step - 1 : s2) - (anim ? 0 : 1)));
                     }}
                   >
@@ -237,6 +381,7 @@ export function PlaysViewer({
                       stop();
                       setStep(0);
                       setShowAll(false);
+                      setMoved({});
                     }}
                   >
                     <RotateCcw className="h-4 w-4" /> Start over
@@ -255,8 +400,28 @@ export function PlaysViewer({
                 </button>
               </div>
             )}
+            {canEdit && (
+              <div className="flex flex-wrap gap-2">
+                <Button variant="outline" className="flex-1 gap-1" onClick={() => openEditor(showDraft && draft ? draft : { id: play.id, name: play.name, notes: play.notes, groupLayout: play.groupLayout, data: play.data })}>
+                  <Pencil className="h-4 w-4" /> {showDraft ? "Keep drawing" : "Draw on it"}
+                </Button>
+                {showDraft && draft && (
+                  <Button variant="ghost" onClick={() => { setDraft(null); show(null); }}>Discard</Button>
+                )}
+                {showDraft && draft && (
+                  <Button className="flex-1 gap-1" disabled={save.isPending} onClick={() => save.mutate(draft)}>
+                    {save.isPending && <Loader2 className="h-4 w-4 animate-spin" />} Save play
+                  </Button>
+                )}
+              </div>
+            )}
             {play.notes && <p className="whitespace-pre-wrap rounded-md bg-muted/60 p-3 text-base">{play.notes}</p>}
-            <p className="text-xs text-muted-foreground">Names show who is at each spot on the court right now.</p>
+            <p className="text-xs text-muted-foreground">
+              {benchSide ? "" : "Tap the side our bench is on. "}Drag a player to move them; the saved play doesn't change.
+              {Object.keys(moved).length > 0 && (
+                <button type="button" className="ml-1 text-primary underline" onClick={() => setMoved({})}>Put them back</button>
+              )}
+            </p>
           </div>
         </div>
       )}

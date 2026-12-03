@@ -54,11 +54,15 @@ export function describeChange(prev: LiveState | null, next: LiveState, nameOf: 
   else if (prev.runningSince === null && next.runningSince !== null) parts.push("started the clock");
   else if (prev.runningSince !== null && next.runningSince === null && next.phase === "live" && timeouts(next.timeouts) === timeouts(prev.timeouts)) parts.push("stopped the clock");
   if (next.runningSince === null && prev.runningSince === null && Math.abs(next.clockSec - prev.clockSec) >= 1) parts.push(`set the clock to ${fmt(next.clockSec)}`);
+  const flexKey = (x: LiveState) => (x.flexIds ?? []).join(",");
+  if (flexKey(next) !== flexKey(prev)) parts.push(next.flexIds?.length ? `picked the closing group (${next.flexIds.map(nameOf).join(", ")})` : "cleared the closing group");
+  if ((next.settings.flexMinutes ?? null) !== (prev.settings.flexMinutes ?? null)) parts.push(next.settings.flexMinutes ? `set the flex to ${fmt(next.settings.flexMinutes * 60)}` : "changed the flex");
+  if (next.benchSide !== prev.benchSide) parts.push("marked our bench");
   const newlyOut = next.outIds.filter((id) => !prev.outIds.includes(id));
   const back = prev.outIds.filter((id) => !next.outIds.includes(id));
   newlyOut.forEach((id) => parts.push(`${nameOf(id)} out of the game`));
   back.forEach((id) => parts.push(`${nameOf(id)} back in the game`));
-  if ((next.script ?? null) !== (prev.script ?? null) && next.script && next.script !== prev.script && JSON.stringify(next.script) !== JSON.stringify(prev.script)) {
+  if (next.script?.length !== 1 && (next.script ?? null) !== (prev.script ?? null) && next.script && next.script !== prev.script && JSON.stringify(next.script) !== JSON.stringify(prev.script)) {
     parts.push("rebalanced the rest of the game");
   } else {
     const before = onCourt(prev);

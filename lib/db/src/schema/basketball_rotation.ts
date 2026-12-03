@@ -119,6 +119,8 @@ export const basketballGameLineupsTable = pgTable("basketball_game_lineups", {
    * Null = use the generated rotation.
    */
   customShifts: jsonb("custom_shifts").$type<number[][] | null>(),
+  /** The flex at the end: how many minutes (null = whole shifts, see flexShifts) and the players picked for it. */
+  flex: jsonb("flex").$type<{ minutes: number | null; ids: number[] } | null>(),
   updatedAt: timestamp("updated_at", { withTimezone: true }).notNull().defaultNow(),
 }, (table) => [index("basketball_game_lineups_user_id_idx").on(table.userId)]);
 
@@ -131,7 +133,7 @@ export interface BasketballPlayData {
   /** Spot that starts with the ball, if any. */
   ballSpot: number | null;
   /** Cuts, passes, dribbles and screens, each drawn as a path, in step order. */
-  actions: { type: "cut" | "pass" | "dribble" | "screen"; step: number; points: { x: number; y: number }[] }[];
+  actions: { type: "cut" | "pass" | "dribble" | "screen" | "pen"; step: number; points: { x: number; y: number }[] }[];
 }
 
 export const basketballPlaysTable = pgTable("basketball_plays", {
