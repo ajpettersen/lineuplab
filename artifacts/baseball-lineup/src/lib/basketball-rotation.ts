@@ -223,6 +223,11 @@ export interface RotationInput {
    * Then there are no position groups: `order` is one queue, five at a time.
    */
   homes?: Record<string, CourtSpot> | null;
+  /**
+   * 1–4 subs at a time: spots the coach gave the starters (any of 1–5, whatever
+   * their group). The groups still sub the same way; they go back to these.
+   */
+  starterSpots?: Record<string, CourtSpot> | null;
 }
 
 export interface RowGroup {
@@ -503,7 +508,7 @@ export function buildRotation(input: RotationInput): RotationResult {
     flexShifts: Math.floor(input.settings.flexShifts),
   };
   const custom = !!input.customShifts && input.customShifts.length > 0;
-  const empty: RotationResult = { groups: groupsFor(settings), halves: [], minutes: [], flexSuggestion: [], flexSuggestionIds: [], warnings, queues: {}, custom, homes: input.homes ?? null };
+  const empty: RotationResult = { groups: groupsFor(settings), halves: [], minutes: [], flexSuggestion: [], flexSuggestionIds: [], warnings, queues: {}, custom, homes: input.homes ?? input.starterSpots ?? null };
 
   const settingsError = validSettings(settings);
   if (settingsError) {
@@ -706,7 +711,7 @@ export function buildRotation(input: RotationInput): RotationResult {
     warnings,
     queues: custom ? {} : Object.fromEntries(groups.map((g, i) => [g.key, queues[i].map(p => p.id)])),
     custom,
-    homes: input.homes ?? null,
+    homes: input.homes ?? input.starterSpots ?? null,
   };
 }
 
@@ -777,10 +782,11 @@ export function assignSpots(
 
 /**
  * Like assignSpots, but players who were already on court keep the spot they
- * had (`previous`: player id → spot) if it's still one of their group's spots.
- * Players coming in take the open spots by the same rules, or their own spot
- * when the coach set the fives (`homes`). When nearly everyone changes, the
- * new group's own spots come first and whoever stays on fills the open one.
+ * had (`previous`: player id → spot), then players with a spot of their own
+ * (`homes`, set by the coach) take it if it's free, and the rest take the open
+ * spots by the same rules. With one queue (the coach's fives), when nearly
+ * everyone changes the new group's own spots come first and whoever stays on
+ * fills the open one.
  */
 export function stickySpots(
   onCourt: { ids: string[]; spots: CourtSpot[] }[],
@@ -790,23 +796,29 @@ export function stickySpots(
 ): { spot: CourtSpot | null; id: string }[] {
   const byId = new Map(players.map((p) => [p.id, p]));
   const taken = new Map<CourtSpot, string>();
-  const unplaced: string[] = [];
-  for (const group of onCourt) {
-    let left = group.ids;
-    const claim = (ids: string[], spotOf: (id: string) => CourtSpot | undefined) => {
-      left = left.filter((id) => {
-        const spot = ids.includes(id) ? spotOf(id) : undefined;
-        if (!spot || !group.spots.includes(spot) || taken.has(spot)) return true;
-        taken.set(spot, id);
-        return false;
-      });
-    };
-    const staying = group.ids.filter((id) => previous?.has(id));
-    if (homes && staying.length <= 2) claim(group.ids.filter((id) => !staying.includes(id)), (id) => homes[id]);
-    claim(staying, (id) => previous?.get(id));
-    if (homes) claim(group.ids, (id) => homes[id]);
-    unplaced.push(...placeGroup(left, group.spots, byId, taken));
-  }
+  const all = onCourt.flatMap((g) => g.ids);
+  const placed = new Set<string>();
+  const claim = (ids: string[], spotOf: (id: string) => CourtSpot | undefined) => {
+    for (const id of ids) {
+      const spot = placed.has(id) ? undefined : spotOf(id);
+      if (!spot || taken.has(spot)) continue;
+      taken.set(spot, id);
+      placed.add(id);
+    }
+  };
+  const staying = all.filter((id) => previous?.has(id));
+  if (homes && onCourt.length === 1 && staying.length <= 2) claim(all.filter((id) => !staying.includes(id)), (id) => homes[id]);
+  claim(staying, (id) => previous?.get(id));
+  if (homes) claim(all, (id) => homes[id]);
+  const leftOver = onCourt.flatMap((g) => placeGroup(g.ids.filter((id) => !placed.has(id)), g.spots, byId, taken));
+  // A group's own spots can be taken (the coach moved someone into one): any free spot, if there is one.
+  const room = onCourt.reduce((n, g) => n + g.spots.length, 0) >= 5;
+  const unplaced = leftOver.filter((id) => {
+    const free = room ? ([1, 2, 3, 4, 5] as CourtSpot[]).find((s) => !taken.has(s)) : undefined;
+    if (!free) return true;
+    taken.set(free, id);
+    return false;
+  });
   const spots: { spot: CourtSpot | null; id: string }[] = ([1, 2, 3, 4, 5] as CourtSpot[])
     .filter((s) => taken.has(s))
     .map((s) => ({ spot: s, id: taken.get(s)! }));

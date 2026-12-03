@@ -1,6 +1,6 @@
-import type { BasketballPlayer, BasketballRole, BasketballSettings, GuardPosition, RotationInput } from "@/lib/basketball-rotation";
+import type { BasketballPlayer, BasketballRole, BasketballSettings, CourtSpot, GuardPosition, RotationInput } from "@/lib/basketball-rotation";
 import type { TimeoutRule } from "@/lib/basketball-live";
-import { fivesOrder, homeSpots, savedFives, type Fives } from "@/lib/basketball-fives";
+import { fivesOrder, homeSpots, savedFives, savedStarterSpots, type Fives } from "@/lib/basketball-fives";
 import { DEFAULT_REBALANCE_RULES, type RebalanceRules } from "@/lib/basketball-rebalance";
 
 // The team's Bench Sheet setup (GET /api/basketball-rotation), shared by the
@@ -173,6 +173,16 @@ export function gameFives(setup: BasketballSetup, lineup: GameLineup | null | un
   return savedFives(lineup.customShifts.map((shift) => shift.map(String)), lineup.subSize, lineup.order.map(String), here);
 }
 
+/** The spots the coach gave this game's starters (1–4 subs at a time), or null. */
+export function gameStarterSpots(lineup: GameLineup | null | undefined): Record<string, CourtSpot> | null {
+  return lineup?.customShifts ? savedStarterSpots(lineup.customShifts.map((shift) => shift.map(String)), lineup.subSize) : null;
+}
+
+/** True when the game follows a full shift-by-shift plan of the coach's own. */
+export function hasOwnPlan(setup: BasketballSetup, lineup: GameLineup | null | undefined): boolean {
+  return !!lineup?.customShifts?.length && !gameFives(setup, lineup) && !gameStarterSpots(lineup);
+}
+
 /**
  * The rotation inputs for a game: the team's roles and game settings, plus
  * the game's own lineup if it has one, else the Bench Sheet's game day and
@@ -193,9 +203,10 @@ export function gameRotationInput(setup: BasketballSetup, lineup: GameLineup | n
     flexIds: lineup?.flex?.ids.length ? lineup.flex.ids.map(String) : null,
     order: fives ? fivesOrder(fives) : day.order.map(String),
     homes: fives ? homeSpots(fives) : null,
+    starterSpots: gameStarterSpots(lineup),
     absentIds: day.absentIds.map(String),
     pairing: { neverTogether: setup.rules?.neverTogether ?? [], atLeastOne: setup.rules?.atLeastOne ?? [] },
-    customShifts: lineup?.customShifts && !fives ? lineup.customShifts.map((shift) => shift.map(String)) : null,
+    customShifts: lineup?.customShifts && hasOwnPlan(setup, lineup) ? lineup.customShifts.map((shift) => shift.map(String)) : null,
   };
 }
 

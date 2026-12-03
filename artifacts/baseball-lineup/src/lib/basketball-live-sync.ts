@@ -76,6 +76,7 @@ export function describeChange(prev: LiveState | null, next: LiveState, nameOf: 
     const outs = before.filter((id) => !after.includes(id) && !newlyOut.includes(id));
     if (ins.length === 1 && outs.length === 1) parts.push(`${nameOf(ins[0])} in for ${nameOf(outs[0])}`);
     else if (ins.length > 0) parts.push(`sub: ${ins.map(nameOf).join(", ")} in`);
+    else if (next.spotsSet && JSON.stringify(next.spotsSet) !== JSON.stringify(prev.spotsSet ?? null)) parts.push("changed spots on the floor");
   }
   return parts.length ? parts.join(", ") : "updated the game";
 }

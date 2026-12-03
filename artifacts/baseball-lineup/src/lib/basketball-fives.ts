@@ -88,8 +88,8 @@ export function flipFives(f: Fives): Fives {
  * Two fives to start from: the groups' starters, then whoever the rotation
  * brings on first, at the spots they'd play; open places go to the rest.
  */
-export function fivesFromOrder(players: BasketballPlayer[], settings: BasketballSettings, order: string[], absentIds: string[]): Fives {
-  const result = buildRotation({ players, settings: { ...settings, subSize: 5, flexShifts: 0, flexMinutes: null }, order, absentIds });
+export function fivesFromOrder(players: BasketballPlayer[], settings: BasketballSettings, order: string[], absentIds: string[], starterSpots: Record<string, CourtSpot> | null = null): Fives {
+  const result = buildRotation({ players, settings: { ...settings, subSize: 5, flexShifts: 0, flexMinutes: null }, order, absentIds, starterSpots });
   const shifts = spotsByShift(result, withLayoutRoles(players, settings));
   const spots = (shift: number) => ([1, 2, 3, 4, 5] as CourtSpot[]).map((s) => shifts.get(shift)?.get(s) ?? null);
   const first = spots(0);
@@ -131,6 +131,22 @@ export function savedFives(customShifts: string[][] | null | undefined, subSize:
     { first: five(first), second: five(second.map((id) => (first.includes(id) ? null : id))), extras: order.filter((id) => !first.includes(id) && !second.includes(id)) },
     here,
   );
+}
+
+/**
+ * 1–4 at a time, the coach can still say where each starter plays. Saved as
+ * `customShifts` with one list: the starters at spots 1–5.
+ */
+export function savedStarterSpots(customShifts: string[][] | null | undefined, subSize: number): Record<string, CourtSpot> | null {
+  if (subSize === 5 || customShifts?.length !== 1 || customShifts[0].length !== 5) return null;
+  return Object.fromEntries(customShifts[0].map((id, k) => [id, (k + 1) as CourtSpot]));
+}
+
+/** Give a player a spot; whoever had it takes theirs. */
+export function moveToSpot(spots: Record<string, CourtSpot>, id: string, to: CourtSpot): Record<string, CourtSpot> {
+  const from = spots[id];
+  const other = Object.keys(spots).find((x) => spots[x] === to);
+  return { ...spots, ...(other && from ? { [other]: from } : {}), [id]: to };
 }
 
 /** Where each player of the two fives plays. */
