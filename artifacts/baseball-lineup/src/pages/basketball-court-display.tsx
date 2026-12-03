@@ -57,8 +57,9 @@ import type { BasketballPlayer } from "@/lib/basketball-rotation";
 import { useCourtDark } from "@/lib/use-court-dark";
 import { ManualSubDialog } from "@/components/basketball/manual-sub-dialog";
 import { useHeartbeat } from "@/hooks/use-heartbeat";
+import { useWakeLock } from "@/hooks/use-wake-lock";
 import { useTeamSettings } from "@/hooks/use-team-settings";
-import { formatClock, groupsFor, periodShort, periodsOf, shiftSlots } from "@/lib/basketball-rotation";
+import { formatClock, groupsFor, periodShort, periodsOf, shiftSlots, withLayoutRoles } from "@/lib/basketball-rotation";
 import { PlaysViewer } from "@/components/basketball/plays-viewer";
 import {
   BASKETBALL_SETUP_KEY,
@@ -72,6 +73,7 @@ import {
   gameRotationInput,
   normalizeSetup,
   rebalanceRules,
+  rotationPlayers,
 } from "@/lib/basketball-setup";
 import type { RebalanceRules } from "@/lib/basketball-rebalance";
 import { shortNames } from "@/lib/short-names";
@@ -587,6 +589,7 @@ export default function BasketballCourtDisplay({ framed = false }: { /** Already
     window.scrollTo(0, 0);
   };
   const pad = useMedia(PAD);
+  useWakeLock();
   const [rebalanceOpen, setRebalanceOpen] = useState(false);
   // Picking who finishes the game (the flex at the end).
   const [flexOpen, setFlexOpen] = useState(false);
@@ -1055,6 +1058,40 @@ export default function BasketballCourtDisplay({ framed = false }: { /** Already
     );
   };
   const byId = new Map(view.players.map((p) => [p.id, p]));
+  // On the roster but not in this game: marked absent, or added to the team since.
+  const inGame = new Set([...view.queues.flat(), ...view.outIds]);
+  const notHere = setup ? withLayoutRoles(rotationPlayers(setup), view.settings).filter((p) => p.name.trim() && !inGame.has(p.id)) : [];
+  const notHereNames = shortNames([...view.players.filter((p) => inGame.has(p.id)), ...notHere]);
+  const lateArrivals = notHere.length > 0 && view.phase !== "final" && (
+    <section className="flex flex-wrap items-center gap-2" aria-label="Not here">
+      <h2 className="font-display text-lg font-bold uppercase low:text-base">Not here</h2>
+      {state ? (
+        notHere.map((p) => (
+          <Button
+            key={p.id}
+            variant="outline"
+            className="h-11 gap-1.5"
+            disabled={!canWrite}
+            aria-label={`${p.name} is here: add to the game`}
+            onClick={() => {
+              act((s, t) => putBack(s, t, p));
+              toast({
+                title: `${notHereNames.get(p.id) ?? p.name} is in the game`,
+                description: view.script ? "On the bench. Your plan doesn't include them, so sub them in or use Rebalance." : "On the bench, next to go in.",
+              });
+            }}
+          >
+            <UserPlus className="h-4 w-4" /> {notHereNames.get(p.id) ?? p.name}
+          </Button>
+        ))
+      ) : (
+        <span className="text-sm text-muted-foreground">
+          {notHere.map((p) => notHereNames.get(p.id) ?? p.name).join(", ")}. Before the game starts, change who's here in{" "}
+          <Link href={`/games/${gameId}`} className="font-semibold text-primary underline">Set Lineup</Link>.
+        </span>
+      )}
+    </section>
+  );
   const playersPage = () => {
     const on = spots.flatMap((x) => byId.get(x.id) ?? []);
     const off = [...benchIds.flatMap((id) => byId.get(id) ?? []), ...outPlayers];
@@ -1074,6 +1111,7 @@ export default function BasketballCourtDisplay({ framed = false }: { /** Already
           {list("On court", on)}
           {list("Bench", off)}
         </div>
+        {lateArrivals}
         <p className="text-xs text-muted-foreground low:hidden">
           Owed and over compare each player with an even share of the game so far{seasonLines ? ", nudged by season minutes" : ""}. The {FOUL_OUT}th foul takes a player out.
         </p>
