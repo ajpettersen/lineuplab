@@ -53,10 +53,13 @@ export function describeChange(prev: LiveState | null, next: LiveState, nameOf: 
   if (ours) parts.push(ours > 0 ? "our timeout" : "took back our timeout");
   if (theirs) parts.push(theirs > 0 ? `${opponent} timeout` : `took back ${opponent} timeout`);
   if (prev.phase === "pregame" && next.phase === "live") parts.push("started the game");
-  else if (prev.phase === "halftime" && next.phase === "live") parts.push("started the next period");
+  else if (prev.phase === "halftime" && next.phase === "live" && next.half > prev.half) parts.push((next.settings?.overtimes?.length ?? 0) > 0 ? "started overtime" : "started the next period");
+  else if ((prev.phase === "halftime" || prev.phase === "final") && next.phase === "live") parts.push(`put ${fmt(next.clockSec)} back on the clock`);
+  else if (prev.phase === "final" && next.phase === "halftime") parts.push("added overtime");
+  else if (prev.phase === "halftime" && next.phase === "final") parts.push("took overtime off");
   else if (prev.runningSince === null && next.runningSince !== null) parts.push("started the clock");
   else if (prev.runningSince !== null && next.runningSince === null && next.phase === "live" && !ours && !theirs) parts.push("stopped the clock");
-  if (next.runningSince === null && prev.runningSince === null && Math.abs(next.clockSec - prev.clockSec) >= 1) parts.push(`set the clock to ${fmt(next.clockSec)}`);
+  if (next.phase === prev.phase && next.runningSince === null && prev.runningSince === null && Math.abs(next.clockSec - prev.clockSec) >= 1) parts.push(`set the clock to ${fmt(next.clockSec)}`);
   const flexKey = (x: LiveState) => (x.flexIds ?? []).join(",");
   if (flexKey(next) !== flexKey(prev)) parts.push(next.flexIds?.length ? `picked the closing group (${next.flexIds.map(nameOf).join(", ")})` : "cleared the closing group");
   if ((next.settings.flexMinutes ?? null) !== (prev.settings.flexMinutes ?? null)) parts.push(next.settings.flexMinutes ? `set the flex to ${fmt(next.settings.flexMinutes * 60)}` : "changed the flex");

@@ -1,3 +1,4 @@
+import { AddPlayerDialog, OvertimeDialog } from "@/components/basketball/overtime-dialogs";
 import { SpotSelect } from "@/components/basketball/spot-select";
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import {
@@ -59,7 +60,7 @@ import { ManualSubDialog } from "@/components/basketball/manual-sub-dialog";
 import { useHeartbeat } from "@/hooks/use-heartbeat";
 import { useWakeLock } from "@/hooks/use-wake-lock";
 import { useTeamSettings } from "@/hooks/use-team-settings";
-import { formatClock, groupsFor, periodShort, periodsOf, shiftSlots, withLayoutRoles } from "@/lib/basketball-rotation";
+import { formatClock, gameLength, groupsFor, overtimeName, periodName, periodShort, periodsOf, shiftSlots, withLayoutRoles } from "@/lib/basketball-rotation";
 import { PlaysViewer } from "@/components/basketball/plays-viewer";
 import {
   BASKETBALL_SETUP_KEY,
@@ -101,6 +102,11 @@ import {
   stopClock,
   subDue,
   swapPlayers,
+  addOvertime,
+  addToCourt,
+  cancelOvertime,
+  openSpots,
+  overtimeIsNext,
   moveOnCourt,
   spotsNow,
   takeOut,
@@ -573,6 +579,7 @@ export default function BasketballCourtDisplay({ framed = false }: { /** Already
     enabled: !!gameId,
     queryFn: () => fetchGameLineup(gameId),
     select: normalizeLineup,
+    staleTime: 0, // it may have just been changed on another device
   });
   const isLoading = setupLoading || lineupLoading;
 
@@ -594,6 +601,8 @@ export default function BasketballCourtDisplay({ framed = false }: { /** Already
   // Picking who finishes the game (the flex at the end).
   const [flexOpen, setFlexOpen] = useState(false);
   const [manualOpen, setManualOpen] = useState(false);
+  const [overtimeOpen, setOvertimeOpen] = useState(false);
+  const [addOpen, setAddOpen] = useState(false);
   // Timeouts: asking who called it, or fixing the count and the rule.
   const [timeoutOpen, setTimeoutOpen] = useState<"who" | "edit" | null>(null);
   // Which side our bench is on (Plays). Kept here too so it can be set before tip-off.
@@ -877,7 +886,11 @@ export default function BasketballCourtDisplay({ framed = false }: { /** Already
   // Minutes vs. target: an even share of the game among available players,
   // nudged by season minutes; "owed" = behind where they should be by now.
   const periodCount = periodsOf(view.settings);
-  const gameSec = view.settings.halfMinutes * 60 * periodCount;
+  const gameSec = gameLength(view.settings) * 60;
+  const otNext = overtimeIsNext(view);
+  const inOvertime = view.half > periodCount;
+  const short = view.phase === "final" ? 0 : openSpots(view);
+  const benchByOwed = (ids: string[]) => [...ids].sort((a, b) => owed(b) - owed(a) || nameOf(a).localeCompare(nameOf(b)));
   const elapsedSec =
     view.phase === "pregame" ? 0
     : view.phase === "final" ? gameSec
@@ -913,7 +926,7 @@ export default function BasketballCourtDisplay({ framed = false }: { /** Already
     .sort((a, b) => owed(b.id) - owed(a.id) || a.name.localeCompare(b.name));
   const outPlayers = view.players.filter((p) => view.outIds.includes(p.id));
   const fewest = minutes.length ? Math.min(...minutes.filter((p) => !view.outIds.includes(p.id)).map((p) => view.playedSec[p.id] ?? 0)) : 0;
-  const halfLabel = view.phase === "halftime" ? "Halftime" : view.phase === "final" ? "Final" : periodCount === 4 ? `Q${view.half}` : view.half === 1 ? "1st half" : "2nd half";
+  const halfLabel = otNext ? `${overtimeName(view.half + 1, periodCount)} next` : view.phase === "halftime" ? "Halftime" : view.phase === "final" ? "Final" : periodName(view.half, periodCount);
 
   const saveClock = () => {
     // "17:30", "17", or digits only like "1730" / "730".
@@ -933,7 +946,7 @@ export default function BasketballCourtDisplay({ framed = false }: { /** Already
       aria-label={way === 1 ? `Add ${stepName} to the clock` : `Take ${stepName} off the clock`}
       title={way === 1 ? "Add time to the clock (takes it off the players on the floor)" : "Run the clock down (counts as time played for the players on the floor)"}
       onClick={() => act((s, t) => nudgeClock(s, t, way * clockStep))}
-      disabled={view.phase === "final" || clockLocked}
+      disabled={clockLocked || (way === -1 && (view.phase === "final" || view.phase === "halftime"))}
     >
       {way === 1 ? "+" : "−"}{clockStep === 60 ? "1m" : `${clockStep}s`}
     </Button>
@@ -1178,7 +1191,7 @@ export default function BasketballCourtDisplay({ framed = false }: { /** Already
         {view.phase !== "final" && !flexIn && (hasFlex || canSetFlexMinutes(view)) && (
           <MoreTile icon={<Trophy className={icon} />} title="Flex & closing five" text="Who finishes the game" onClick={() => setFlexOpen(true)} />
         )}
-        {view.phase !== "final" && <MoreTile icon={<Scale className={icon} />} title="Rebalance" text="Even out the rest of the game" onClick={() => setRebalanceOpen(true)} />}
+        {view.phase !== "final" && !inOvertime && !otNext && <MoreTile icon={<Scale className={icon} />} title="Rebalance" text="Even out the rest of the game" onClick={() => setRebalanceOpen(true)} />}
         <MoreTile icon={<Hand className={icon} />} title="Timeouts" text={timeoutRule ? `${timeoutRule.count} per ${timeoutRule.per} for each team` : "Set how many each team gets"} onClick={() => setTimeoutOpen("edit")} />
         <MoreTile icon={alertsOn ? <Bell className={icon} /> : <BellOff className={icon} />} title="Sub alerts" text="Chime when it's time to sub" state={alertsOn} onClick={() => (alertsOn ? setAlertsOn(false) : void enableAlerts())} />
         <MoreTile icon={dark ? <Moon className={icon} /> : <Sun className={icon} />} title="Dark mode" text="On this device" state={dark} onClick={() => setDark(!dark)} />
@@ -1267,7 +1280,7 @@ export default function BasketballCourtDisplay({ framed = false }: { /** Already
                       title={view.phase === "pregame" && needsLineup ? "Set this game's lineup first" : undefined}
                       className="h-11 flex-1 gap-1.5 bg-white px-4 text-base font-bold text-black hover:bg-white/90"
                     >
-                      <Play className="h-5 w-5" /> {view.phase === "pregame" ? "Start game" : view.phase === "halftime" ? (periodCount === 4 ? `Start Q${view.half + 1}` : "Start 2nd half") : view.clockSec <= 0 ? (view.half >= periodCount ? "End game" : periodCount === 4 ? `End Q${view.half}` : "End half") : "Resume"}
+                      <Play className="h-5 w-5" /> {view.phase === "pregame" ? "Start game" : otNext ? "Start overtime" : view.phase === "halftime" ? (periodCount === 4 ? `Start Q${view.half + 1}` : "Start 2nd half") : view.clockSec <= 0 ? (inOvertime ? "End overtime" : view.half >= periodCount ? "End game" : periodCount === 4 ? `End Q${view.half}` : "End half") : "Resume"}
                     </Button>
                   )}
                   {view.phase === "live" && (
@@ -1345,6 +1358,47 @@ export default function BasketballCourtDisplay({ framed = false }: { /** Already
         </div>
       )}
 
+      {/* Fewer than five on court and someone could come in: the coach picks who. */}
+      {short > 0 && view.phase !== "pregame" && (
+        <div role="alert" className="flex shrink-0 flex-wrap items-center justify-between gap-x-3 gap-y-1 bg-red-600 px-3 py-2 text-white pad:px-5">
+          <span className="text-lg font-bold">Only {onIds.size} on court</span>
+          <Button className="bg-white font-bold text-black hover:bg-white/90" onClick={() => setAddOpen(true)}>Add a player</Button>
+        </div>
+      )}
+      {addOpen && short > 0 && (
+        <AddPlayerDialog
+          onCourt={onIds.size}
+          bench={benchByOwed(benchIds)}
+          nameOf={nameOf}
+          timeOf={(id) => fmt(view.playedSec[id] ?? 0)}
+          onPick={(id) => {
+            act((s, t) => addToCourt(s, t, id));
+            setAddOpen(false);
+          }}
+          onClose={() => setAddOpen(false)}
+        />
+      )}
+
+      {/* Final: overtime, or time that should go back on the clock. */}
+      {view.phase === "final" && !clockLocked && canWrite && (
+        <div className="flex shrink-0 flex-wrap items-center justify-between gap-x-3 gap-y-1 border-b bg-muted/60 px-3 py-2 pad:px-5">
+          <span>
+            {(view.score?.us ?? 0) === (view.score?.them ?? 0) ? <span className="font-bold">It's tied. </span> : null}
+            <span className="text-muted-foreground">Still time left? Tap + by the clock to put it back.</span>
+          </span>
+          <Button variant={(view.score?.us ?? 0) === (view.score?.them ?? 0) ? "default" : "outline"} onClick={() => setOvertimeOpen(true)}>Overtime</Button>
+        </div>
+      )}
+      {overtimeOpen && view.phase === "final" && (
+        <OvertimeDialog
+          onAdd={(minutes) => {
+            act((s) => addOvertime(s, minutes));
+            setOvertimeOpen(false);
+          }}
+          onClose={() => setOvertimeOpen(false)}
+        />
+      )}
+
       {/* Sub banner */}
       {view.phase !== "final" && (
         <div
@@ -1360,6 +1414,8 @@ export default function BasketballCourtDisplay({ framed = false }: { /** Already
                 <span className="mr-2 font-display text-xl font-bold uppercase pad:text-2xl">{flexNext ? "Closing five now" : "Sub now"}</span>
                 {subWhat()}
               </>
+) : otNext || inOvertime ? (
+              <span className="font-semibold">Overtime. You choose the subs.</span>
             ) : flexIn && flexPicked ? (
               <span className="font-semibold">Your closing five are in. No more planned subs.</span>
             ) : pickFlexSoon ? (
@@ -1379,7 +1435,7 @@ export default function BasketballCourtDisplay({ framed = false }: { /** Already
             ) : mine && toNext !== null ? (
               <span className="font-semibold">You're keeping these five on at {fmt(view.clockSec - toNext)}.</span>
             ) : view.phase === "halftime" ? (
-              <span className="font-semibold">{periodCount === 4 && view.half !== 2 ? `End of Q${view.half}.` : "Halftime."} Subs carry on {periodCount === 4 ? `in Q${view.half + 1}` : "in the 2nd half"}.</span>
+              <span className="font-semibold">{periodCount === 4 && view.half !== 2 ? `End of Q${view.half}.` : "Halftime."} Subs carry on {periodCount === 4 ? `in Q${view.half + 1}` : "in the 2nd half"}. <span className="font-normal text-muted-foreground">Still time left? Tap + by the clock.</span></span>
             ) : (
               <span className="text-muted-foreground">No more planned subs this half.</span>
             )}
@@ -1395,6 +1451,7 @@ export default function BasketballCourtDisplay({ framed = false }: { /** Already
                 <Button variant="outline" onClick={subMade} className="gap-1"><ChevronsRight className="h-4 w-4" /> Sub now</Button>
               )
             )}
+            {otNext && !clockLocked && <Button variant="outline" onClick={() => act(cancelOvertime)}>No overtime</Button>}
             {view.phase !== "pregame" && (
               <Button
                 variant="outline"
@@ -1404,7 +1461,7 @@ export default function BasketballCourtDisplay({ framed = false }: { /** Already
                 Manual sub
               </Button>
             )}
-            {hasFlex && !flexIn && (!due || flexNext) && view.half + (view.phase === "halftime" ? 1 : 0) >= periodCount && (
+            {hasFlex && !inOvertime && !otNext && !flexIn && (!due || flexNext) && view.half + (view.phase === "halftime" ? 1 : 0) >= periodCount && (
               <Button variant={pickFlexSoon || (flex && !flexPicked) ? "default" : "outline"} onClick={() => setFlexOpen(true)} className={`gap-1 ${flexNext || pickFlexSoon ? "" : "hidden sm:inline-flex"}`}>
                 {flexPicked ? <Check className="h-4 w-4" /> : null} {due ? "Change" : "Closing five"}
               </Button>
@@ -1426,13 +1483,13 @@ export default function BasketballCourtDisplay({ framed = false }: { /** Already
         return (
           <div className="flex shrink-0 flex-wrap items-center justify-between gap-x-3 gap-y-1 border-b bg-amber-50 px-3 py-1.5 text-amber-950 pad:px-5 dark:bg-amber-950/40 dark:text-amber-100">
             <span className="font-semibold">Pairing rule: {problems.map((p) => p.text).join("; ")}.</span>
-            <Button size="sm" variant="outline" onClick={() => setRebalanceOpen(true)}>Rebalance rest of game</Button>
+            {!inOvertime && !otNext && <Button size="sm" variant="outline" onClick={() => setRebalanceOpen(true)}>Rebalance rest of game</Button>}
           </div>
         );
       })()}
 
       {/* After subs the plan didn't call for: offer to even out the rest of the game. */}
-      {view.offPlan && view.phase !== "final" && (
+      {view.offPlan && view.phase !== "final" && !inOvertime && !otNext && (
         <div className="flex shrink-0 flex-wrap items-center justify-between gap-x-3 gap-y-1 border-b bg-sky-50 px-3 py-1.5 text-sky-950 pad:px-5 dark:bg-sky-950/40 dark:text-sky-100">
           <span className="font-semibold">The lineup changed from the plan.</span>
           <div className="flex gap-2">
