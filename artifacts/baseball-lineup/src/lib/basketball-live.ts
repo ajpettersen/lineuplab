@@ -61,6 +61,8 @@ interface Lineup {
   homes?: Record<string, CourtSpot>;
   /** The coach traded spots on the floor: where these five play while they're the five on court. */
   spotsSet?: Record<string, CourtSpot> | null;
+  /** Who was out of the game, so Undo knows a player who was out from one who wasn't here yet. */
+  outIds?: string[];
 }
 
 export interface LiveState extends Lineup {
@@ -782,7 +784,7 @@ export function secondsToNextSub(s: LiveState): number | null {
 }
 
 function lineup(s: LiveState): Lineup {
-  return { queues: s.queues, starts: s.starts, subsMade: s.subsMade, groups: s.groups, script: s.script ?? null, offPlan: s.offPlan ?? false, nextFive: s.nextFive ?? null, homes: s.homes, spotsSet: s.spotsSet ?? null };
+  return { queues: s.queues, starts: s.starts, subsMade: s.subsMade, groups: s.groups, script: s.script ?? null, offPlan: s.offPlan ?? false, nextFive: s.nextFive ?? null, homes: s.homes, spotsSet: s.spotsSet ?? null, outIds: s.outIds };
 }
 
 function withUndo(s: LiveState, now: number, change: (s: LiveState) => LiveState): LiveState {
@@ -907,11 +909,24 @@ export function undoLast(s: LiveState, now: number): LiveState {
   const settled = settle(s, now);
   const previous = settled.undo[settled.undo.length - 1];
   const inQueues = new Set(previous.queues.flat());
+  // Players this takes back out of the game. Someone who was out before goes
+  // back to being out. Someone who'd only just been added (a late arrival) and
+  // hasn't done anything is forgotten, so they can be added again.
+  const leaving = settled.queues.flat().filter((id) => !inQueues.has(id));
+  const unused = (id: string) =>
+    !!previous.outIds && !previous.outIds.includes(id) && !(settled.playedSec[id] > 0) && !settled.fouls?.[id];
+  const forgotten = new Set(leaving.filter(unused));
+  const without = <T>(byId: Record<string, T>) => Object.fromEntries(Object.entries(byId).filter(([id]) => !forgotten.has(id)));
+  const nextFive = settled.nextFive ?? previous.nextFive ?? null;
   return {
     ...settled,
     ...previous,
-    nextFive: settled.nextFive ?? previous.nextFive ?? null,
-    outIds: settled.outIds.filter((id) => !inQueues.has(id)),
+    players: settled.players.filter((p) => !forgotten.has(p.id)),
+    playedSec: without(settled.playedSec),
+    ...(settled.stints ? { stints: without(settled.stints) } : {}),
+    flexIds: settled.flexIds?.filter((id) => !forgotten.has(id)) ?? settled.flexIds,
+    nextFive: nextFive?.ids.some((id) => forgotten.has(id)) ? null : nextFive,
+    outIds: [...new Set([...settled.outIds, ...leaving])].filter((id) => !inQueues.has(id) && !forgotten.has(id)),
     undo: settled.undo.slice(0, -1),
   };
 }

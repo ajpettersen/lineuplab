@@ -23,6 +23,7 @@
     "test:short-names": "node test/short-names.test.ts",
     "test:basketball-sub-board": "node test/basketball-sub-board.test.ts",
     "test:basketball-manual-sub": "node test/basketball-manual-sub.test.ts",
+    "test:basketball-undo": "node ./test/basketball-undo.test.ts",
     "test:basketball-plays": "node ./test/basketball-plays.test.ts"
   },
   "devDependencies": {
