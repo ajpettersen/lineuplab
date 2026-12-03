@@ -133,9 +133,10 @@ export const MAX_SUB_SIZE = 5;
 export function groupsFor(settings: Pick<BasketballSettings, "groupLayout" | "guardSpots" | "frontSpots">): PositionGroup[] {
   const layout = GROUP_LAYOUTS[settings.groupLayout ?? "guards-front"] ?? GROUP_LAYOUTS["guards-front"];
   if (layout.id !== "guards-front") return layout.groups;
-  const g = Math.max(0, Math.floor(settings.guardSpots));
-  const f = Math.max(0, Math.floor(settings.frontSpots));
-  const spots = Array.from({ length: g + f }, (_, i) => Math.min(5, i + 1) as CourtSpot);
+  // Never more than five on court, even if an older Bench Sheet was saved that way.
+  const g = Math.min(5, Math.max(0, Math.floor(settings.guardSpots)));
+  const f = Math.min(5 - g, Math.max(0, Math.floor(settings.frontSpots)));
+  const spots = Array.from({ length: g + f }, (_, i) => (i + 1) as CourtSpot);
   return [
     { ...layout.groups[0], spots: spots.slice(0, g) },
     { ...layout.groups[1], spots: spots.slice(g) },

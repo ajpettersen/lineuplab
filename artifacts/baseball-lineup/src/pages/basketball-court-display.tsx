@@ -17,6 +17,7 @@ import { BASKETBALL_SEASON_KEY, fetchBasketballSeason, normalizeSeason } from "@
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { minuteTargets, paceOf, seasonBeforeGame } from "@/lib/basketball-targets";
 import { useLiveSync } from "@/lib/use-live-sync";
+import { clearPendingStats, hasPendingStats, queueStats, sendPendingStats } from "@/lib/basketball-stats-outbox";
 import { describeChange } from "@/lib/basketball-live-sync";
 import { useTeamContext } from "@/hooks/use-team-context";
 import { usePermission } from "@/hooks/use-permission";
@@ -161,28 +162,27 @@ const SPOT_XY: Record<CourtSpot, [number, number]> = {
 };
 const HEADS_UP_SEC = 30;
 const SYNC_EVERY_MS = 30_000;
+const RETRY_STATS_MS = 10_000;
 const BASE = import.meta.env.BASE_URL.replace(/\/$/, "");
 
 /**
- * Save this game's starters and playing time for the season stats. Best
- * effort: if the gym's connection drops, the next sync carries the totals.
+ * Save this game's starters and playing time for the season stats. They're
+ * kept on this device until the server has them (lib/basketball-stats-outbox.ts).
  */
 function syncGameStats(gameId: number, s: LiveState) {
   if (s.phase === "pregame" || !s.starterIds) return;
   const playedSec = Object.fromEntries(
     Object.entries(s.playedSec).filter(([id]) => /^\d+$/.test(id)).map(([id, sec]) => [id, Math.round(sec)]),
   );
-  void fetch(`${BASE}/api/basketball-games/${gameId}/stats`, {
-    method: "PUT",
-    headers: { "Content-Type": "application/json" },
-    keepalive: true,
-    body: JSON.stringify({
-      starterIds: s.starterIds.filter((id) => /^\d+$/.test(id)).map(Number),
-      playedSec,
-      // Lineup changes and scoring, for plus/minus by lineup (Statistics → Lineups).
-      log: [...(s.lineupLog ?? []).map((l) => ({ kind: "lineup", ...l })), ...(s.scoreLog ?? []).map((e) => ({ kind: "score", ...e }))].slice(-2000),
-    }),
-  }).catch(() => undefined);
+  void queueStats(gameId, {
+    starterIds: s.starterIds.filter((id) => /^\d+$/.test(id)).map(Number),
+    playedSec,
+    // Lineup changes and scoring, for plus/minus by lineup (Statistics → Lineups).
+    log: [
+      ...(s.lineupLog ?? []).map((l) => ({ kind: "lineup" as const, ...l, on: l.on.slice(0, 5) })),
+      ...(s.scoreLog ?? []).map((e) => ({ kind: "score" as const, ...e, on: e.on.slice(0, 5) })),
+    ].slice(-2000),
+  });
 }
 
 /** Preview of a rebalanced rest of game: the shifts, where minutes end up, and any rule it couldn't meet. */
@@ -647,7 +647,8 @@ export default function BasketballCourtDisplay({ framed = false }: { /** Already
       setStateRaw(next);
       saveState(gameId, next);
       if (next) {
-        syncGameStats(gameId, next);
+        // View-only coaches follow along; a game already waiting here was recorded by someone who can save.
+        if (canWrite || hasPendingStats(gameId)) syncGameStats(gameId, next);
         // Starting the clock here makes this the clock device.
         const startedClock = !!prev && prev.runningSince === null && next.runningSince !== null;
         sync.push(next, describeChange(prev, next, namesRef.current, game?.opponent ?? "them"), { takeClock: startedClock || !prev });
@@ -675,13 +676,22 @@ export default function BasketballCourtDisplay({ framed = false }: { /** Already
     if (!state?.runningSince) return;
     const tick = setInterval(() => setNow(Date.now()), 500);
     const persist = setInterval(() => saveState(gameId, settle(state, Date.now())), 5000);
-    const sync = setInterval(() => syncGameStats(gameId, settle(state, Date.now())), SYNC_EVERY_MS);
+    const sync = setInterval(() => {
+      if (canWrite || hasPendingStats(gameId)) syncGameStats(gameId, settle(state, Date.now()));
+    }, SYNC_EVERY_MS);
     return () => {
       clearInterval(tick);
       clearInterval(persist);
       clearInterval(sync);
     };
-  }, [state, gameId]);
+  }, [state, gameId, canWrite]);
+  // Keep trying to send totals that didn't go through, even with the clock stopped.
+  useEffect(() => {
+    const retry = setInterval(() => {
+      if (hasPendingStats(gameId)) void sendPendingStats(gameId).catch(() => undefined);
+    }, RETRY_STATS_MS);
+    return () => clearInterval(retry);
+  }, [gameId]);
   // When the clock hits zero (halftime / final), store the settled state.
   useEffect(() => {
     // Only the clock device records the end of a period (the other follows it).
@@ -1113,6 +1123,7 @@ export default function BasketballCourtDisplay({ framed = false }: { /** Already
   const resetGame = async () => {
     if (!(await confirm({ title: "Reset this game?", description: "The clock, subs and playing time go back to the start, using the Bench Sheet's current setup.", confirmText: "Reset game", variant: "destructive" }))) return;
     setState(null);
+    clearPendingStats(gameId);
     void sync.clear();
     setSelected(null);
     void fetch(`${BASE}/api/basketball-games/${gameId}/stats`, { method: "DELETE" }).catch(() => undefined);

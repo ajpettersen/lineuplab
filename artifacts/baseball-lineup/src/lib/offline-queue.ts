@@ -32,6 +32,8 @@ let cachedCount = 0;
 const PENDING_KEY_PATTERNS: RegExp[] = [
   /^fd-pending-save-v1:\d+$/,
   /^fd-pending-game-patch-v1:\d+$/,
+  // Basketball court display totals (lib/basketball-stats-outbox.ts).
+  /^lineuplab:basketball-stats-pending:\d+$/,
 ];
 
 /** True if this localStorage key represents an unsynced offline write. */

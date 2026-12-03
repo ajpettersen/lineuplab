@@ -6,6 +6,7 @@ import {
   OFFLINE_WRITE_STUCK_EVENT,
 } from "@/lib/offline-drain";
 import { OFFLINE_RESUME_COMPLETE_EVENT } from "@/lib/prefetch-offline";
+import { sendAllPendingStats } from "@/lib/basketball-stats-outbox";
 import { useToast } from "@/hooks/use-toast";
 
 /**
@@ -74,6 +75,9 @@ export function OnlineResumer() {
       if (inFlightRef.current) return;
       inFlightRef.current = true;
       try {
+        // Basketball minutes and plus/minus go first, so a final score logged
+        // offline doesn't reach the server ahead of them.
+        await sendAllPendingStats();
         await qc.resumePausedMutations();
         // Drain pending localStorage writes BEFORE invalidating —
         // see step 2 in the docblock above for the race-condition
@@ -101,6 +105,9 @@ export function OnlineResumer() {
     // been populated. Doing it here would race the rehydrate and
     // silently no-op until the next `online` event.)
     if (typeof navigator !== "undefined" && navigator.onLine) {
+      void sendAllPendingStats().then((sent) => {
+        if (sent) void qc.invalidateQueries({ predicate: (q) => String(q.queryKey[0]).startsWith("basketball-") });
+      });
       void drainOfflineWrites().then(() => {
         bumpOfflineQueueCount();
         // Signal the offline prefetcher that the boot drain is done, so
