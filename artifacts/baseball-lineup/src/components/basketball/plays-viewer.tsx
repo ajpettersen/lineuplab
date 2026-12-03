@@ -84,7 +84,7 @@ export function PlaysViewer({
   const steps = play ? stepCount(play.data) : 1;
   const hasSteps = !!play && play.data.actions.length > 0;
   const timeline = useMemo(() => (play ? playTimeline(play.data) : []), [play]);
-  const stepMs = slow ? 3600 : 1800;
+  const stepMs = slow ? 3600 : 1500;
 
   // Run the animation: advance t every frame; at the end of a step, rest there,
   // or go straight into the next step when playing the whole play.
