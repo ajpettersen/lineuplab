@@ -14,4 +14,4 @@ export function useMedia(query: string): boolean {
 }
 
 /** The same test as the `pad:` variant in index.css. */
-export const PAD = "(min-width: 700px) and (min-height: 600px)";
+export const PAD = "(min-width: 700px) and (min-height: 580px)";
