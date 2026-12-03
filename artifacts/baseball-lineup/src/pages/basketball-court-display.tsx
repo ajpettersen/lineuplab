@@ -923,7 +923,7 @@ export default function BasketballCourtDisplay({ framed = false }: { /** Already
       {way === 1 ? "+" : "−"}{clockStep === 60 ? "1m" : `${clockStep}s`}
     </Button>
   );
-  const stepPicker = (board: boolean) => (
+  const stepPicker = (board: boolean, height = "h-8") => (
     <div className={`flex overflow-hidden rounded-md border text-sm font-bold ${board ? "border-white/25" : ""}`} role="radiogroup" aria-label="Clock button step">
       {([1, 10, 60] as const).map((step) => (
         <button
@@ -933,7 +933,7 @@ export default function BasketballCourtDisplay({ framed = false }: { /** Already
           aria-checked={clockStep === step}
           onClick={() => setClockStep(step)}
           className={board
-            ? `h-8 w-11 ${clockStep === step ? "bg-white text-black" : "text-white/80 hover:bg-white/20"}`
+            ? `${height} w-11 ${clockStep === step ? "bg-white text-black" : "text-white/80 hover:bg-white/20"}`
             : `h-10 px-3 ${clockStep === step ? "bg-primary text-primary-foreground" : "hover:bg-muted"}`}
         >
           {step === 60 ? "1m" : `${step}s`}
@@ -1156,7 +1156,7 @@ export default function BasketballCourtDisplay({ framed = false }: { /** Already
           <div className="flex flex-col items-center gap-1.5 pad:gap-2 low:gap-1">
             <div className="flex items-center gap-3">
               <span className="whitespace-nowrap text-xs font-bold uppercase tracking-widest text-white/70 pad:text-sm">{halfLabel}</span>
-              {/* How far − and + move the clock. Phones: on the More page. */}
+              {/* How far − and + move the clock. Phones: the row under the scores. */}
               <span className="hidden pad:block">{stepPicker(true)}</span>
             </div>
             <div className="flex items-center gap-2">
@@ -1231,6 +1231,12 @@ export default function BasketballCourtDisplay({ framed = false }: { /** Already
             </div>
           </div>
           {scoreSide("them")}
+        </div>
+        {/* Phones and small windows: the clock's − and + get a row of their own. */}
+        <div className="mt-2 flex items-center justify-center gap-2 pad:hidden">
+          {nudge(-1, `h-10 flex-1 ${onBoard}`)}
+          {stepPicker(true, "h-10")}
+          {nudge(1, `h-10 flex-1 ${onBoard}`)}
         </div>
       </header>
 
@@ -1502,7 +1508,7 @@ export default function BasketballCourtDisplay({ framed = false }: { /** Already
       >
         {/* Court: as big as the space allows, keeping its shape. */}
         <section className="pad:flex pad:min-h-0 pad:items-center pad:justify-center pad:[container-type:size]" aria-label="On court">
-          <div className="mx-auto aspect-[500/470] w-full max-w-[min(100%,max(36dvh,15rem))] pad:mx-0 pad:w-[min(100cqw,calc(100cqh*500/470))] pad:max-w-none">
+          <div className="mx-auto aspect-[500/470] w-full max-w-[min(100%,max(30dvh,15rem))] pad:mx-0 pad:w-[min(100cqw,calc(100cqh*500/470))] pad:max-w-none">
             <HalfCourt spots={spots} nameOf={nameOf} selected={selected} foulCount={(id) => foulsOf(view, id)} minutesOf={(id) => fmt(view.playedSec[id] ?? 0)} onTap={tapPlayer} />
           </div>
         </section>
