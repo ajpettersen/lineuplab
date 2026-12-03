@@ -70,7 +70,7 @@
   --font-mono: var(--app-font-mono);
   --font-display: "Oswald", system-ui, sans-serif;
 
-  --color-broadcast-gold: #fbbf24;
+  --color-broadcast-gold: var(--highlight, #fbbf24); /* basketball teams: the team's highlight (lib/team-theme.ts) */
   --color-broadcast-navy: #0f172a;
   --color-broadcast-navy-deep: #050d1a;
   --color-broadcast-navy-border: #1a2a42;
@@ -276,9 +276,10 @@
   --muted: 220 28% 18%;
   --muted-foreground: 215 20% 72%;
   --primary: var(--court-primary) !important;
-  --primary-foreground: 222 45% 10%;
+  --primary-foreground: 222 45% 10% !important;
   --ring: var(--court-primary) !important;
   --accent: 220 30% 24% !important;
+  --accent-foreground: 210 20% 90% !important;
   --play-line: #f8fafc;
   --play-hot: #fbbf24;
   --play-pen: #f87171;

@@ -18,6 +18,7 @@ import { Slider } from "@/components/ui/slider";
 import { useToast } from "@/hooks/use-toast";
 import { Loader2, Save, Palette, RotateCcw, Check } from "lucide-react";
 import { usePermission } from "@/hooks/use-permission";
+import { teamTheme } from "@/lib/team-theme";
 import { withSync } from "@/lib/sync-envelope";
 import { isVersionConflict } from "@/lib/conflict-registry";
 
@@ -35,6 +36,10 @@ const PRIMARY_PRESETS: Swatch[] = [
   { label: "Carolina blue", value: "200 80% 45%" },
   { label: "Charcoal", value: "220 15% 22%" },
   { label: "Plum", value: "280 50% 30%" },
+  { label: "Black", value: "0 0% 8%" },
+  { label: "Blue", value: "217 91% 45%" },
+  { label: "Red", value: "0 75% 42%" },
+  { label: "Purple", value: "265 60% 40%" },
 ];
 
 const SECONDARY_PRESETS: Swatch[] = [
@@ -46,6 +51,10 @@ const SECONDARY_PRESETS: Swatch[] = [
   { label: "Teal", value: "175 70% 40%" },
   { label: "Lavender", value: "265 60% 65%" },
   { label: "Silver", value: "220 10% 70%" },
+  { label: "Black", value: "0 0% 8%" },
+  { label: "White", value: "0 0% 100%" },
+  { label: "Blue", value: "217 91% 45%" },
+  { label: "Navy", value: "220 85% 18%" },
 ];
 
 // HSL string is stored as "H S% L%" (matches the CSS-var convention used
@@ -81,7 +90,7 @@ function SwatchGrid({
   testIdPrefix: string;
 }) {
   return (
-    <div className="grid grid-cols-4 sm:grid-cols-8 gap-2">
+    <div className="grid grid-cols-4 sm:grid-cols-6 gap-2">
       {presets.map((s) => {
         const active = eqHsl(selected, s.value);
         return (
@@ -101,7 +110,7 @@ function SwatchGrid({
             aria-label={s.label}
           >
             {active && (
-              <Check className="h-4 w-4 absolute inset-0 m-auto text-white drop-shadow" />
+              <Check className={`h-4 w-4 absolute inset-0 m-auto drop-shadow ${(parseHsl(s.value).l) > 85 ? "text-black" : "text-white"}`} />
             )}
           </button>
         );
@@ -292,6 +301,9 @@ export function TeamColorsCard() {
     setSecondary(data.secondaryColor ?? APP_DEFAULT_SECONDARY);
   }, [data?.primaryColor, data?.secondaryColor, data]);
 
+  const basketball = data?.sport === "basketball";
+  const theme = teamTheme(primary, secondary);
+
   const dirty =
     primary !== (data?.primaryColor ?? APP_DEFAULT_PRIMARY) ||
     secondary !== (data?.secondaryColor ?? APP_DEFAULT_SECONDARY);
@@ -342,6 +354,7 @@ export function TeamColorsCard() {
           Use the quick swatches below for common picks, or grab any color from
           the wheel. Changes apply across the header, buttons, badges, and
           accents the moment you save.
+          {basketball && " The Court Display's scoreboard uses them too. A color that would be hard to read is lightened or darkened a little."}
         </CardDescription>
       </CardHeader>
       <CardContent className="space-y-8">
@@ -395,18 +408,31 @@ export function TeamColorsCard() {
           <div className="text-xs font-medium text-muted-foreground mb-2">
             Preview
           </div>
+          {basketball && (
+            <div className="mb-3 overflow-hidden rounded-md text-white" data-testid="team-colors-scoreboard">
+              <div className="flex items-center justify-between border-b-2 px-3 py-2" style={{ background: theme["--brand"], borderColor: `hsl(${theme["--accent"]})` }}>
+                <span className="font-display font-bold uppercase">{data?.teamShortName || data?.teamName || "Our team"}</span>
+                <span className="text-xs font-bold uppercase tracking-wider" style={{ color: `hsl(${theme["--accent"]})` }}>Lineup Lab</span>
+              </div>
+              <div className="flex items-center justify-center gap-6 border-b-4 px-3 py-3 font-display font-bold" style={{ background: theme["--board"], borderColor: theme["--board-stripe"] }}>
+                <span className="text-4xl">24</span>
+                <span className="text-2xl tabular-nums" style={{ color: theme["--board-highlight"] }}>12:34</span>
+                <span className="text-4xl">21</span>
+              </div>
+            </div>
+          )}
           <div className="flex items-center gap-2 flex-wrap">
             <span
               className="px-3 py-1.5 rounded-md text-sm font-medium text-white"
-              style={{ backgroundColor: `hsl(${primary})` }}
+              style={basketball ? { backgroundColor: `hsl(${theme["--primary"]})`, color: `hsl(${theme["--primary-foreground"]})` } : { backgroundColor: `hsl(${primary})` }}
             >
               Primary button
             </span>
             <span
               className="px-3 py-1.5 rounded-md text-sm font-medium"
               style={{
-                backgroundColor: `hsl(${secondary})`,
-                color: "hsl(220 85% 18%)",
+                backgroundColor: `hsl(${basketball ? theme["--accent"] : secondary})`,
+                color: basketball ? `hsl(${theme["--accent-foreground"]})` : "hsl(220 85% 18%)",
               }}
             >
               Accent badge

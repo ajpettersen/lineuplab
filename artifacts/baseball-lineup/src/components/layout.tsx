@@ -495,7 +495,7 @@ export function Layout({ children }: { children: React.ReactNode }) {
             </SheetDescription>
             <div className="flex min-h-16 items-center border-b-2 border-accent/80 px-4 py-3 gap-3">
               <div className="flex h-9 w-9 shrink-0 items-center justify-center rounded-full bg-accent shadow-[0_0_0_2px_rgba(0,0,0,0.15)]">
-                <Shield className="h-5 w-5 text-primary" />
+                <Shield className="h-5 w-5 text-[var(--highlight-ink,hsl(var(--primary)))]" />
               </div>
               <div className="flex min-w-0 flex-col leading-tight">
                 <span
@@ -610,7 +610,7 @@ export function Layout({ children }: { children: React.ReactNode }) {
             brand block on the left, no size jumps at breakpoints. */}
         <div className="flex items-center gap-2.5 md:gap-3 flex-1 min-w-0 md:flex-none md:shrink-0">
           <div className="flex h-9 w-9 md:h-10 md:w-10 items-center justify-center rounded-full bg-accent shadow-[0_0_0_2px_rgba(0,0,0,0.18)] shrink-0">
-            <Shield className="h-[18px] w-[18px] md:h-5 md:w-5 text-primary" />
+            <Shield className="h-[18px] w-[18px] md:h-5 md:w-5 text-[var(--highlight-ink,hsl(var(--primary)))]" />
           </div>
           <div className="flex flex-col leading-tight min-w-0">
             <h1
