@@ -97,6 +97,8 @@ import {
   nudgeClock,
   setClock,
   withLatestLineup,
+  newLineupOffer,
+  startedWithoutPlay,
   settle,
   skipSub,
   startClock,
@@ -583,7 +585,7 @@ export default function BasketballCourtDisplay({ framed = false }: { /** Already
     select: normalizeLineup,
     staleTime: 0, // it may have just been changed on another device
     // Left open before the game, keep up with Set Lineup.
-    refetchInterval: !saved || saved.phase === "pregame" ? 15_000 : false,
+    refetchInterval: !saved || saved.phase === "pregame" || startedWithoutPlay(saved) ? 15_000 : false,
   });
   const isLoading = setupLoading || lineupLoading;
 
@@ -684,6 +686,7 @@ export default function BasketballCourtDisplay({ framed = false }: { /** Already
     return { ...startState(gameRotationInput(setup, gameLineup)), ...(benchLocal ? { benchSide: benchLocal } : {}) };
   }, [setup, gameLineup, benchLocal]);
   const state = useMemo(() => withLatestLineup(saved, pregame), [saved, pregame]);
+  const newLineup = useMemo(() => newLineupOffer(saved, pregame), [saved, pregame]);
   const base = state ?? pregame;
   const view = base ? settle(base, now) : null;
 
@@ -1370,6 +1373,14 @@ export default function BasketballCourtDisplay({ framed = false }: { /** Already
         <div className="flex shrink-0 flex-wrap items-center justify-between gap-3 bg-amber-100 px-3 py-3 text-amber-950 pad:px-5 dark:bg-amber-900/40 dark:text-amber-100">
           <span className="font-semibold">Set this game's lineup first: who's here and how many sub at a time.</span>
           <Link href={`/games/${gameId}`}><Button size="sm">Set Lineup</Button></Link>
+        </div>
+      )}
+
+      {/* Start was tapped but nothing was played, and Set Lineup is different now. */}
+      {newLineup && canWrite && (
+        <div role="alert" className="flex shrink-0 flex-wrap items-center justify-between gap-x-3 gap-y-2 bg-amber-100 px-3 py-2 text-amber-950 pad:px-5 dark:bg-amber-900/40 dark:text-amber-100">
+          <span className="font-semibold">Set Lineup is different from this game.</span>
+          <Button onClick={() => { setState(newLineup); setSelected(null); }}>Use the new lineup</Button>
         </div>
       )}
 

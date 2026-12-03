@@ -349,6 +349,30 @@ export function withLatestLineup(saved: LiveState | null, latest: LiveState | nu
   };
 }
 
+/** A few seconds on the clock is a tap on Start, not a game. */
+const NO_PLAY_SEC = 5;
+
+/** Started, but stopped with the first period's clock (about) full and nobody having really played. */
+export function startedWithoutPlay(s: LiveState): boolean {
+  return (
+    s.phase === "live" && s.half === 1 && s.runningSince === null &&
+    elapsedGameSec(s) <= NO_PLAY_SEC && Object.values(s.playedSec).every((sec) => sec <= NO_PLAY_SEC)
+  );
+}
+
+/**
+ * The game was started with no real play and Set Lineup is different now.
+ * It could be a real game paused right after tip-off, so the coach is asked.
+ * Returns the game back before tip-off with the new lineup, or null.
+ */
+export function newLineupOffer(saved: LiveState | null, latest: LiveState | null): LiveState | null {
+  if (!saved || !latest || !startedWithoutPlay(saved)) return null;
+  const plan = (s: LiveState) => JSON.stringify([s.queues, s.script ?? null, s.settings.subSize, s.settings.shiftMinutes, s.settings.halfMinutes]);
+  // Games saved before `from` existed: compare the lineups themselves.
+  if (saved.from ? saved.from === latest.from : plan(saved) === plan(latest)) return null;
+  return withLatestLineup({ ...saved, from: undefined, phase: "pregame", clockSec: saved.settings.halfMinutes * 60 }, latest);
+}
+
 export function startState(input: RotationInput): LiveState {
   const start = startingQueues(input);
   const { present } = start;

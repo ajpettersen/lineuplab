@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import { DEFAULT_BASKETBALL_SETTINGS, type BasketballPlayer } from "../src/lib/basketball-rotation.ts";
 import {
-  addFoul, addOppFoul, addPoints, addTimeout, bench, onCourtIds, setClock, startClock, startState, swapPlayers, trackStints, withLatestLineup, type LiveState,
+  addFoul, addOppFoul, addPoints, addTimeout, bench, onCourtIds, setClock, newLineupOffer, settle, startClock, startState, stopClock, swapPlayers, trackStints, withLatestLineup, type LiveState,
 } from "../src/lib/basketball-live.ts";
 
 const players: BasketballPlayer[] = [
@@ -52,6 +52,26 @@ for (const g of [startClock(s, 0), startClock(old, 0)]) {
     assert.equal(withLatestLineup(started, after()), started);
   }
 }
+
+// Started by accident and stopped: the new lineup is offered, not switched to.
+const tapped = (secs: number, g: LiveState = s) => reload(stopClock(settle(startClock(setClock(g, 0, 1200), 0), secs * 1000), secs * 1000));
+const noFrom = (g: LiveState): LiveState => { const { from: _f, ...rest } = g; return rest; };
+for (const g of [tapped(0), tapped(3), noFrom(tapped(0)), noFrom(tapped(3)), reload(setClock(tapped(4), 0, 1200))]) {
+  assert.equal(withLatestLineup(g, after()), g);
+  const offer = newLineupOffer(g, after())!;
+  assert.deepEqual([offer.phase, offer.clockSec, onCourtIds(offer), offer.score], ["pregame", 1200, onCourtIds(after()), s.score]);
+  assert.deepEqual(Object.values(offer.playedSec).filter(Boolean), []);
+  assert.deepEqual(startClock(offer, 0).starterIds, onCourtIds(after()));
+  assert.equal(withLatestLineup(reload(offer), after())?.phase, "pregame");
+}
+// Not when Set Lineup is the same, the clock is running, or real time has been played.
+assert.equal(newLineupOffer(tapped(3), before()), null);
+assert.equal(newLineupOffer(noFrom(tapped(3)), before()), null);
+assert.equal(newLineupOffer(reload(startClock(s, 0)), after()), null);
+for (const g of [tapped(6), tapped(300), noFrom(tapped(300)), { ...tapped(0), half: 2 }, { ...tapped(0), phase: "halftime" as const }, { ...tapped(0), phase: "final" as const },
+  { ...tapped(0), playedSec: { ...tapped(0).playedSec, g1: 90 } }]) assert.equal(newLineupOffer(g, after()), null);
+assert.equal(newLineupOffer(s, after()), null, "before tip-off it just switches");
+assert.equal(newLineupOffer(tapped(0), null), null);
 
 // Nothing saved, or the lineup hasn't loaded (no signal): leave it be.
 assert.equal(withLatestLineup(null, after()), null);
