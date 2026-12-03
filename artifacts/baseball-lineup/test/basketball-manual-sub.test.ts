@@ -57,6 +57,22 @@ for (const [label, over] of [
   assert.equal(nextFiveIds(skipSub(setNextFive(s, MINE), 0)), null, "skipped with its sub");
 }
 
+// The coach's own pairing is kept, even a guard for a front player; the rest pair like for like.
+for (const over of [{}, { customShifts: [A, B, A, B, A, B, A, B] }]) {
+  const s = begin(over);
+  const five = ["g3", "g2", "f4", "f2", "f3"];
+  const chosen = [{ in: "g3", out: "f1" }, { in: "f4", out: "g1" }];
+  const sort = (p: { in: string; out: string }[]) => [...p].sort((a, b) => a.in.localeCompare(b.in));
+  assert.deepEqual(sort(nextSubPairs(setNextFive(s, five, chosen))), sort(chosen));
+  const place = (x: LiveState, id: string) => x.queues.flat().indexOf(id);
+  for (const after of [manualSub(s, 0, five, chosen), makeSub(setNextFive(s, five, chosen), 0)]) {
+    same(onCourtIds(after), five);
+    same(after.queues.flat(), everyone);
+    for (const p of chosen) assert.equal(place(after, p.in), place(s, p.out));
+  }
+  assert.equal(pairsForFive(s, five, [{ in: "g4", out: "g1" }]).length, 2, "a pairing that no longer fits is ignored");
+}
+
 // When a sub is already waiting, a manual sub is that sub.
 {
   const waiting = setClock(begin(), 0, 890);
