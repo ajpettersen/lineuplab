@@ -59,6 +59,8 @@ interface Lineup {
   nextFive?: NextFive | null;
   /** The coach's own fives: where each player plays. One queue, five at a time. */
   homes?: Record<string, CourtSpot>;
+  /** The coach traded spots on the floor: where these five play while they're the five on court. */
+  spotsSet?: Record<string, CourtSpot> | null;
 }
 
 export interface LiveState extends Lineup {
@@ -335,7 +337,7 @@ export function startState(input: RotationInput): LiveState {
     subsMade: 0,
     outIds: [],
     flexIds: input.flexIds?.length ? [...input.flexIds] : null,
-    ...(input.homes && !script ? { homes: { ...input.homes } } : {}),
+    ...(!script && (input.homes ?? input.starterSpots) ? { homes: { ...(input.homes ?? input.starterSpots) } } : {}),
     phase: "pregame",
     half: 1,
     clockSec: input.settings.halfMinutes * 60,
@@ -780,7 +782,7 @@ export function secondsToNextSub(s: LiveState): number | null {
 }
 
 function lineup(s: LiveState): Lineup {
-  return { queues: s.queues, starts: s.starts, subsMade: s.subsMade, groups: s.groups, script: s.script ?? null, offPlan: s.offPlan ?? false, nextFive: s.nextFive ?? null, ...(s.homes ? { homes: s.homes } : {}) };
+  return { queues: s.queues, starts: s.starts, subsMade: s.subsMade, groups: s.groups, script: s.script ?? null, offPlan: s.offPlan ?? false, nextFive: s.nextFive ?? null, homes: s.homes, spotsSet: s.spotsSet ?? null };
 }
 
 function withUndo(s: LiveState, now: number, change: (s: LiveState) => LiveState): LiveState {
@@ -914,11 +916,44 @@ export function undoLast(s: LiveState, now: number): LiveState {
   };
 }
 
+/** The spots the coach traded to, while those five are the ones on court. */
+export function spotsNow(s: LiveState): Record<string, CourtSpot> | null {
+  if (!s.spotsSet || s.script) return null;
+  const on = onCourtIds(s);
+  return on.length === Object.keys(s.spotsSet).length && on.every((id) => s.spotsSet![id]) ? s.spotsSet : null;
+}
+
+/**
+ * Move a player on court to another spot; whoever has it takes theirs. Only
+ * where they stand changes, not the sub order. `current` is the five as drawn.
+ */
+export function moveOnCourt(s: LiveState, now: number, current: { spot: CourtSpot | null; id: string }[], id: string, to: CourtSpot): LiveState {
+  const before = Object.fromEntries(current.flatMap((x) => (x.spot ? [[x.id, x.spot]] : []))) as Record<string, CourtSpot>;
+  const from = before[id];
+  if (!from || from === to) return s;
+  if (s.script) {
+    return withUndo(s, now, (x) => {
+      const queue = [...x.queues[0]];
+      // Short-handed there may be nobody at that spot to trade with.
+      if (to > Math.min(5, queue.length)) return x;
+      [queue[from - 1], queue[to - 1]] = [queue[to - 1], queue[from - 1]];
+      return { ...x, queues: [queue] };
+    });
+  }
+  const other = Object.keys(before).find((x) => before[x] === to);
+  const after = { ...before, [id]: to, ...(other ? { [other]: from } : {}) };
+  const moved = { [id]: to, ...(other ? { [other]: from } : {}) };
+  // Undo goes back to exactly the spots before, so those are set too.
+  return withUndo({ ...s, spotsSet: before }, now, (x) => ({ ...x, spotsSet: after, homes: { ...x.homes, ...moved } }));
+}
+
 /** The on-court players at the 1–5 spots, keeping spots from `previous` where they can. */
 export function courtSpots(s: LiveState, previous: Map<string, CourtSpot> | null = null): { spot: CourtSpot | null; id: string }[] {
   // The coach's plan says who plays where.
   if (s.script) return (s.queues[0] ?? []).slice(0, 5).map((id, k) => ({ spot: (k + 1) as CourtSpot, id }));
   const on = onCourt(s);
+  const set = spotsNow(s);
+  if (set) return Object.entries(set).map(([id, spot]) => ({ spot, id })).sort((a, b) => a.spot - b.spot);
   return stickySpots(s.groups.map((g, i) => ({ ids: on[i], spots: g.spots })), s.players, previous, s.homes ?? null);
 }
 
@@ -956,7 +991,7 @@ export function planRebalance(
   const planned = shiftSlots(s.settings).filter((x, i) => i >= first && !x.flex).map((x) => x.minutes * 60);
   const on = new Set(onCourtIds(s));
   // One queue (a plan or the coach's fives): go by the players' own groups.
-  const ownRoles = !!s.script || !!s.homes;
+  const ownRoles = !!s.script || (s.groups.length === 1 && s.groups[0].key === CUSTOM_GROUP.key);
   const groups = ownRoles ? groupsFor(s.settings) : s.groups;
   const available = s.players.filter((p) => !s.outIds.includes(p.id));
   const result = rebalance(
