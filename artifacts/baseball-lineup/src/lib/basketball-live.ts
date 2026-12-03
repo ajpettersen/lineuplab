@@ -957,6 +957,37 @@ export function courtSpots(s: LiveState, previous: Map<string, CourtSpot> | null
   return stickySpots(s.groups.map((g, i) => ({ ids: on[i], spots: g.spots })), s.players, previous, s.homes ?? null);
 }
 
+/**
+ * Everyone's time at the end if the game goes as planned from here: subs on
+ * time (a waiting one now), the next-sub pick and the closing five included.
+ * `openSec` is flex time with nobody picked yet, which isn't in anyone's total.
+ */
+export function projectMinutes(s: LiveState): { sec: Record<string, number>; openSec: number; flexAtSec: number | null } {
+  const sec = { ...s.playedSec };
+  const period = s.settings.halfMinutes * 60;
+  const slots = shiftSlots(s.settings);
+  const startOf = (i: number) => (slots[i].period - 1) * period + slots[i].startMin * 60;
+  const firstFlex = firstFlexShift(s);
+  const flexAtSec = firstFlex === null ? null : startOf(firstFlex);
+  let openSec = 0;
+  if (s.phase === "final") return { sec, openSec, flexAtSec };
+  const from = currentShift(s);
+  const elapsed = elapsedGameSec(s);
+  let x: LiveState = { ...s, runningSince: null, undo: [] };
+  for (let i = Math.max(0, from); i < slots.length; i++) {
+    const at = Math.max(elapsed, startOf(i));
+    x = { ...x, phase: "live", half: slots[i].period, clockSec: period * slots[i].period - at, undo: [] };
+    for (let made = -1; x.subsMade < i && made !== x.subsMade; ) {
+      made = x.subsMade;
+      x = makeSub(x, 0);
+    }
+    const left = startOf(i) + slots[i].minutes * 60 - at;
+    if (slots[i].flex && !flexDone(x)) openSec += left;
+    else for (const id of onCourtIds(x)) sec[id] = (sec[id] ?? 0) + left;
+  }
+  return { sec, openSec, flexAtSec };
+}
+
 // ── Rebalance rest of game ───────────────────────────────────────────────
 
 /** Shift index where a rebalanced plan starts, and seconds left in the current one. */
