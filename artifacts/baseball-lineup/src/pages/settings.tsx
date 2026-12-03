@@ -339,7 +339,9 @@ export default function Settings() {
       </div>
 
       <Tabs
-        value={tab}
+        // Basketball teams have no Constraints tab (those rules are baseball's),
+        // so an old link to it opens Rotation.
+        value={savedBasketball && tab === "constraints" ? "lineup" : tab}
         onValueChange={(v) => {
           setTab(v);
           // Mirror tab into the URL hash so deep links / back button

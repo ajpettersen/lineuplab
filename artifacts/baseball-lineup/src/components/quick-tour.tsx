@@ -198,9 +198,9 @@ export function QuickTour() {
       </div>
 
       <div className="flex items-center justify-center gap-2 py-3">
-        {STEPS.map((s, i) => (
+        {steps.map((s, i) => (
           <button
-            key={s.image}
+            key={s.title}
             type="button"
             onClick={() => go(i)}
             aria-label={`Go to step ${i + 1}: ${s.title}`}

@@ -159,7 +159,7 @@ export function EditGameDialog({
           </div>
           <div className="flex flex-col gap-1.5">
             <Label>Location</Label>
-            <Input value={location} onChange={(e) => setLocation(e.target.value)} placeholder="Field or address" />
+            <Input value={location} onChange={(e) => setLocation(e.target.value)} placeholder={isBasketball ? "Gym or address" : "Field or address"} />
           </div>
           <div className="flex flex-col gap-1.5">
             <Label>Game Type</Label>
@@ -185,13 +185,15 @@ export function EditGameDialog({
                 </button>
               ))}
             </div>
-            <p className="text-xs text-muted-foreground">
-              {gameType === "league"
-                ? "Lineup generator will rebalance plate appearances across the season."
-                : gameType === "tournament"
-                ? "Lineup generator will favor your strongest players and best bats first."
-                : "Lineup generator will use your default fairness setting."}
-            </p>
+            {!isBasketball && (
+              <p className="text-xs text-muted-foreground">
+                {gameType === "league"
+                  ? "Lineup generator will rebalance plate appearances across the season."
+                  : gameType === "tournament"
+                  ? "Lineup generator will favor your strongest players and best bats first."
+                  : "Lineup generator will use your default fairness setting."}
+              </p>
+            )}
           </div>
           {showStagePicker && (
             <div className="flex flex-col gap-1.5" data-testid="bracket-stage-picker">
@@ -217,12 +219,14 @@ export function EditGameDialog({
                 ))}
               </div>
               <p className="text-xs text-muted-foreground">
-                Switches the time-limit rules shown in the Field Display
-                (set up on the tournament page).
+                {isBasketball
+                  ? "Shown next to the game on the tournament page."
+                  : "Switches the time-limit rules shown in the Field Display (set up on the tournament page)."}
               </p>
             </div>
           )}
-          {showChampionship && (
+          {/* Championship Mode is part of the baseball Field Display. */}
+          {showChampionship && !isBasketball && (
             <div className="flex flex-col gap-1.5" data-testid="championship-toggle">
               <Label>Championship</Label>
               <button
