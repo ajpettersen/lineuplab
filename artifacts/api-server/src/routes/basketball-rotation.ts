@@ -15,6 +15,7 @@ import {
 } from "@workspace/db";
 import { assertPermission, gateWrites, getUserPermission } from "../lib/permissions";
 import { filterOwnedPlayerIds, getOwnedGame } from "../lib/ownership";
+import { keepStoredStats } from "../lib/basketballStats";
 import { basketballSeason } from "../lib/basketball-season";
 
 // Basketball bench sheet: per-team rotation setup on top of the team's roster.
@@ -69,8 +70,7 @@ const BodyZ = z.object({
     frontOrder: z.array(z.number().int().positive()).max(100).optional(),
   }),
 })
-  .refine((b) => b.shiftMinutes <= b.halfMinutes, { message: "Shift length can't be longer than a half." })
-  .refine((b) => b.guardSpots + b.frontSpots >= 1, { message: "There must be at least one spot on court." });
+  .refine((b) => b.shiftMinutes <= b.halfMinutes, { message: "Shift length can't be longer than a half." });
 
 async function rosterFor(userId: string) {
   return db
@@ -253,6 +253,20 @@ router.put("/basketball-rotation", async (req, res): Promise<void> => {
     return;
   }
   const body = parsed.data;
+  // Five on court. The two counts only matter (and only show) with Guards /
+  // Front; under another layout a bad pair goes back to the usual 2 and 3.
+  if (body.guardSpots + body.frontSpots !== 5) {
+    const [saved] = await db
+      .select({ groupLayout: basketballRotationSettingsTable.groupLayout })
+      .from(basketballRotationSettingsTable)
+      .where(eq(basketballRotationSettingsTable.userId, userId));
+    if (!saved || saved.groupLayout === "guards-front") {
+      res.status(400).json({ error: "Guard spots and front spots must add up to 5." });
+      return;
+    }
+    body.guardSpots = DEFAULTS.guardSpots;
+    body.frontSpots = DEFAULTS.frontSpots;
+  }
   // Only keep ids that are on this team's roster.
   const known = new Set((await rosterFor(userId)).map((p) => p.id));
   const keep = (ids: number[]) => [...new Set(ids.filter((id) => known.has(id)))];
@@ -304,6 +318,8 @@ const GameStatsZ = z.object({
   playedSec: z.record(z.string().regex(/^\d+$/), z.number().min(0).max(4 * 60 * 60)),
   /** Lineup changes and scoring, for plus/minus by lineup. */
   log: z.array(LogEventZ).max(2000).optional(),
+  /** Seconds since this was recorded (more than a moment when it's re-sent after a lost connection). */
+  ageSec: z.number().min(0).max(60 * 24 * 60 * 60).optional(),
 });
 
 function gameIdParam(raw: string | string[] | undefined): number | null {
@@ -311,16 +327,8 @@ function gameIdParam(raw: string | string[] | undefined): number | null {
   return Number.isInteger(id) && id > 0 ? id : null;
 }
 
-/** Total seconds in a playedSec map. */
-const totalSec = (played: Record<string, number> | null | undefined) =>
-  Object.values(played ?? {}).reduce((sum, sec) => sum + (Number(sec) || 0), 0);
-
-// The court display saves as it goes. Two guards keep a stray run from wiping
-// real numbers (it happened when an old game's court display was reopened
-// and its clock started again from zero):
-//   - once a game has its final score, its playing time is kept as it is;
-//   - a save that would cut the stored total by more than half is a new run
-//     starting over, not a correction, so it waits until it catches up.
+// The court display saves as it goes, and re-sends after a lost connection.
+// lib/basketballStats.ts decides when what's stored should be kept instead.
 router.put("/basketball-games/:gameId/stats", async (req, res): Promise<void> => {
   const userId = req.ownerUserId!;
   const gameId = gameIdParam(req.params.gameId);
@@ -334,16 +342,24 @@ router.put("/basketball-games/:gameId/stats", async (req, res): Promise<void> =>
     res.status(400).json({ error: parsed.error.issues[0]?.message ?? "Invalid game stats" });
     return;
   }
-  if (game.status === "completed") {
-    res.json({ ok: false, kept: "final" });
-    return;
-  }
   const [existing] = await db
-    .select({ playedSec: basketballGameStatsTable.playedSec })
+    .select({
+      starterIds: basketballGameStatsTable.starterIds,
+      playedSec: basketballGameStatsTable.playedSec,
+      updatedAt: basketballGameStatsTable.updatedAt,
+    })
     .from(basketballGameStatsTable)
     .where(and(eq(basketballGameStatsTable.gameId, gameId), eq(basketballGameStatsTable.userId, userId)));
-  if (existing && totalSec(parsed.data.playedSec) < totalSec(existing.playedSec) / 2) {
-    res.json({ ok: false, kept: "larger" });
+  const kept = keepStoredStats({
+    completed: game.status === "completed",
+    gameDate: game.gameDate,
+    stored: existing ?? null,
+    incoming: parsed.data,
+    ageSec: parsed.data.ageSec ?? null,
+    now: new Date(),
+  });
+  if (kept) {
+    res.json({ ok: false, kept });
     return;
   }
   const mentioned = [...new Set([...parsed.data.starterIds, ...Object.keys(parsed.data.playedSec).map(Number)])];
