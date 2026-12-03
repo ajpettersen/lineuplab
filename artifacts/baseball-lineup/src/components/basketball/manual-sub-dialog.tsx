@@ -36,7 +36,7 @@ function Tile({
       {...drag.listeners}
       onClick={onTap}
       aria-pressed={picked}
-      className={`flex min-h-14 w-full cursor-grab touch-manipulation select-none items-center gap-1.5 rounded-md border-2 px-2.5 py-1 text-left [-webkit-touch-callout:none] ${drag.isDragging ? "opacity-30" : ""} ${
+      className={`flex min-h-14 w-full cursor-grab touch-none select-none items-center gap-1.5 rounded-md border-2 px-2.5 py-1 text-left [-webkit-touch-callout:none] ${drag.isDragging ? "opacity-30" : ""} ${
         over || picked ? "border-primary ring-2 ring-primary" : tone === "in" ? "border-primary" : "border-border"
       } ${tone === "in" ? "bg-primary text-primary-foreground" : tone === "out" ? "border-dashed bg-muted/60" : "bg-background"}`}
     >
@@ -97,7 +97,7 @@ export function ManualSubDialog({
   const [board, setBoard] = useState(() => boardFrom(onCourt, saved ?? []));
   const [picked, setPicked] = useState<string | null>(null);
   const [dragging, setDragging] = useState<string | null>(null);
-  // Same feel as the court: touch needs a brief hold, so the list still scrolls.
+  // Same feel as the court: touch needs a brief hold.
   const sensors = useSensors(
     useSensor(MouseSensor, { activationConstraint: { distance: 5 } }),
     useSensor(TouchSensor, { activationConstraint: { delay: 150, tolerance: 8 } }),

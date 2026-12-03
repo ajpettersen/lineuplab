@@ -261,6 +261,26 @@
   --sidebar-ring: 145 63% 40%;
 }
 
+/* Court Display in dark mode (lib/use-court-dark.ts). The team color is set
+   inline on <html>, so these need !important to use its lighter version. */
+.court-dark {
+  color-scheme: dark;
+  --background: 222 40% 8%;
+  --card: 222 34% 12%;
+  --popover: 222 34% 12%;
+  --border: 220 24% 26%;
+  --input: 220 24% 30%;
+  --muted: 220 28% 18%;
+  --muted-foreground: 215 20% 72%;
+  --primary: var(--court-primary) !important;
+  --primary-foreground: 222 45% 10%;
+  --ring: var(--court-primary) !important;
+  --accent: 220 30% 24% !important;
+  --play-line: #f8fafc;
+  --play-hot: #fbbf24;
+  --play-pen: #f87171;
+}
+
 @layer base {
   * {
     @apply border-border;

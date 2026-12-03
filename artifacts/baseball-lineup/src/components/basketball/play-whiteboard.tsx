@@ -17,7 +17,7 @@ import {
   type PlayData,
   type Point,
 } from "@/lib/basketball-plays";
-import { COURT_WITH_BENCH_VIEWBOX, CourtLines, PlayLayers } from "@/components/basketball/court";
+import { COURT_WITH_BENCH_VIEWBOX, CourtLines, HOT_STROKE, PEN_STROKE, PlayLayers } from "@/components/basketball/court";
 import type { PlayDraft } from "@/components/basketball/play-editor";
 
 type Tool = "move" | "erase" | PlayActionType;
@@ -184,7 +184,7 @@ export function PlayWhiteboard({
     <path
       d={stroke.type === "dribble" ? zigzagPath(stroke.points) : stroke.type === "pass" ? smoothPath([stroke.points[0], stroke.points[stroke.points.length - 1]]) : smoothPath(stroke.points)}
       fill="none"
-      stroke={stroke.type === "pen" ? "#dc2626" : "#b45309"}
+      stroke={stroke.type === "pen" ? PEN_STROKE : HOT_STROKE}
       strokeWidth="4"
       strokeLinecap="round"
       strokeDasharray={stroke.type === "pass" ? "9 7" : undefined}
