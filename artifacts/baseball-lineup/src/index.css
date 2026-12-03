@@ -9,6 +9,9 @@
 @plugin "@tailwindcss/typography";
 
 @custom-variant dark (&:is(.dark *));
+/* Court Display: big enough for the one-screen layout (iPads, computers), not a
+   phone on its side. Keep in step with PAD in hooks/use-media.ts. */
+@custom-variant pad (@media (min-width: 700px) and (min-height: 600px));
 
 @theme inline {
   --color-background: hsl(var(--background));

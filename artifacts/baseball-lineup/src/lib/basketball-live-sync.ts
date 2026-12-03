@@ -48,11 +48,14 @@ export function describeChange(prev: LiveState | null, next: LiveState, nameOf: 
   const theirFouls = (o?: Record<string, number>) => Object.values(o ?? {}).reduce((a, b) => a + b, 0);
   if (theirFouls(next.oppFouls) !== theirFouls(prev.oppFouls)) parts.push(theirFouls(next.oppFouls) > theirFouls(prev.oppFouls) ? `${opponent} foul` : `took back a ${opponent} foul`);
   const timeouts = (o?: Record<string, number>) => Object.values(o ?? {}).reduce((a, b) => a + b, 0);
-  if (timeouts(next.timeouts) > timeouts(prev.timeouts)) parts.push("timeout");
+  const ours = timeouts(next.timeouts) - timeouts(prev.timeouts);
+  const theirs = timeouts(next.oppTimeouts) - timeouts(prev.oppTimeouts);
+  if (ours) parts.push(ours > 0 ? "our timeout" : "took back our timeout");
+  if (theirs) parts.push(theirs > 0 ? `${opponent} timeout` : `took back ${opponent} timeout`);
   if (prev.phase === "pregame" && next.phase === "live") parts.push("started the game");
   else if (prev.phase === "halftime" && next.phase === "live") parts.push("started the next period");
   else if (prev.runningSince === null && next.runningSince !== null) parts.push("started the clock");
-  else if (prev.runningSince !== null && next.runningSince === null && next.phase === "live" && timeouts(next.timeouts) === timeouts(prev.timeouts)) parts.push("stopped the clock");
+  else if (prev.runningSince !== null && next.runningSince === null && next.phase === "live" && !ours && !theirs) parts.push("stopped the clock");
   if (next.runningSince === null && prev.runningSince === null && Math.abs(next.clockSec - prev.clockSec) >= 1) parts.push(`set the clock to ${fmt(next.clockSec)}`);
   const flexKey = (x: LiveState) => (x.flexIds ?? []).join(",");
   if (flexKey(next) !== flexKey(prev)) parts.push(next.flexIds?.length ? `picked the closing group (${next.flexIds.map(nameOf).join(", ")})` : "cleared the closing group");

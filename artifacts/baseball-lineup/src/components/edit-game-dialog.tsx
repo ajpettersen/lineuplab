@@ -20,6 +20,7 @@ import { Checkbox } from "@/components/ui/checkbox";
 import { useToast } from "@/hooks/use-toast";
 import { toastError } from "@/lib/toast-error";
 import { useTeamSettings } from "@/hooks/use-team-settings";
+import { TimeoutRuleField, useTimeoutRule } from "@/components/basketball/timeouts";
 import { Trophy } from "lucide-react";
 
 const BASE = import.meta.env.BASE_URL.replace(/\/$/, "");
@@ -50,6 +51,8 @@ export function EditGameDialog({
 }) {
   const { toast } = useToast();
   const { usesTournaments, sportProfile } = useTeamSettings();
+  const isBasketball = sportProfile.id === "basketball";
+  const timeouts = useTimeoutRule(game.id, isBasketball);
   const [opponent, setOpponent] = useState(game.opponent);
   const [gameDate, setGameDate] = useState(() => {
     const d = new Date(game.gameDate);
@@ -107,6 +110,7 @@ export function EditGameDialog({
         }),
       });
       if (!r.ok) throw new Error();
+      await timeouts.save(game.id);
       toast({ title: "Game updated" });
       onSaved();
       onClose();
@@ -250,6 +254,7 @@ export function EditGameDialog({
               </button>
             </div>
           )}
+          {isBasketball && timeouts.ready && <TimeoutRuleField form={timeouts} />}
           <div className="grid grid-cols-2 gap-3">
             <div className="flex flex-col gap-1.5">
               <Label>Status</Label>

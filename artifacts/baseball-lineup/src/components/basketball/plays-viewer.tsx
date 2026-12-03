@@ -1,8 +1,9 @@
 import { useEffect, useMemo, useRef, useState, type PointerEvent } from "react";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { format } from "date-fns";
-import { ArrowLeftRight, ChevronLeft, ChevronRight, Loader2, Pause, Pencil, Play, Plus, RotateCcw, X } from "lucide-react";
+import { ArrowLeftRight, ChevronLeft, ChevronRight, Loader2, Pause, Pencil, Play, Plus, RotateCcw } from "lucide-react";
 import { Button } from "@/components/ui/button";
+import { PAD, useMedia } from "@/hooks/use-media";
 import { useToast } from "@/hooks/use-toast";
 import { toastError } from "@/lib/toast-error";
 import type { CourtSpot, GroupLayoutId } from "@/lib/basketball-rotation";
@@ -61,6 +62,9 @@ export function PlaysViewer({
   const { toast } = useToast();
   const { data: plays = [], isLoading } = useQuery({ queryKey: PLAYS_KEY, queryFn: fetchPlays, enabled: open });
   const [playId, setPlayId] = useState<number | null>(null);
+  const [listPage, setListPage] = useState(0);
+  const pad = useMedia(PAD);
+  const landscape = useMedia("(orientation: landscape)");
   // `step` = how many steps have been played (0 = set up). While a step plays,
   // `anim` holds it and how far through it is (0–1).
   const [step, setStep] = useState(0);
@@ -147,11 +151,12 @@ export function PlaysViewer({
       setShowDraft(true);
     }
   };
-  const close = () => {
+  // However Plays is left (the bottom bar, Escape, Back to court), the drawing is kept.
+  useEffect(() => {
+    if (open || !editing) return;
     keepDrawing();
     setEditing(null);
-    onClose();
-  };
+  }, [open]); // eslint-disable-line react-hooks/exhaustive-deps
   const dragProps = (spot: CourtSpot) => ({
     style: { cursor: anim ? undefined : "grab", touchAction: "none" as const },
     onPointerDown: (e: PointerEvent<SVGGElement>) => {
@@ -224,12 +229,17 @@ export function PlaysViewer({
   }, [open, onClose, steps, editing, anim !== null, step]); // eslint-disable-line react-hooks/exhaustive-deps
 
   if (!open) return null;
+  // iPad: a screenful of plays at a time instead of scrolling.
+  const perPage = !pad ? plays.length || 1 : landscape ? 8 : 6;
+  const pages = Math.max(1, Math.ceil(plays.length / perPage));
+  const at = Math.min(listPage, pages - 1);
+  const shown = plays.slice(at * perPage, (at + 1) * perPage);
   return (
     <div
-      className="fixed inset-0 z-50 flex flex-col bg-background"
-      style={{ paddingTop: "env(safe-area-inset-top)", paddingBottom: "env(safe-area-inset-bottom)" }}
-      role="dialog"
-      aria-modal="true"
+      // Everything but the court display's bottom bar (h-14, h-16 on iPad).
+      className="fixed inset-x-0 bottom-[calc(3.5rem+1px+env(safe-area-inset-bottom))] top-0 z-30 flex flex-col bg-background pad:bottom-[calc(4rem+1px+env(safe-area-inset-bottom))]"
+      style={{ paddingTop: "env(safe-area-inset-top)" }}
+      role="region"
       aria-label="Plays"
     >
       <div className="flex flex-wrap items-center justify-between gap-2 border-b px-3 py-2 md:px-5">
@@ -264,9 +274,6 @@ export function PlaysViewer({
               <Plus className="h-4 w-4" /> Draw a play
             </Button>
           )}
-          <Button variant="outline" className="gap-1" onClick={close}>
-            <X className="h-4 w-4" /> Close
-          </Button>
         </div>
       </div>
 
@@ -288,7 +295,7 @@ export function PlaysViewer({
           onSave={(d) => save.mutate(d)}
         />
       ) : !play ? (
-        <div className="flex-1 overflow-y-auto p-3 md:p-5">
+        <div className="flex min-h-0 flex-1 flex-col overflow-y-auto p-3 pad:overflow-hidden pad:p-5">
           {draft && (
             <button
               type="button"
@@ -304,15 +311,15 @@ export function PlaysViewer({
           ) : plays.length === 0 ? (
             <p className="text-muted-foreground">No plays yet. {canEdit ? "Tap Draw a play to make one." : "A coach can draw them here or in Settings → Plays."}</p>
           ) : (
-            <ul className="grid grid-cols-2 gap-3 md:grid-cols-3 lg:grid-cols-4">
-              {plays.map((p) => (
-                <li key={p.id}>
+            <ul className="grid grid-cols-2 gap-3 pad:min-h-0 pad:flex-1 pad:landscape:grid-cols-4 pad:landscape:grid-rows-2 pad:portrait:grid-rows-3">
+              {shown.map((p) => (
+                <li key={p.id} className="min-h-0">
                   <button
                     type="button"
                     onClick={() => show(p.id)}
-                    className="w-full overflow-hidden rounded-md border text-left hover:border-primary"
+                    className="w-full overflow-hidden rounded-md border text-left hover:border-primary pad:flex pad:h-full pad:flex-col"
                   >
-                    <div className="aspect-[500/470] w-full">
+                    <div className="aspect-[500/470] w-full pad:aspect-auto pad:min-h-0 pad:flex-1 pad:p-1">
                       <PlayDiagram data={p.data} groupLayout={p.groupLayout} />
                     </div>
                     <div className="truncate border-t px-2 py-2 text-lg font-bold">{p.name}</div>
@@ -321,11 +328,18 @@ export function PlaysViewer({
               ))}
             </ul>
           )}
+          {pages > 1 && (
+            <div className="flex shrink-0 items-center justify-center gap-4 pt-3">
+              <Button variant="outline" className="gap-1" disabled={at === 0} onClick={() => setListPage(at - 1)}><ChevronLeft className="h-5 w-5" /> Back</Button>
+              <span className="font-semibold tabular-nums">{at + 1} of {pages}</span>
+              <Button variant="outline" className="gap-1" disabled={at >= pages - 1} onClick={() => setListPage(at + 1)}>More plays <ChevronRight className="h-5 w-5" /></Button>
+            </div>
+          )}
         </div>
       ) : (
-        <div className="grid min-h-0 flex-1 gap-4 overflow-y-auto p-3 md:grid-cols-[minmax(0,1fr)_18rem] md:p-5">
+        <div className="grid min-h-0 flex-1 gap-4 overflow-y-auto p-3 pad:overflow-hidden pad:p-5 pad:landscape:grid-cols-[minmax(0,1fr)_18rem] pad:landscape:grid-rows-1 pad:portrait:grid-rows-[minmax(0,1fr)_auto]">
           <div className="flex min-h-0 items-center justify-center">
-            <div className="aspect-[584/470] max-h-full w-full max-w-[min(100%,calc((100dvh-9rem)*584/470))]">
+            <div className="aspect-[584/470] max-h-full w-full max-w-[min(100%,calc((100dvh-12rem)*584/470))] pad:aspect-auto pad:h-full pad:max-w-none">
               <PlayDiagram viewBox={COURT_WITH_BENCH_VIEWBOX} data={play.data} groupLayout={play.groupLayout} names={namesBySpot} tokenScale={1.25} big {...view} positions={{ ...view.positions, ...moved }} tokenProps={dragProps}>
                 <BenchMarker side={benchSide} onPick={onBenchSide} />
               </PlayDiagram>

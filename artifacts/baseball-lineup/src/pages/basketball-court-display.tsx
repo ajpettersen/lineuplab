@@ -24,14 +24,16 @@ import {
   ArrowLeft,
   Bell,
   BellOff,
-  BookOpen,
   Check,
   Hand,
   Moon,
   Sun,
   Tablet,
-  MoreHorizontal,
-  Users,
+  ArrowLeftRight,
+  CalendarDays,
+  ClipboardList,
+  Scale,
+  Timer,
   ChevronsRight,
   GripVertical,
   Minus,
@@ -49,6 +51,10 @@ import { useConfirm } from "@/lib/confirm";
 import { useToast } from "@/hooks/use-toast";
 import { toastError } from "@/lib/toast-error";
 import { FlexFiveDialog, FlexLengthField, type FlexChoice } from "@/components/basketball/flex-controls";
+import { TimeoutBar, TimeoutsDialog, WhoCalledDialog } from "@/components/basketball/timeouts";
+import { CourtNav, type CourtPage } from "@/components/basketball/court-nav";
+import { PAD, useMedia } from "@/hooks/use-media";
+import type { BasketballPlayer } from "@/lib/basketball-rotation";
 import { useCourtDark } from "@/lib/use-court-dark";
 import { ManualSubDialog } from "@/components/basketball/manual-sub-dialog";
 import { useHeartbeat } from "@/hooks/use-heartbeat";
@@ -60,6 +66,7 @@ import {
   fetchBasketballSetup,
   fetchGameLineup,
   saveGameLineup,
+  timeoutRuleFor,
   type GameLineup,
   normalizeLineup,
   gameLineupKey,
@@ -71,7 +78,6 @@ import type { RebalanceRules } from "@/lib/basketball-rebalance";
 import { shortNames } from "@/lib/short-names";
 import { pairingProblems } from "@/lib/basketball-pairing";
 import { Dialog, DialogContent, DialogDescription, DialogFooter, DialogHeader, DialogTitle } from "@/components/ui/dialog";
-import { Sheet, SheetContent, SheetHeader, SheetTitle } from "@/components/ui/sheet";
 import {
   bench,
   courtSpots,
@@ -100,8 +106,10 @@ import {
   FOUL_OUT,
   addPoints,
   addOppFoul,
+  addTimeout,
   callTimeout,
-  timeoutsOf,
+  takeBackTimeout,
+  timeoutsLeft,
   trackStints,
   planRebalance,
   applyRebalance,
@@ -121,7 +129,6 @@ import {
   elapsedGameSec,
   teamFoulsOf,
   bonusLabel,
-  totalShifts,
   undoLast,
   type CourtSpot,
   type LiveState,
@@ -134,8 +141,12 @@ import {
  * clock. Changes on the fly (swap, take out, put back, jump ahead, undo) keep
  * the rotation going from where the game actually is; see lib/basketball-live.ts.
  *
+ * One screen on an iPad (`pad:`): the scoreboard on top, a bottom bar with the
+ * pages (court, players and fouls, plays, more), and nothing scrolls.
+ *
  * The live game is kept on this device (localStorage), so it survives a
- * reload or a dropped gym connection. It isn't shared with other devices.
+ * reload or a dropped gym connection, and shared with other coaches' devices
+ * (lib/use-live-sync.ts).
  */
 
 const SPOT_LABEL: Record<CourtSpot, string> = { 1: "PG", 2: "SG", 3: "SF", 4: "PF", 5: "C" };
@@ -197,7 +208,7 @@ function RebalanceDialog({
   const players = view.players.filter((p) => !view.outIds.includes(p.id));
   return (
     <Dialog open onOpenChange={(o) => !o && onClose()}>
-      <DialogContent className="max-h-[92dvh] max-w-3xl overflow-y-auto">
+      <DialogContent className="max-h-[92dvh] max-w-3xl overflow-y-auto pad:landscape:max-w-5xl">
         <DialogHeader>
           <DialogTitle>Rebalance rest of game</DialogTitle>
           <DialogDescription>
@@ -209,6 +220,7 @@ function RebalanceDialog({
             {plan.warnings.map((w) => <li key={w}>{w}</li>)}
           </ul>
         )}
+        <div className="grid min-w-0 gap-4 pad:landscape:grid-cols-[minmax(0,1fr)_15rem] pad:landscape:gap-8">
         {plan.shifts.length === 0 ? (
           <p className="text-sm text-muted-foreground">No planned subs left to rebalance.</p>
         ) : (
@@ -239,7 +251,7 @@ function RebalanceDialog({
         )}
         <div>
           <div className="mb-1 text-xs font-semibold uppercase tracking-wider text-muted-foreground">Minutes at the end</div>
-          <div className="grid grid-cols-2 gap-x-6 gap-y-1 text-sm sm:grid-cols-3">
+          <div className="grid grid-cols-2 gap-x-6 gap-y-1 text-sm sm:grid-cols-3 pad:landscape:grid-cols-1">
             {players
               .slice()
               .sort((a, b) => (plan.projectedSec.get(b.id) ?? 0) - (plan.projectedSec.get(a.id) ?? 0))
@@ -256,6 +268,7 @@ function RebalanceDialog({
                 );
               })}
           </div>
+        </div>
         </div>
         <DialogFooter className="gap-2">
           <Button variant="outline" onClick={onClose}>Cancel</Button>
@@ -339,6 +352,7 @@ function CourtToken({
   name,
   selected,
   fouls = 0,
+  minutes,
   onTap,
 }: {
   spot: CourtSpot;
@@ -346,6 +360,7 @@ function CourtToken({
   name: string;
   selected: boolean;
   fouls?: number;
+  minutes: string;
   onTap: (id: string) => void;
 }) {
   const { ref, attributes, listeners, isDragging, isOver } = usePlayerDnd(id);
@@ -362,11 +377,11 @@ function CourtToken({
       style={{ left: `${(x / 500) * 100}%`, top: `${((y + 14) / 470) * 100}%` }}
     >
       <span
-        className={`flex h-[clamp(2.75rem,9vw,4.25rem)] w-[clamp(2.75rem,9vw,4.25rem)] flex-col items-center justify-center rounded-full border-4 leading-none shadow-md transition-transform ${
+        className={`flex h-[clamp(2.75rem,13.5cqw,5.5rem)] w-[clamp(2.75rem,13.5cqw,5.5rem)] flex-col items-center justify-center rounded-full border-4 leading-none shadow-md transition-transform ${
           selected ? "border-amber-700 bg-amber-400 text-black" : isOver ? "scale-110 border-amber-400 bg-primary text-primary-foreground" : "border-background bg-primary text-primary-foreground"
         }`}
       >
-        <span className="font-display text-[clamp(1.1rem,3.4vw,1.6rem)] font-bold">{spot}</span>
+        <span className="font-display text-[clamp(1.1rem,5.4cqw,2.2rem)] font-bold">{spot}</span>
         <span className="text-[10px] font-semibold opacity-85">{SPOT_LABEL[spot]}</span>
       </span>
       {fouls >= 3 && (
@@ -377,8 +392,9 @@ function CourtToken({
           {fouls}F
         </span>
       )}
-      <span className="mt-1 max-w-[9rem] truncate rounded-md border bg-background/95 px-2 py-0.5 text-[clamp(0.8rem,2.2vw,1.05rem)] font-bold text-foreground shadow-sm">
+      <span className="mt-1 max-w-[14rem] truncate rounded-md border bg-background/95 px-2 py-0.5 text-[clamp(0.8rem,3.6cqw,1.4rem)] font-bold text-foreground shadow-sm">
         {name}
+        <span className="ml-1.5 hidden font-mono text-[0.7em] font-normal tabular-nums text-muted-foreground pad:inline">{minutes}</span>
       </span>
     </button>
   );
@@ -389,17 +405,19 @@ function HalfCourt({
   nameOf,
   selected,
   foulCount,
+  minutesOf,
   onTap,
 }: {
   spots: { spot: CourtSpot | null; id: string }[];
   nameOf: (id: string) => string;
   selected: string | null;
   foulCount: (id: string) => number;
+  minutesOf: (id: string) => string;
   onTap: (id: string) => void;
 }) {
   const placed = spots.filter((s): s is { spot: CourtSpot; id: string } => s.spot !== null);
   return (
-    <div className="relative h-full w-full">
+    <div className="relative h-full w-full [container-type:inline-size]">
       <svg viewBox="0 0 500 470" className="h-full w-full" role="img" aria-label="Half court">
         <rect x="2" y="2" width="496" height="466" rx="6" className="fill-amber-100 stroke-amber-900/60 dark:fill-amber-950/40 dark:stroke-amber-200/40" strokeWidth="3" />
         {/* Paint, free-throw circle, three-point arc, hoop. Basket at the bottom. */}
@@ -414,7 +432,7 @@ function HalfCourt({
         </g>
       </svg>
       {placed.map(({ spot, id }) => (
-        <CourtToken key={id} spot={spot} id={id} name={nameOf(id)} selected={selected === id} fouls={foulCount(id)} onTap={onTap} />
+        <CourtToken key={id} spot={spot} id={id} name={nameOf(id)} selected={selected === id} fouls={foulCount(id)} minutes={minutesOf(id)} onTap={onTap} />
       ))}
     </div>
   );
@@ -427,10 +445,10 @@ function BenchRow({
   comingIn,
   selected,
   onTap,
-  onTakeOut,
   compact = false,
   minutes,
   status,
+  pace,
 }: {
   id: string;
   name: string;
@@ -438,16 +456,16 @@ function BenchRow({
   comingIn: boolean;
   selected: boolean;
   onTap: (id: string) => void;
-  onTakeOut: (id: string) => void;
   /** Phones: a small chip with minutes instead of a full row. */
   compact?: boolean;
   minutes?: string;
   status?: "owed" | "on-track" | "over";
+  pace?: Parameters<typeof PaceChip>[0]["pace"];
 }) {
   const { ref, attributes, listeners, isDragging, isOver } = usePlayerDnd(id);
   return (
     <li
-      className={`flex items-center gap-2 rounded-md border px-2 py-1.5 ${isDragging ? "opacity-30" : ""} ${
+      className={`flex min-h-0 items-center gap-2 overflow-hidden rounded-md border px-2 ${compact ? "py-1.5" : "py-0.5"} ${isDragging ? "opacity-30" : ""} ${
         selected ? "border-amber-500 bg-amber-100 dark:bg-amber-900/40" : isOver ? "border-amber-400 bg-amber-50 dark:bg-amber-900/30" : comingIn ? "border-primary/50 bg-primary/5" : ""
       }`}
     >
@@ -458,7 +476,7 @@ function BenchRow({
         {...listeners}
         onClick={() => onTap(id)}
         aria-label={`${name} on the bench. Drag onto a player on the court to sub, or tap.`}
-        className="flex min-h-10 min-w-0 flex-1 touch-none select-none items-center gap-1.5 text-left"
+        className={`flex min-w-0 flex-1 touch-none select-none items-center gap-2 text-left ${compact ? "min-h-10" : "h-full min-h-9"}`}
       >
         {!compact && <GripVertical className="h-4 w-4 shrink-0 text-muted-foreground" aria-hidden="true" />}
         {!compact && <span className="w-4 text-xs font-bold text-muted-foreground">{role}</span>}
@@ -472,31 +490,53 @@ function BenchRow({
             {minutes}
           </span>
         )}
-        {comingIn && !compact && <span className="text-xs font-bold uppercase text-primary">Next in</span>}
+        {comingIn && !compact && <span className="whitespace-nowrap text-xs font-bold uppercase text-primary">Next in</span>}
+        {!compact && minutes && <span className="font-mono text-sm tabular-nums">{minutes}</span>}
+        {!compact && pace && <PaceChip pace={pace} />}
         {comingIn && compact && <ChevronsRight className="h-4 w-4 shrink-0 text-primary" aria-label="Next in" />}
       </button>
-      {!compact && (
-        <Button variant="ghost" size="icon" aria-label={`Take ${name} out of the game`} onClick={() => onTakeOut(id)}>
-          <UserMinus className="h-4 w-4" />
-        </Button>
-      )}
     </li>
   );
 }
 
-/** Drop a player here to take them out of the game. Only shown while dragging. */
-function OutZone({ active }: { active: boolean }) {
+/**
+ * While dragging: drop a player here to take them out of the game. Otherwise a
+ * one-line hint at the same height, so nothing moves when a drag starts.
+ */
+function OutZone({ active, hint }: { active: boolean; hint: React.ReactNode }) {
   const { setNodeRef, isOver } = useDroppable({ id: "out" });
-  if (!active) return null;
   return (
     <div
       ref={setNodeRef}
-      className={`flex min-h-16 items-center justify-center gap-2 rounded-md border-2 border-dashed text-sm font-bold ${
-        isOver ? "border-destructive bg-destructive/10 text-destructive" : "border-muted-foreground/40 text-muted-foreground"
+      className={`flex h-12 shrink-0 items-center justify-center gap-2 rounded-md px-2 text-center text-sm leading-tight ${
+        active
+          ? `border-2 border-dashed font-bold ${isOver ? "border-destructive bg-destructive/10 text-destructive" : "border-muted-foreground/40 text-muted-foreground"}`
+          : "text-muted-foreground"
       }`}
     >
-      <UserMinus className="h-5 w-5" /> Drop here to take out of the game
+      {active ? <><UserMinus className="h-5 w-5" /> Drop here to take out of the game</> : hint}
     </div>
+  );
+}
+
+/** A big button on the More page. */
+function MoreTile({ icon, title, text, onClick, state, danger }: { icon: React.ReactNode; title: string; text: string; onClick?: () => void; state?: boolean; danger?: boolean }) {
+  return (
+    <button
+      type="button"
+      onClick={onClick}
+      aria-pressed={state}
+      className="flex min-h-16 w-full min-w-0 items-center gap-3 rounded-lg border-2 px-3 py-2 text-left hover:bg-muted pad:h-full pad:min-h-0 pad:px-4"
+    >
+      <span className={`flex h-10 w-10 shrink-0 items-center justify-center rounded-full ${danger ? "bg-destructive/10 text-destructive" : "bg-primary/10 text-primary"}`}>{icon}</span>
+      <span className="min-w-0 flex-1">
+        <span className="block font-bold leading-tight pad:text-lg">{title}</span>
+        <span className="block text-sm leading-snug text-muted-foreground">{text}</span>
+      </span>
+      {state !== undefined && (
+        <span className={`rounded-full px-2.5 py-1 text-xs font-bold ${state ? "bg-primary text-primary-foreground" : "bg-muted text-muted-foreground"}`}>{state ? "On" : "Off"}</span>
+      )}
+    </button>
   );
 }
 
@@ -538,11 +578,20 @@ export default function BasketballCourtDisplay({ framed = false }: { /** Already
   const [now, setNow] = useState(() => Date.now());
   const [selected, setSelected] = useState<string | null>(null);
   const [dragging, setDragging] = useState<string | null>(null);
-  const [playsOpen, setPlaysOpen] = useState(false);
+  // The bottom bar: which page is open under the score, clock and sub alert.
+  const [page, setPageRaw] = useState<CourtPage>("court");
+  const setPage = (next: CourtPage) => {
+    setPageRaw(next);
+    setSelected(null);
+    window.scrollTo(0, 0);
+  };
+  const pad = useMedia(PAD);
   const [rebalanceOpen, setRebalanceOpen] = useState(false);
   // Picking who finishes the game (the flex at the end).
   const [flexOpen, setFlexOpen] = useState(false);
   const [manualOpen, setManualOpen] = useState(false);
+  // Timeouts: asking who called it, or fixing the count and the rule.
+  const [timeoutOpen, setTimeoutOpen] = useState<"who" | "edit" | null>(null);
   // Which side our bench is on (Plays). Kept here too so it can be set before tip-off.
   const [benchLocal, setBenchLocal] = useState<"left" | "right" | null>(() => {
     try {
@@ -554,8 +603,6 @@ export default function BasketballCourtDisplay({ framed = false }: { /** Already
   });
   const qc = useQueryClient();
   const { toast } = useToast();
-  // Phones: the Players & fouls / More panels.
-  const [panel, setPanel] = useState<"players" | "more" | null>(null);
   // This page sits outside the app frame, so it names the browser tab itself.
   useEffect(() => {
     document.title = game?.opponent ? `Court Display · vs ${game.opponent} · Lineup Lab` : "Court Display · Lineup Lab";
@@ -863,47 +910,71 @@ export default function BasketballCourtDisplay({ framed = false }: { /** Already
     setEditingClock(false);
   };
 
-  // Pieces shown in the side column on iPad / desktop and in the Players / More panels on phones.
-  const clockPlus = (
-          <Button
-            variant="outline"
-            size="icon"
-            aria-label={`Add ${clockStep === 60 ? "1 minute" : `${clockStep} second${clockStep === 1 ? "" : "s"}`} to the clock`}
-            title="Add time to the clock (takes it off the players on the floor)"
-            onClick={() => act((s, t) => nudgeClock(s, t, clockStep))}
-            disabled={view.phase === "final" || clockLocked}
-          >
-            <Plus className="h-4 w-4" />
-          </Button>
+  // The scoreboard is dark in both modes, so its buttons are light on dark.
+  const onBoard = "border-white/25 bg-white/10 text-white hover:bg-white/20 hover:text-white";
+  const stepName = clockStep === 60 ? "1 minute" : `${clockStep} second${clockStep === 1 ? "" : "s"}`;
+  const nudge = (way: 1 | -1, className = "") => (
+    <Button
+      variant="outline"
+      size="icon"
+      className={className}
+      aria-label={way === 1 ? `Add ${stepName} to the clock` : `Take ${stepName} off the clock`}
+      title={way === 1 ? "Add time to the clock (takes it off the players on the floor)" : "Run the clock down (counts as time played for the players on the floor)"}
+      onClick={() => act((s, t) => nudgeClock(s, t, way * clockStep))}
+      disabled={view.phase === "final" || clockLocked}
+    >
+      {way === 1 ? <Plus className="h-4 w-4" /> : <Minus className="h-4 w-4" />}
+    </Button>
   );
-  const clockMinusAndStep = (
-    <>
-          <Button
-            variant="outline"
-            size="icon"
-            aria-label={`Take ${clockStep === 60 ? "1 minute" : `${clockStep} second${clockStep === 1 ? "" : "s"}`} off the clock`}
-            title="Run the clock down (counts as time played for the players on the floor)"
-            onClick={() => act((s, t) => nudgeClock(s, t, -clockStep))}
-            disabled={view.phase === "final" || clockLocked}
-          >
-            <Minus className="h-4 w-4" />
-          </Button>
-          <div className="flex overflow-hidden rounded-md border text-xs font-bold" role="radiogroup" aria-label="Clock button step">
-            {([1, 10, 60] as const).map((step) => (
-              <button
-                key={step}
-                type="button"
-                role="radio"
-                aria-checked={clockStep === step}
-                onClick={() => setClockStep(step)}
-                className={`h-9 px-2 ${clockStep === step ? "bg-primary text-primary-foreground" : "hover:bg-muted"}`}
-              >
-                {step === 60 ? "1m" : `${step}s`}
-              </button>
+  const stepPicker = (
+    <div className="flex overflow-hidden rounded-md border text-sm font-bold" role="radiogroup" aria-label="Clock button step">
+      {([1, 10, 60] as const).map((step) => (
+        <button
+          key={step}
+          type="button"
+          role="radio"
+          aria-checked={clockStep === step}
+          onClick={() => setClockStep(step)}
+          className={`h-10 px-3 ${clockStep === step ? "bg-primary text-primary-foreground" : "hover:bg-muted"}`}
+        >
+          {step === 60 ? "1m" : `${step}s`}
+        </button>
+      ))}
+    </div>
+  );
+  const timeoutRule = timeoutRuleFor(setup?.rules, gameId);
+  const teamNames = { us: teamShortName || teamName || "Us", them: game?.opponent || "Them" };
+  /** One team's half of the scoreboard: name and buttons outside, the big score next to the clock. */
+  const scoreSide = (team: "us" | "them") => {
+    const pts = view.score?.[team] ?? 0;
+    const label = teamNames[team];
+    const timeoutBar = <TimeoutBar state={view} team={team} rule={timeoutRule} label={label} onClick={() => setTimeoutOpen("edit")} />;
+    const flip = team === "them";
+    return (
+      <div className={`flex min-w-0 flex-col items-center gap-1 pad:gap-2 pad:landscape:gap-3 ${flip ? "pad:landscape:flex-row-reverse" : "pad:landscape:flex-row"}`}>
+        <div className={`contents w-full min-w-0 flex-col gap-2 pad:landscape:flex pad:landscape:flex-1 ${flip ? "pad:items-start" : "pad:items-end"}`}>
+          <div className="order-1 max-w-full truncate text-center font-display text-sm font-bold uppercase tracking-wide text-white/80 pad:text-xl">{label}</div>
+          <div className="order-3 hidden gap-1 pad:flex">
+            {[1, 2, 3].map((n) => (
+              <Button key={n} variant="outline" className={`h-12 w-10 px-0 text-lg font-bold landscape:w-12 ${onBoard}`} onClick={() => setState(addPoints(state ?? view, team, n, Date.now()))} aria-label={`${label} plus ${n}`}>+{n}</Button>
             ))}
+            <Button variant="ghost" className="h-12 w-8 px-0 text-white/60 hover:bg-white/10 hover:text-white" aria-label={`Take a point off ${label}`} disabled={pts === 0} onClick={() => setState(addPoints(state ?? view, team, -1, Date.now()))}>−1</Button>
           </div>
-    </>
-  );
+          <div className="order-4 hidden pad:block">{timeoutBar}</div>
+        </div>
+        <div className="order-2 flex items-center justify-center pad:min-w-[6.5rem]">
+          <span className={`min-w-12 text-center font-display font-bold leading-none tabular-nums pad:text-8xl ${pts > 99 ? "text-5xl" : "text-6xl"}`} aria-label={`${label} ${pts}`}>{pts}</span>
+          <button type="button" className="flex h-11 w-7 items-center justify-center text-lg text-white/60 disabled:opacity-30 pad:hidden" aria-label={`Take a point off ${label}`} disabled={pts === 0} onClick={() => setState(addPoints(state ?? view, team, -1, Date.now()))}>−</button>
+        </div>
+        <div className="order-3 grid w-full grid-cols-3 gap-1 pad:hidden">
+          {[1, 2, 3].map((n) => (
+            <Button key={n} variant="outline" className={`h-11 min-w-0 px-0 text-base font-bold ${onBoard}`} onClick={() => setState(addPoints(state ?? view, team, n, Date.now()))} aria-label={`${label} plus ${n}`}>+{n}</Button>
+          ))}
+        </div>
+        <div className="order-4 w-full pad:hidden">{timeoutBar}</div>
+      </div>
+    );
+  };
   const teamFouls = (
         <div className="flex flex-wrap items-center gap-x-4 gap-y-1 text-sm">
           <span>
@@ -922,90 +993,80 @@ export default function BasketballCourtDisplay({ framed = false }: { /** Already
               <span className="ml-1 rounded bg-green-100 px-1.5 py-0.5 text-xs font-bold text-green-800 dark:bg-green-900/50 dark:text-green-100">We're in the {bonusLabel(teamFoulsOf(view, "them"), periodCount)!.toLowerCase()}</span>
             )}
           </span>
-          <span className="text-xs text-muted-foreground">Reset each {periodCount === 4 ? "quarter" : "half"}</span>
+          <span className="hidden text-xs text-muted-foreground sm:inline">Team fouls reset each {periodCount === 4 ? "quarter" : "half"}</span>
         </div>
   );
-  const playingTime = (
-    <>
-
-            <h2 className="mb-2 font-display text-xl font-bold uppercase">Playing time</h2>
-            <table className="w-full text-base">
-              <tbody>
-                {minutes.map((p) => (
-                  <tr key={p.id} className={`border-b last:border-0 ${view.outIds.includes(p.id) ? "opacity-50" : ""}`}>
-                    <td className="py-1.5 pr-2">
-                      <span className={`mr-2 inline-block h-2.5 w-2.5 rounded-full ${onIds.has(p.id) ? "bg-green-500" : "bg-muted-foreground/30"}`} aria-hidden="true" />
-                      <span className="whitespace-nowrap font-semibold">{nameOf(p.id)}</span>
-                      <span className="ml-2 hidden text-xs text-muted-foreground sm:inline">{groupFor(p.id)?.one ?? ""}{p.big ? " · Big" : ""}</span>
-                    </td>
-                    <td className="py-1.5 text-right font-mono tabular-nums">
-                      {fmt(view.playedSec[p.id] ?? 0)}
-                      {targets.get(p.id) && (
-                        <span className="block text-[11px] font-sans text-muted-foreground">of {fmt(targets.get(p.id)!.targetSec)}</span>
-                      )}
-                    </td>
-                    <td className="py-1.5 pl-2 text-right">
-                      {pace.get(p.id) && <PaceChip pace={pace.get(p.id)!} />}
-                    </td>
-                    <td className="py-1.5 pl-3">
-                      <div className="flex items-center justify-end gap-1">
-                        {foulsOf(view, p.id) > 0 && (
-                          <button
-                            type="button"
-                            onClick={() => setState(addFoul(state ?? view, p.id, -1, Date.now()))}
-                            aria-label={`Take back a foul from ${p.name}`}
-                            className="h-8 w-7 rounded-md border text-sm text-muted-foreground hover:bg-muted"
-                          >
-                            −
-                          </button>
-                        )}
-                        <button
-                          type="button"
-                          onClick={() => setState(addFoul(state ?? view, p.id, 1, Date.now()))}
-                          disabled={foulsOf(view, p.id) >= FOUL_OUT}
-                          aria-label={`Foul on ${p.name} (${foulsOf(view, p.id)} so far)`}
-                          className={`h-8 min-w-[3.25rem] rounded-md border px-2 text-sm font-bold tabular-nums ${
-                            foulsOf(view, p.id) >= FOUL_OUT
-                              ? "border-red-600 bg-red-600 text-white"
-                              : foulsOf(view, p.id) === FOUL_OUT - 1
-                                ? "border-red-500 bg-red-50 text-red-700 dark:bg-red-950/40 dark:text-red-200"
-                                : foulsOf(view, p.id) === 3
-                                  ? "border-amber-400 bg-amber-50 text-amber-800 dark:bg-amber-900/30 dark:text-amber-200"
-                                  : "hover:bg-muted"
-                          }`}
-                        >
-                          {foulsOf(view, p.id)}F +
-                        </button>
-                      </div>
-                    </td>
-                  </tr>
-                ))}
-              </tbody>
-            </table>
-            <p className="mt-2 text-xs text-muted-foreground">
-              Target = an even share of the game among available players
-              {seasonLines ? ", nudged toward whoever is behind on season minutes" : ""}. Owed / over = compared with where they should be by now. Tap{" "}
-              <span className="font-semibold">F +</span> for a foul (− takes one back); 3 turns amber, 4 red, and the {FOUL_OUT}th takes them out of the game (the plan goes on without them). Playing time is
-              counted from the game clock. Shift {Math.min(shift + 1, totalShifts(view))} of {totalShifts(view)}.
-            </p>
-    </>
-  );
-  const outBlock = (
-    <>
-            {outPlayers.length > 0 && (
-              <div className="mt-3">
-                <div className="eyebrow mb-1 text-muted-foreground">Out of the game</div>
-                <div className="flex flex-wrap gap-2">
-                  {outPlayers.map((p) => (
-                    <Button key={p.id} variant="outline" size="sm" className="gap-1" onClick={() => act((s, t) => putBack(s, t, p))}>
-                      <UserPlus className="h-4 w-4" /> {p.name} back in
-                    </Button>
-                  ))}
-                </div>
-              </div>
-            )}
-    </>
-  );
+  const giveFoul = (p: BasketballPlayer, by: 1 | -1) => setState(addFoul(state ?? view, p.id, by, Date.now()));
+  /** One player on the Players & fouls page. */
+  const playerCard = (p: BasketballPlayer, tight: boolean) => {
+    const fouls = foulsOf(view, p.id);
+    const out = view.outIds.includes(p.id);
+    const target = targets.get(p.id);
+    return (
+      <li key={p.id} className={`flex min-h-14 items-center gap-2 overflow-hidden rounded-md border px-2 pad:min-h-0 pad:px-3 ${out ? "border-dashed bg-muted/50" : ""}`}>
+        <div className="min-w-0 flex-1">
+          <div className={`flex items-baseline gap-2 ${tight ? "" : "pad:text-xl"}`}>
+            <span className={`truncate font-bold leading-tight ${out ? "text-muted-foreground" : ""}`}>{nameOf(p.id)}</span>
+            <span className="truncate text-xs text-muted-foreground">{out ? "Out of the game" : `${groupFor(p.id)?.one ?? ""}${p.big ? " · Big" : ""}`}</span>
+          </div>
+          <div className="flex items-center gap-2 overflow-hidden whitespace-nowrap text-sm leading-tight">
+            <span className="font-mono tabular-nums">{fmt(view.playedSec[p.id] ?? 0)}</span>
+            {target && <span className="hidden text-muted-foreground landscape:inline">of {fmt(target.targetSec)}</span>}
+            {pace.get(p.id) && <PaceChip pace={pace.get(p.id)!} />}
+          </div>
+        </div>
+        <button type="button" onClick={() => giveFoul(p, -1)} disabled={fouls === 0} aria-label={`Take back a foul from ${p.name}`} className="h-full max-h-11 min-h-9 w-9 shrink-0 rounded-md border text-lg text-muted-foreground hover:bg-muted disabled:invisible">−</button>
+        <button
+          type="button"
+          onClick={() => giveFoul(p, 1)}
+          disabled={fouls >= FOUL_OUT || out}
+          aria-label={`Foul on ${p.name} (${fouls} so far)`}
+          className={`h-full max-h-11 min-h-9 w-[4.5rem] shrink-0 whitespace-nowrap rounded-md border-2 text-base font-bold tabular-nums disabled:opacity-70 ${
+            fouls >= FOUL_OUT
+              ? "border-red-600 bg-red-600 text-white"
+              : fouls === FOUL_OUT - 1
+                ? "border-red-500 bg-red-50 text-red-700 dark:bg-red-950/40 dark:text-red-200"
+                : fouls === 3
+                  ? "border-amber-400 bg-amber-50 text-amber-800 dark:bg-amber-900/30 dark:text-amber-200"
+                  : "hover:bg-muted"
+          }`}
+        >
+          {fouls}F +
+        </button>
+        {out ? (
+          <Button variant="outline" size="icon" className="shrink-0 text-primary" aria-label={`Put ${p.name} back in the game`} title="Back in the game" onClick={() => act((s, t) => putBack(s, t, p))}><UserPlus className="h-5 w-5" /></Button>
+        ) : (
+          <Button variant="ghost" size="icon" className="shrink-0 text-muted-foreground" aria-label={`Take ${p.name} out of the game`} title="Take out of the game" onClick={() => act((s, t) => takeOut(s, t, p.id))}><UserMinus className="h-5 w-5" /></Button>
+        )}
+      </li>
+    );
+  };
+  const byId = new Map(view.players.map((p) => [p.id, p]));
+  const playersPage = () => {
+    const on = spots.flatMap((x) => byId.get(x.id) ?? []);
+    const off = [...benchIds.flatMap((id) => byId.get(id) ?? []), ...outPlayers];
+    const rows = Math.max(5, on.length, off.length);
+    const list = (title: string, who: BasketballPlayer[]) => (
+      <section className="flex min-h-0 flex-col" aria-label={title}>
+        <h2 className="mb-1 font-display text-lg font-bold uppercase pad:text-xl">{title}</h2>
+        <ul className="grid gap-1.5 pad:min-h-0 pad:flex-1 pad:[grid-template-rows:repeat(var(--rows),minmax(0,5.5rem))]" style={{ "--rows": rows } as React.CSSProperties}>
+          {who.map((p) => playerCard(p, rows > 6))}
+        </ul>
+      </section>
+    );
+    return (
+      <main className="flex flex-1 flex-col gap-2 p-3 pad:min-h-0 pad:px-5 pad:py-3">
+        {teamFouls}
+        <div className="grid gap-4 pad:min-h-0 pad:flex-1 pad:grid-cols-2">
+          {list("On court", on)}
+          {list("Bench", off)}
+        </div>
+        <p className="text-xs text-muted-foreground">
+          Owed and over compare each player with an even share of the game so far{seasonLines ? ", nudged by season minutes" : ""}. The {FOUL_OUT}th foul takes a player out.
+        </p>
+      </main>
+    );
+  };
   // Before tip-off the game follows its saved lineup, so the flex is saved
   // there (it shows on the game page and the printout too). Once the game has
   // started it's part of the live game.
@@ -1036,43 +1097,51 @@ export default function BasketballCourtDisplay({ framed = false }: { /** Already
     });
   };
 
-  const moreActions = (
-          <div className="mt-auto flex flex-wrap gap-2 pt-2">
-            <Link href="/bench-sheet"><Button variant="ghost" size="sm">Bench Sheet</Button></Link>
-            {view.phase !== "final" && (
-              <Button variant="ghost" size="sm" onClick={() => setRebalanceOpen(true)}>Rebalance rest of game</Button>
-            )}
-            {view.phase !== "final" && view.phase !== "pregame" && (
-              <Button variant="ghost" size="sm" onClick={() => { setPanel(null); setManualOpen(true); }}>Manual sub</Button>
-            )}
-            {view.phase !== "final" && !flexIn && (hasFlex || canSetFlexMinutes(view)) && (
-              <Button variant="ghost" size="sm" onClick={() => { setPanel(null); setFlexOpen(true); }}>Flex &amp; closing five</Button>
-            )}
-            {state && (
-              <Button
-                variant="ghost"
-                size="sm"
-                className="gap-1 text-muted-foreground"
-                onClick={async () => {
-                  if (await confirm({ title: "Reset this game?", description: "The clock, subs and playing time go back to the start, using the Bench Sheet's current setup.", confirmText: "Reset game", variant: "destructive" })) {
-                    setState(null);
-                    void sync.clear();
-                    setSelected(null);
-                    void fetch(`${BASE}/api/basketball-games/${gameId}/stats`, { method: "DELETE" }).catch(() => undefined);
-                  }
-                }}
-              >
-                <RotateCcw className="h-4 w-4" /> Reset game
-              </Button>
-            )}
-          </div>
+  const resetGame = async () => {
+    if (!(await confirm({ title: "Reset this game?", description: "The clock, subs and playing time go back to the start, using the Bench Sheet's current setup.", confirmText: "Reset game", variant: "destructive" }))) return;
+    setState(null);
+    void sync.clear();
+    setSelected(null);
+    void fetch(`${BASE}/api/basketball-games/${gameId}/stats`, { method: "DELETE" }).catch(() => undefined);
+  };
+  const icon = "h-5 w-5";
+  const morePage = () => (
+    <main className="flex flex-1 flex-col gap-3 p-3 pad:min-h-0 pad:p-5">
+      <div className="flex shrink-0 flex-wrap items-center justify-between gap-2 rounded-lg border-2 px-3 py-2 pad:px-4">
+        <span className="flex items-center gap-3 font-bold pad:text-lg"><Timer className={`${icon} text-primary`} /> Fix the clock</span>
+        <span className="flex items-center gap-2">
+          {nudge(-1)}
+          <span className="min-w-16 text-center font-display text-2xl font-bold tabular-nums">{fmt(view.clockSec)}</span>
+          {nudge(1)}
+          {stepPicker}
+        </span>
+      </div>
+      <div className="grid gap-2 pad:min-h-0 pad:flex-1 pad:auto-rows-[minmax(0,6.5rem)] pad:grid-cols-2 pad:gap-3 pad:landscape:grid-cols-3">
+        {view.phase !== "final" && view.phase !== "pregame" && (
+          <MoreTile icon={<ArrowLeftRight className={icon} />} title="Manual sub" text="Choose who goes in for whom" onClick={() => setManualOpen(true)} />
+        )}
+        {view.phase !== "final" && !flexIn && (hasFlex || canSetFlexMinutes(view)) && (
+          <MoreTile icon={<Trophy className={icon} />} title="Flex & closing five" text="Who finishes the game" onClick={() => setFlexOpen(true)} />
+        )}
+        {view.phase !== "final" && <MoreTile icon={<Scale className={icon} />} title="Rebalance" text="Even out the rest of the game" onClick={() => setRebalanceOpen(true)} />}
+        <MoreTile icon={<Hand className={icon} />} title="Timeouts" text={timeoutRule ? `${timeoutRule.count} per ${timeoutRule.per} for each team` : "Set how many each team gets"} onClick={() => setTimeoutOpen("edit")} />
+        <MoreTile icon={alertsOn ? <Bell className={icon} /> : <BellOff className={icon} />} title="Sub alerts" text="Chime when it's time to sub" state={alertsOn} onClick={() => (alertsOn ? setAlertsOn(false) : void enableAlerts())} />
+        <MoreTile icon={dark ? <Moon className={icon} /> : <Sun className={icon} />} title="Dark mode" text="On this device" state={dark} onClick={() => setDark(!dark)} />
+        <Link href={`/games/${gameId}`} className="block min-h-0"><MoreTile icon={<CalendarDays className={icon} />} title="Game page" text="Lineup, rotation and printout" /></Link>
+        <Link href="/bench-sheet" className="block min-h-0"><MoreTile icon={<ClipboardList className={icon} />} title="Bench Sheet" text="The team's usual rotation" /></Link>
+        {!framed && (
+          <Link href={`/games/${gameId}/display?view=ipad`} className="block min-h-0 [@media(pointer:coarse)]:hidden"><MoreTile icon={<Tablet className={icon} />} title="iPad view" text="See it as on an iPad" /></Link>
+        )}
+        {state && <MoreTile danger icon={<RotateCcw className={icon} />} title="Reset game" text="Start over from the beginning" onClick={() => void resetGame()} />}
+      </div>
+    </main>
   );
 
   return (
-    <div className="flex min-h-[100dvh] flex-col bg-background pb-16 text-foreground md:pb-0">
-      {/* Header: exit, matchup, half, clock and clock controls */}
+    <div className="flex min-h-[100dvh] flex-col bg-background pb-[calc(4rem+env(safe-area-inset-bottom))] text-foreground pad:fixed pad:inset-0 pad:min-h-0 pad:overflow-hidden pad:overscroll-none pad:pb-0">
+      {/* Scoreboard: the score on either side of the clock. Dark in both modes. */}
       <header
-        className="flex flex-wrap items-center justify-between gap-x-3 gap-y-2 border-b px-3 pb-2 md:px-5"
+        className="relative shrink-0 bg-[#0b1220] pb-2 text-white pad:pb-3"
         style={{
           // The app runs full-screen on iPad/iPhone with a see-through status bar.
           paddingTop: "max(0.5rem, env(safe-area-inset-top))",
@@ -1080,122 +1149,92 @@ export default function BasketballCourtDisplay({ framed = false }: { /** Already
           paddingRight: "max(0.75rem, env(safe-area-inset-right))",
         }}
       >
-        <div className="flex items-center gap-2">
-          <Link href={`/games/${gameId}`}>
-            <Button variant="ghost" size="sm" className="gap-1"><ArrowLeft className="h-4 w-4" /> Exit</Button>
-          </Link>
-          <div className="leading-tight">
-            <div className="font-display text-lg font-bold uppercase">{teamShortName || teamName} {game?.opponent ? `vs ${game.opponent}` : ""}</div>
-            <div className="text-xs font-semibold uppercase tracking-wider text-muted-foreground">{halfLabel}</div>
+        <Link href={`/games/${gameId}`} className="absolute left-2 z-10">
+          <Button variant="ghost" size="sm" className="gap-1 px-2 text-white/80 hover:bg-white/10 hover:text-white"><ArrowLeft className="h-4 w-4" /> Exit</Button>
+        </Link>
+        <div className="grid grid-cols-[minmax(0,1fr)_auto_minmax(0,1fr)] items-end gap-x-3 pt-7 pad:items-center pad:gap-x-4 pad:pt-0">
+          {scoreSide("us")}
+          <div className="flex flex-col items-center gap-1.5 pad:gap-2">
+            <div className="text-xs font-bold uppercase tracking-widest text-white/70 pad:text-sm">{halfLabel}</div>
+            <div className="flex items-center gap-2">
+              {nudge(-1, `hidden pad:inline-flex ${onBoard}`)}
+              {editingClock ? (
+                <form onSubmit={(e) => { e.preventDefault(); saveClock(); }}>
+                  <input
+                    autoFocus
+                    onFocus={(e) => e.currentTarget.select()}
+                    value={clockInput}
+                    onChange={(e) => setClockInput(e.target.value)}
+                    onBlur={saveClock}
+                    inputMode="numeric"
+                    aria-label="Set the clock (minutes:seconds)"
+                    className="w-28 rounded-md border border-white/40 bg-white/10 text-center font-display text-4xl leading-none tabular-nums pad:w-40 pad:text-6xl"
+                  />
+                </form>
+              ) : (
+                <button
+                  type="button"
+                  onClick={() => { if (clockLocked) return; setClockInput(fmt(view.clockSec)); setEditingClock(true); }}
+                  title="Tap to set the clock"
+                  className="min-w-28 rounded-md text-center font-display text-4xl font-bold leading-none tabular-nums text-amber-300 pad:min-w-40 pad:text-6xl"
+                >
+                  {fmt(view.clockSec)}
+                </button>
+              )}
+              {nudge(1, `hidden pad:inline-flex ${onBoard}`)}
+            </div>
+            <div className="flex flex-col gap-1.5 self-stretch pad:flex-row pad:gap-2">
+              {clockLocked && view.phase !== "final" ? (
+                <Button
+                  className="h-11 flex-1 bg-amber-400 px-4 text-base font-bold text-black hover:bg-amber-300"
+                  disabled={!canWrite}
+                  title={sync.clockName ? `The clock is on ${sync.clockName}'s device` : "The clock is on another device"}
+                  onClick={() => sync.push(state ?? view, "took over the clock", { takeClock: true })}
+                >
+                  Run clock here
+                </Button>
+              ) : (
+                <>
+                  {view.runningSince ? (
+                    <Button onClick={() => act(stopClock)} className={`h-11 flex-1 gap-1.5 border px-4 text-base font-bold ${onBoard}`}><Pause className="h-5 w-5" /> Pause</Button>
+                  ) : view.phase === "final" ? (
+                    <Link href={`/games/${gameId}?complete=1${view.score ? `&us=${view.score.us}&them=${view.score.them}` : ""}`} className="flex-1">
+                      <Button className="h-11 w-full gap-1.5 bg-white px-3 text-base font-bold text-black hover:bg-white/90"><Trophy className="h-5 w-5" /> Log the score</Button>
+                    </Link>
+                  ) : (
+                    <Button
+                      onClick={() => { void enableAlerts(); act(startClock); }}
+                      disabled={view.phase === "pregame" && needsLineup}
+                      title={view.phase === "pregame" && needsLineup ? "Set this game's lineup first" : undefined}
+                      className="h-11 flex-1 gap-1.5 bg-white px-4 text-base font-bold text-black hover:bg-white/90"
+                    >
+                      <Play className="h-5 w-5" /> {view.phase === "pregame" ? "Start game" : view.phase === "halftime" ? (periodCount === 4 ? `Start Q${view.half + 1}` : "Start 2nd half") : "Resume"}
+                    </Button>
+                  )}
+                  {view.phase === "live" && (
+                    <Button
+                      className={`h-9 gap-1 border px-3 font-bold pad:h-11 pad:text-base ${onBoard}`}
+                      onClick={() => {
+                        // Stop the clock first, then ask who called it.
+                        if (view.runningSince) act(stopClock);
+                        setTimeoutOpen("who");
+                      }}
+                    >
+                      <Hand className="h-5 w-5" /> Timeout
+                    </Button>
+                  )}
+                </>
+              )}
+            </div>
           </div>
-        </div>
-        <div className="flex flex-wrap items-center gap-2">
-          <div className="hidden md:block">{clockPlus}</div>
-          {editingClock ? (
-            <form onSubmit={(e) => { e.preventDefault(); saveClock(); }} className="flex items-center gap-1">
-              <input
-                autoFocus
-                onFocus={(e) => e.currentTarget.select()}
-                value={clockInput}
-                onChange={(e) => setClockInput(e.target.value)}
-                onBlur={saveClock}
-                inputMode="numeric"
-                aria-label="Set the clock (minutes:seconds)"
-                className="w-28 rounded-md border bg-background px-2 py-1 text-center font-display text-4xl tabular-nums"
-              />
-            </form>
-          ) : (
-            <button
-              type="button"
-              onClick={() => { if (clockLocked) return; setClockInput(fmt(view.clockSec)); setEditingClock(true); }}
-              title="Tap to set the clock"
-              className="min-w-[6rem] rounded-md px-2 text-center font-display text-4xl font-bold tabular-nums md:min-w-[7.5rem] md:text-5xl"
-            >
-              {fmt(view.clockSec)}
-            </button>
-          )}
-          <div className="hidden items-center gap-2 md:flex">{clockMinusAndStep}</div>
-          {view.runningSince ? (
-            <Button size="lg" variant="secondary" onClick={() => act(stopClock)} disabled={clockLocked} className="gap-2 px-4 md:px-8"><Pause className="h-5 w-5" /> Pause</Button>
-          ) : view.phase === "final" ? (
-            <Link href={`/games/${gameId}?complete=1${view.score ? `&us=${view.score.us}&them=${view.score.them}` : ""}`}>
-              <Button size="lg" className="gap-2"><Trophy className="h-5 w-5" /> Log the final score</Button>
-            </Link>
-          ) : (
-            <Button
-              size="lg"
-              onClick={() => { void enableAlerts(); act(startClock); }}
-              disabled={(view.phase === "pregame" && needsLineup) || clockLocked}
-              title={view.phase === "pregame" && needsLineup ? "Set this game's lineup first" : undefined}
-              className="gap-2 px-4 md:px-8"
-            >
-              <Play className="h-5 w-5" /> {view.phase === "pregame" ? "Start game" : view.phase === "halftime" ? (periodCount === 4 ? `Start Q${view.half + 1}` : "Start 2nd half") : "Resume"}
-            </Button>
-          )}
-          {view.phase === "live" && (
-            <Button
-              variant="secondary"
-              className="gap-1 font-bold"
-              disabled={clockLocked}
-              onClick={() => {
-                // One tap: stop the clock, count the timeout, open the plays.
-                const t = Date.now();
-                setNow(t);
-                setState(callTimeout(state ?? view, t));
-                setPlaysOpen(true);
-              }}
-            >
-              <Hand className="h-5 w-5" /> Timeout{timeoutsOf(view) > 0 ? ` (${timeoutsOf(view)})` : ""}
-            </Button>
-          )}
-          <Button variant="outline" className="hidden gap-1 md:inline-flex" onClick={() => setPlaysOpen(true)}>
-            <BookOpen className="h-5 w-5" /> Plays
-          </Button>
-          <Button
-            variant="ghost"
-            size="icon"
-            className="hidden md:inline-flex"
-            aria-label={alertsOn ? "Turn sub alerts off" : "Turn sub alerts on"}
-            onClick={() => (alertsOn ? setAlertsOn(false) : void enableAlerts())}
-          >
-            {alertsOn ? <Bell className="h-5 w-5" /> : <BellOff className="h-5 w-5" />}
-          </Button>
-          <Button
-            variant="ghost"
-            size="icon"
-            className="hidden md:inline-flex"
-            aria-label={dark ? "Switch to light mode" : "Switch to dark mode"}
-            onClick={() => setDark(!dark)}
-          >
-            {dark ? <Sun className="h-5 w-5" /> : <Moon className="h-5 w-5" />}
-          </Button>
-          {/* Computers only: an iPad already is one. */}
-          {!framed && (
-            <Link href={`/games/${gameId}/display?view=ipad`} className="hidden md:[@media(pointer:fine)]:block">
-              <Button variant="outline" className="gap-1"><Tablet className="h-5 w-5" /> iPad view</Button>
-            </Link>
-          )}
+          {scoreSide("them")}
         </div>
       </header>
 
-      {/* Second-coach mode: who changed what, the clock device, offline, Undo. */}
-      {(sync.activity || clockLocked || !sync.online || sync.conflict) && (
-        <div className="flex flex-wrap items-center gap-x-4 gap-y-1 border-b bg-muted/40 px-3 py-1.5 text-sm md:px-5">
+      {/* Second-coach mode: offline, or both coaches changed something at once. */}
+      {(!sync.online || sync.conflict) && (
+        <div className="flex shrink-0 flex-wrap items-center gap-x-4 gap-y-1 border-b bg-muted/40 px-3 py-1.5 text-sm pad:px-5">
           {!sync.online && <span className="font-semibold text-amber-700 dark:text-amber-300">Offline: changes are saved here and sync when you reconnect.</span>}
-          {sync.activity && (
-            <span className="text-muted-foreground">
-              <span className="font-semibold text-foreground">{sync.activity.mine ? "You" : sync.activity.name}</span>: {sync.activity.change}
-              <span className="ml-1">· {Math.max(0, Math.round((now - sync.activity.at) / 1000))}s ago</span>
-            </span>
-          )}
-          {clockLocked && (
-            <span className="flex items-center gap-2">
-              <span className="text-muted-foreground">Clock runs on {sync.clockName ? `${sync.clockName}'s` : "another"} device.</span>
-              <Button size="sm" variant="outline" className="h-7" disabled={!canWrite} onClick={() => sync.push(state ?? view, "took over the clock", { takeClock: true })}>
-                Run the clock here
-              </Button>
-            </span>
-          )}
           {sync.conflict && (
             <span className="flex items-center gap-2 font-semibold">
               Your change replaced {sync.conflict.name}'s ({sync.conflict.change}).
@@ -1207,8 +1246,8 @@ export default function BasketballCourtDisplay({ framed = false }: { /** Already
       )}
 
       <PlaysViewer
-        open={playsOpen}
-        onClose={() => setPlaysOpen(false)}
+        open={page === "plays"}
+        onClose={() => setPage("court")}
         canEdit={canWrite}
         defaultLayout={view.settings.groupLayout}
         benchSide={benchSideNow(view, view.benchSide ?? benchLocal)}
@@ -1225,12 +1264,16 @@ export default function BasketballCourtDisplay({ framed = false }: { /** Already
         }}
         namesBySpot={Object.fromEntries(spots.filter((x) => x.spot !== null).map((x) => [x.spot, nameOf(x.id)]))}
         clockRunning={view.runningSince !== null}
-        note={view.phase === "live" && view.runningSince === null && timeoutsOf(view) > 0 ? `Timeout ${timeoutsOf(view)} this ${periodCount === 4 ? "quarter" : "half"} · clock stopped at ${fmt(view.clockSec)} until you tap Resume` : null}
+        note={
+          view.phase === "live" && view.runningSince === null && view.timeoutBy
+            ? `${teamNames[view.timeoutBy]} timeout${timeoutRule ? ` (${timeoutsLeft(view, view.timeoutBy, timeoutRule)} left)` : ""} · clock stopped at ${fmt(view.clockSec)}`
+            : null
+        }
         onPauseClock={() => act(stopClock)}
       />
 
       {view.phase === "pregame" && needsLineup && (
-        <div className="flex flex-wrap items-center justify-between gap-3 bg-amber-100 px-3 py-3 text-amber-950 md:px-5 dark:bg-amber-900/40 dark:text-amber-100">
+        <div className="flex shrink-0 flex-wrap items-center justify-between gap-3 bg-amber-100 px-3 py-3 text-amber-950 pad:px-5 dark:bg-amber-900/40 dark:text-amber-100">
           <span className="font-semibold">Set this game's lineup first: who's here and how many sub at a time.</span>
           <Link href={`/games/${gameId}`}><Button size="sm">Set Lineup</Button></Link>
         </div>
@@ -1241,14 +1284,14 @@ export default function BasketballCourtDisplay({ framed = false }: { /** Already
         <div
           role="status"
           aria-live="assertive"
-          className={`flex flex-wrap items-center justify-between gap-2 px-3 py-2 md:gap-3 md:px-5 md:py-3 ${
+          className={`flex shrink-0 flex-wrap items-center justify-between gap-2 px-3 py-2 pad:min-h-[4.25rem] pad:gap-x-4 pad:px-5 pad:landscape:flex-nowrap ${
             due ? "animate-pulse bg-amber-400 text-black" : headsUp || pickFlexSoon ? "bg-amber-100 text-amber-950 dark:bg-amber-900/40 dark:text-amber-100" : "bg-muted/60"
           }`}
         >
-          <div className="min-w-0 text-base leading-snug md:text-lg">
+          <div className="min-w-0 text-base leading-snug pad:text-lg">
             {due ? (
               <>
-                <span className="mr-2 font-display text-xl font-bold uppercase md:text-2xl">{flexNext ? "Closing five now" : "Sub now"}</span>
+                <span className="mr-2 font-display text-xl font-bold uppercase pad:text-2xl">{flexNext ? "Closing five now" : "Sub now"}</span>
                 {subWhat()}
               </>
             ) : flexIn && flexPicked ? (
@@ -1275,10 +1318,10 @@ export default function BasketballCourtDisplay({ framed = false }: { /** Already
               <span className="text-muted-foreground">No more planned subs this half.</span>
             )}
           </div>
-          <div className="flex flex-wrap gap-2">
+          <div className="flex flex-wrap gap-2 pad:shrink-0 pad:flex-nowrap">
             {due ? (
               <>
-                <Button onClick={subMade} className="h-10 bg-black text-white hover:bg-black/80 md:h-11 md:px-8">Sub made</Button>
+                <Button onClick={subMade} className="h-10 bg-black text-white hover:bg-black/80 pad:h-11 pad:px-8">Sub made</Button>
                 <Button variant="outline" onClick={() => act(skipSub)} className="border-black/40 bg-transparent text-black hover:bg-black/10">Skip</Button>
               </>
             ) : (
@@ -1315,7 +1358,7 @@ export default function BasketballCourtDisplay({ framed = false }: { /** Already
         );
         if (problems.length === 0) return null;
         return (
-          <div className="flex flex-wrap items-center justify-between gap-3 border-b bg-amber-50 px-3 py-2 text-amber-950 md:px-5 dark:bg-amber-950/40 dark:text-amber-100">
+          <div className="flex shrink-0 flex-wrap items-center justify-between gap-x-3 gap-y-1 border-b bg-amber-50 px-3 py-1.5 text-amber-950 pad:px-5 dark:bg-amber-950/40 dark:text-amber-100">
             <span className="font-semibold">Pairing rule: {problems.map((p) => p.text).join("; ")}.</span>
             <Button size="sm" variant="outline" onClick={() => setRebalanceOpen(true)}>Rebalance rest of game</Button>
           </div>
@@ -1324,13 +1367,40 @@ export default function BasketballCourtDisplay({ framed = false }: { /** Already
 
       {/* After subs the plan didn't call for: offer to even out the rest of the game. */}
       {view.offPlan && view.phase !== "final" && (
-        <div className="flex flex-wrap items-center justify-between gap-3 border-b bg-sky-50 px-3 py-2 text-sky-950 md:px-5 dark:bg-sky-950/40 dark:text-sky-100">
+        <div className="flex shrink-0 flex-wrap items-center justify-between gap-x-3 gap-y-1 border-b bg-sky-50 px-3 py-1.5 text-sky-950 pad:px-5 dark:bg-sky-950/40 dark:text-sky-100">
           <span className="font-semibold">The lineup changed from the plan.</span>
           <div className="flex gap-2">
             <Button size="sm" onClick={() => setRebalanceOpen(true)}>Rebalance rest of game</Button>
             <Button size="sm" variant="ghost" onClick={() => setState({ ...(state ?? view), offPlan: false })}>Keep the plan</Button>
           </div>
         </div>
+      )}
+
+      {timeoutOpen === "who" && (
+        <WhoCalledDialog
+          state={view}
+          rule={timeoutRule}
+          names={teamNames}
+          clock={fmt(view.clockSec)}
+          onPick={(team) => {
+            act((s, t) => callTimeout(s, t, team));
+            setTimeoutOpen(null);
+            setPage("plays");
+          }}
+          onNone={() => setTimeoutOpen(null)}
+        />
+      )}
+      {timeoutOpen === "edit" && (
+        <TimeoutsDialog
+          gameId={gameId}
+          state={view}
+          names={teamNames}
+          canWrite={canWrite}
+          onAdd={(team) => setState(addTimeout(state ?? view, team))}
+          onTakeBack={(team, per) => setState(takeBackTimeout(state ?? view, team, per))}
+          onError={(err) => toastError(toast, "Couldn't save the timeouts", err)}
+          onClose={() => setTimeoutOpen(null)}
+        />
       )}
 
       {manualOpen && view.phase !== "final" && (
@@ -1412,29 +1482,9 @@ export default function BasketballCourtDisplay({ framed = false }: { /** Already
         />
       )}
 
-      {/* Score and team fouls */}
-      <div className="flex flex-wrap items-center justify-between gap-x-6 gap-y-1 border-b px-3 py-1.5 md:gap-y-2 md:px-5 md:py-2">
-        {(["us", "them"] as const).map((team) => {
-          const pts = view.score?.[team] ?? 0;
-          const label = team === "us" ? teamShortName || teamName || "Us" : game?.opponent || "Them";
-          return (
-            <div key={team} className="flex items-center gap-2">
-              <span className="w-16 truncate text-sm font-semibold uppercase text-muted-foreground md:w-auto md:max-w-[8rem]">{label}</span>
-              <span className="w-10 text-center font-display text-2xl font-bold tabular-nums md:w-12 md:text-3xl" aria-label={`${label} ${pts}`}>{pts}</span>
-              {[1, 2, 3].map((n) => (
-                <Button key={n} size="sm" variant="outline" className="h-9 w-11 text-base font-bold md:h-10" onClick={() => setState(addPoints(state ?? view, team, n, Date.now()))}>
-                  +{n}
-                </Button>
-              ))}
-              <Button size="sm" variant="ghost" className="h-10 w-9 text-muted-foreground" aria-label={`Take a point off ${label}`} disabled={pts === 0} onClick={() => setState(addPoints(state ?? view, team, -1, Date.now()))}>
-                −1
-              </Button>
-            </div>
-          );
-        })}
-        <div className="hidden md:block">{teamFouls}</div>
-      </div>
-
+      {page === "players" && playersPage()}
+      {page === "more" && morePage()}
+      {(page === "court" || page === "plays") && (
       <DndContext
         sensors={sensors}
         onDragStart={(e: DragStartEvent) => {
@@ -1444,82 +1494,62 @@ export default function BasketballCourtDisplay({ framed = false }: { /** Already
         onDragCancel={() => setDragging(null)}
         onDragEnd={onDragEnd}
       >
-      <main className="grid flex-1 gap-2 p-2 md:grid-cols-[minmax(0,1.25fr)_minmax(0,1fr)] md:gap-4 md:p-5">
-        {/* Court */}
-        <section className="flex flex-col gap-2">
-          <div className="mx-auto aspect-[500/470] w-full max-w-[min(100%,36dvh)] md:max-w-[640px]">
-            <HalfCourt spots={spots} nameOf={nameOf} selected={selected} foulCount={(id) => foulsOf(view, id)} onTap={tapPlayer} />
+      <main
+        className={`flex flex-1 flex-col gap-2 p-2 pad:grid pad:min-h-0 pad:gap-3 pad:px-5 pad:py-3 pad:portrait:grid-rows-[minmax(0,1fr)_auto] pad:landscape:grid-cols-[minmax(0,1.15fr)_minmax(0,1fr)] pad:landscape:grid-rows-1`}
+      >
+        {/* Court: as big as the space allows, keeping its shape. */}
+        <section className="pad:flex pad:min-h-0 pad:items-center pad:justify-center pad:[container-type:size]" aria-label="On court">
+          <div className="mx-auto aspect-[500/470] w-full max-w-[min(100%,max(36dvh,15rem))] pad:mx-0 pad:w-[min(100cqw,calc(100cqh*500/470))] pad:max-w-none">
+            <HalfCourt spots={spots} nameOf={nameOf} selected={selected} foulCount={(id) => foulsOf(view, id)} minutesOf={(id) => fmt(view.playedSec[id] ?? 0)} onTap={tapPlayer} />
           </div>
+        </section>
+
+        {/* Bench, most owed first. Phones: small chips. */}
+        <section className="flex min-h-0 flex-col gap-1.5" aria-label="Bench">
           {spots.some((s) => s.spot === null) && (
             <p className="text-center text-sm">Also on court: {joinNames(spots.filter((s) => s.spot === null).map((s) => nameOf(s.id)))}</p>
           )}
-          {/* Phones: the bench right under the court, most-owed first, with minutes. */}
-          <div className="md:hidden">
-            {benchIds.length > 0 && (
-              <ul className={`grid gap-1.5 ${benchIds.length > 4 ? "grid-cols-3" : "grid-cols-2"}`}>
-                {benchIds.map((id) => (
-                  <BenchRow
-                    key={id}
-                    id={id}
-                    name={nameOf(id)}
-                    role={roleOf(id)}
-                    comingIn={upcoming.in.includes(id)}
-                    selected={selected === id}
-                    onTap={tapPlayer}
-                    onTakeOut={(pid) => act((s, t) => takeOut(s, t, pid))}
-                    compact
-                    minutes={fmt(view.playedSec[id] ?? 0)}
-                    status={pace.get(id)?.status}
-                  />
-                ))}
-              </ul>
-            )}
-            <div className="mt-1.5"><OutZone active={dragging !== null} /></div>
-            {selected && (
-              <p className="mt-1.5 text-center text-sm text-muted-foreground">Tap a player to swap with {nameOf(selected)}.</p>
-            )}
-          </div>
-          <p className="hidden text-center text-sm text-muted-foreground md:block">
-            {selected
-              ? `Tap a player on the bench (or court) to swap with ${nameOf(selected)}.`
-              : "Drag a bench player onto someone on the court to sub (or tap two players). The rotation carries on from the new lineup."}
-          </p>
-        </section>
-
-        {/* Bench + playing time (iPad / desktop). Phones: bench strip under the court, the rest in Players / More. */}
-        <section className="hidden flex-col gap-4 md:flex">
-          <div>
-            <h2 className="mb-2 font-display text-xl font-bold uppercase">Bench</h2>
-            {benchIds.length === 0 ? (
-              <p className="text-sm text-muted-foreground">Nobody on the bench.</p>
-            ) : (
-              <ul className="grid grid-cols-1 gap-1.5 xl:grid-cols-2">
-                {benchIds.map((id) => (
-                  <BenchRow
-                    key={id}
-                    id={id}
-                    name={nameOf(id)}
-                    role={roleOf(id)}
-                    comingIn={upcoming.in.includes(id)}
-                    selected={selected === id}
-                    onTap={tapPlayer}
-                    onTakeOut={(pid) => act((s, t) => takeOut(s, t, pid))}
-                  />
-                ))}
-              </ul>
-            )}
-            <div className="mt-2"><OutZone active={dragging !== null} /></div>
-            {selected && onIds.has(selected) && (
-              <Button variant="outline" size="sm" className="mt-2 gap-1" onClick={() => act((s, t) => takeOut(s, t, selected))}>
-                <UserMinus className="h-4 w-4" /> Take {nameOf(selected)} out of the game
-              </Button>
-            )}
-            {outBlock}
-          </div>
-
-          <div>{playingTime}</div>
-
-          {moreActions}
+          <h2 className="hidden font-display text-xl font-bold uppercase pad:landscape:block">Bench</h2>
+          {benchIds.length === 0 ? (
+            <p className="text-sm text-muted-foreground">Nobody on the bench.</p>
+          ) : (
+            <ul
+              className={`grid gap-1.5 ${benchIds.length > 4 ? "grid-cols-3" : "grid-cols-2"} pad:grid-cols-2 pad:auto-rows-[3.25rem] pad:landscape:min-h-0 pad:landscape:flex-1 pad:landscape:auto-rows-[minmax(0,4.5rem)] ${
+                benchIds.length > 7 ? "pad:landscape:grid-cols-2" : "pad:landscape:grid-cols-1"
+              }`}
+            >
+              {benchIds.map((id) => (
+                <BenchRow
+                  key={id}
+                  id={id}
+                  name={nameOf(id)}
+                  role={roleOf(id)}
+                  comingIn={upcoming.in.includes(id)}
+                  selected={selected === id}
+                  onTap={tapPlayer}
+                  compact={!pad}
+                  minutes={fmt(view.playedSec[id] ?? 0)}
+                  status={pace.get(id)?.status}
+                  pace={benchIds.length > 7 ? undefined : pace.get(id)}
+                />
+              ))}
+            </ul>
+          )}
+          <OutZone
+            active={dragging !== null}
+            hint={
+              selected ? (
+                <>
+                  Tap a player to swap with {nameOf(selected)}.
+                  {onIds.has(selected) && (
+                    <Button variant="outline" size="sm" className="gap-1" onClick={() => act((s, t) => takeOut(s, t, selected))}><UserMinus className="h-4 w-4" /> Out of the game</Button>
+                  )}
+                </>
+              ) : view.phase === "final" ? null : (
+                "To sub, drag a bench player onto the court, or tap two players."
+              )
+            }
+          />
         </section>
       </main>
       <DragOverlay dropAnimation={null}>
@@ -1528,72 +1558,15 @@ export default function BasketballCourtDisplay({ framed = false }: { /** Already
         )}
       </DragOverlay>
       </DndContext>
+      )}
 
-      {/* Phones: everything else is one tap away. */}
-      <nav
-        className="fixed inset-x-0 bottom-0 z-30 grid grid-cols-3 border-t bg-background/95 backdrop-blur md:hidden"
-        style={{ paddingBottom: "env(safe-area-inset-bottom)" }}
-        aria-label="Court display"
-      >
-        <button type="button" onClick={() => setPanel("players")} className="flex min-h-14 flex-col items-center justify-center gap-0.5 text-xs font-semibold">
-          <Users className="h-5 w-5" /> Players &amp; fouls
-        </button>
-        <button type="button" onClick={() => setPlaysOpen(true)} className="flex min-h-14 flex-col items-center justify-center gap-0.5 text-xs font-semibold">
-          <BookOpen className="h-5 w-5" /> Plays
-        </button>
-        <button type="button" onClick={() => setPanel("more")} className="flex min-h-14 flex-col items-center justify-center gap-0.5 text-xs font-semibold">
-          <MoreHorizontal className="h-5 w-5" /> More
-        </button>
-      </nav>
-      <Sheet open={panel !== null} onOpenChange={(o) => !o && setPanel(null)}>
-        <SheetContent side="bottom" className="max-h-[85dvh] overflow-y-auto md:hidden">
-          <SheetHeader>
-            <SheetTitle>{panel === "players" ? "Players & fouls" : "More"}</SheetTitle>
-          </SheetHeader>
-          {panel === "players" ? (
-            <div className="mt-3 space-y-4">
-              {teamFouls}
-              {playingTime}
-              {outBlock}
-            </div>
-          ) : (
-            <div className="mt-3 space-y-5">
-              <div>
-                <div className="mb-2 text-xs font-semibold uppercase tracking-wider text-muted-foreground">Adjust the clock</div>
-                <div className="flex flex-wrap items-center gap-2">
-                  {clockPlus}
-                  <span className="font-display text-2xl font-bold tabular-nums">{fmt(view.clockSec)}</span>
-                  {clockMinusAndStep}
-                </div>
-              </div>
-              <label className="flex items-center justify-between gap-3 text-sm font-semibold">
-                Sub alerts (chime and vibration)
-                <Button size="sm" variant={alertsOn ? "default" : "outline"} onClick={() => (alertsOn ? setAlertsOn(false) : void enableAlerts())}>
-                  {alertsOn ? "On" : "Off"}
-                </Button>
-              </label>
-              <label className="flex items-center justify-between gap-3 text-sm font-semibold">
-                Dark mode
-                <Button size="sm" variant={dark ? "default" : "outline"} aria-pressed={dark} onClick={() => setDark(!dark)}>
-                  {dark ? "On" : "Off"}
-                </Button>
-              </label>
-              {!framed && (
-                <Link href={`/games/${gameId}/display?view=ipad`} className="flex items-center justify-between gap-3 text-sm font-semibold">
-                  See it as on an iPad
-                  <Button size="sm" variant="outline" className="gap-1"><Tablet className="h-4 w-4" /> iPad view</Button>
-                </Link>
-              )}
-              {selected && onIds.has(selected) && (
-                <Button variant="outline" className="w-full gap-1" onClick={() => { act((s, t) => takeOut(s, t, selected)); setPanel(null); }}>
-                  <UserMinus className="h-4 w-4" /> Take {nameOf(selected)} out of the game
-                </Button>
-              )}
-              {moreActions}
-            </div>
-          )}
-        </SheetContent>
-      </Sheet>
+      {/* What another coach just did, for a few seconds, just above the bottom bar so nothing moves or is covered. */}
+      {sync.activity && !sync.activity.mine && now - sync.activity.at < 8000 && (
+        <div className="pointer-events-none fixed inset-x-0 bottom-[calc(4rem+env(safe-area-inset-bottom))] z-30 flex justify-center pad:bottom-[calc(4.75rem+env(safe-area-inset-bottom))]" aria-live="polite">
+          <span className="max-w-[90%] truncate rounded-full bg-foreground px-3 py-1 text-sm text-background shadow-lg"><span className="font-bold">{sync.activity.name}</span>: {sync.activity.change}</span>
+        </div>
+      )}
+      <CourtNav page={page} onPage={setPage} />
     </div>
   );
 }

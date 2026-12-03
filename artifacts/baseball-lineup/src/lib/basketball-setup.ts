@@ -1,4 +1,5 @@
 import type { BasketballPlayer, BasketballRole, BasketballSettings, GuardPosition, RotationInput } from "@/lib/basketball-rotation";
+import type { TimeoutRule } from "@/lib/basketball-live";
 import { DEFAULT_REBALANCE_RULES, type RebalanceRules } from "@/lib/basketball-rebalance";
 
 // The team's Bench Sheet setup (GET /api/basketball-rotation), shared by the
@@ -31,6 +32,28 @@ export interface TeamRules {
   format?: { periods: 2 | 4; periodMinutes: number };
   neverTogether?: string[][];
   atLeastOne?: { label: string; ids: string[] }[];
+  /** Timeouts each team usually gets (missing = not set). */
+  timeouts?: TimeoutRule;
+  /** Games with their own timeout rule, by game id. */
+  gameTimeouts?: Record<string, TimeoutRule>;
+}
+
+/** The timeouts each team gets in this game: its own rule, else the team's usual one, else null. */
+export function timeoutRuleFor(rules: TeamRules | undefined, gameId: number | null): TimeoutRule | null {
+  return (gameId ? rules?.gameTimeouts?.[String(gameId)] : undefined) ?? rules?.timeouts ?? null;
+}
+
+/** `usual` makes it the team's usual rule; otherwise it's this game's own (null = back to the usual). */
+export async function saveTimeoutRule(gameId: number, rule: TimeoutRule | null, usual: boolean): Promise<void> {
+  const r = await fetch(`${BASE}/api/basketball-games/${gameId}/timeouts`, {
+    method: "PUT",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify({ rule, usual }),
+  });
+  if (!r.ok) {
+    const body = (await r.json().catch(() => null)) as { error?: string } | null;
+    throw new Error(body?.error ?? `Couldn't save the timeouts (${r.status})`);
+  }
 }
 
 /** The rebalance limits with defaults filled in. */

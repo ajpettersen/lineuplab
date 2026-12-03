@@ -32,6 +32,8 @@ import {
   bonusLabel,
   callTimeout,
   timeoutsOf,
+  timeoutsLeft,
+  takeBackTimeout,
   totalShifts,
   elapsedGameSec,
   type LiveState,
@@ -358,6 +360,37 @@ for (const subSize of [1, 3, 4]) {
   s = callTimeout(startClock(s, 40_000), 50_000);
   assert.equal(timeoutsOf(s), 2);
   assert.equal(timeoutsOf({ ...s, half: 2 }), 0, "counted per half");
+}
+
+// Timeouts by team, how many are left per half or per game, and taking one back.
+{
+  const half = { count: 2, per: "half" } as const;
+  const game = { count: 3, per: "game" } as const;
+  let s = startClock(startState(input), 0);
+  assert.equal(timeoutsLeft(s, "us", half), 2);
+  s = callTimeout(s, 1000, "us");
+  assert.equal(s.timeoutBy, "us");
+  s = callTimeout(startClock(s, 2000), 3000, "them");
+  assert.equal(s.timeoutBy, "them");
+  assert.equal(startClock(s, 4000).timeoutBy, null, "over once the clock runs");
+  assert.deepEqual([timeoutsLeft(s, "us", half), timeoutsLeft(s, "them", half)], [1, 1]);
+  const brk: LiveState = { ...s, phase: "halftime" };
+  assert.equal(timeoutsLeft(brk, "us", half), 2, "a new half's timeouts from halftime on");
+  assert.equal(timeoutsLeft(brk, "us", game), 2, "per game carries over");
+  s = callTimeout(callTimeout({ ...s, half: 2 }, 5000, "us"), 5000, "us");
+  assert.equal(timeoutsLeft(callTimeout(s, 5000, "us"), "us", half), 0, "never below zero");
+  assert.deepEqual([timeoutsOf(s, "us"), timeoutsOf(s, "us", "game")], [2, 3]);
+  s = takeBackTimeout(s, "us");
+  assert.deepEqual([timeoutsOf(s, "us"), timeoutsOf(s, "us", "game")], [1, 2]);
+  s = takeBackTimeout(takeBackTimeout(s, "us", "game"), "us", "game");
+  assert.equal(timeoutsOf(s, "us", "game"), 0);
+  assert.equal(takeBackTimeout(s, "us", "game"), s, "nothing to take back");
+  // Quarters: Q1 and Q2 share one half's timeouts.
+  const q = startClock(startState({ ...input, settings: { ...DEFAULT_BASKETBALL_SETTINGS, periods: 4, halfMinutes: 8, shiftMinutes: 4 } }), 0);
+  const q1 = callTimeout(q, 1000, "us");
+  assert.equal(timeoutsLeft({ ...q1, half: 2 }, "us", half), 1);
+  assert.equal(timeoutsLeft({ ...q1, half: 3 }, "us", half), 2);
+  assert.equal(timeoutsLeft({ ...q1, half: 2, phase: "halftime" }, "us", half), 2);
 }
 
 // Quarters: four periods, a break after each, fouls reset each quarter, bonus at 5.
