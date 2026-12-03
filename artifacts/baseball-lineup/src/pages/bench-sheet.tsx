@@ -44,6 +44,9 @@ import {
 const BASE = import.meta.env.BASE_URL.replace(/\/$/, "");
 const QUERY_KEY = BASKETBALL_SETUP_KEY;
 
+/** Players on the floor. */
+const ON_COURT = 5;
+
 type Tags = SetupTags;
 type GameDay = SetupGameDay;
 type RotationSetup = BasketballSetup;
@@ -61,8 +64,8 @@ function toDraft(setup: RotationSetup): Draft {
 const inputClass =
   "mt-1 w-full rounded-md border border-input bg-background px-3 py-2 text-base focus:outline-none focus:ring-2 focus:ring-ring disabled:opacity-60";
 
-function NumberField({ label, value, step, min, onChange, disabled, hint }: {
-  label: string; value: number; step: number; min: number; onChange: (n: number) => void; disabled: boolean; hint?: string;
+function NumberField({ label, value, step, min, max, onChange, disabled, hint }: {
+  label: string; value: number; step: number; min: number; max?: number; onChange: (n: number) => void; disabled: boolean; hint?: string;
 }) {
   return (
     <label className="block text-sm font-semibold">
@@ -73,6 +76,7 @@ function NumberField({ label, value, step, min, onChange, disabled, hint }: {
         value={Number.isFinite(value) ? value : ""}
         step={step}
         min={min}
+        max={max}
         disabled={disabled}
         onChange={(e) => onChange(e.target.value === "" ? Number.NaN : Number(e.target.value))}
         className={inputClass}
@@ -87,12 +91,13 @@ export default function BenchSheetPage() {
   const { toast } = useToast();
   const confirm = useConfirm();
   const [, navigate] = useLocation();
-  const { can } = usePermission();
+  const { can, isLoading: permissionLoading } = usePermission();
   const canEdit = can("partial");
   const { teamName, sportProfile } = useTeamSettings();
   const { data, isLoading, isError, refetch } = useQuery({ queryKey: QUERY_KEY, queryFn: fetchSetup, select: normalizeSetup });
   const [draft, setDraft] = useState<Draft | null>(null);
   const [dirty, setDirty] = useState(false);
+  const layout: GroupLayoutId = data?.settings.groupLayout ?? "guards-front";
 
   // Take the server copy whenever there are no local edits to protect.
   useEffect(() => {
@@ -106,10 +111,13 @@ export default function BenchSheetPage() {
 
   const save = useMutation({
     mutationFn: async (d: Draft) => {
+      // Guard and front spots only matter (and only show) in Guards / Front; don't let old ones block other saves.
+      const s = d.settings;
+      const spots = layout !== "guards-front" && s.guardSpots + s.frontSpots !== ON_COURT ? { guardSpots: 2, frontSpots: 3 } : {};
       const r = await fetch(`${BASE}/api/basketball-rotation`, {
         method: "PUT",
         headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ ...d.settings, playerTags: d.tags, gameDay: d.gameDay }),
+        body: JSON.stringify({ ...s, ...spots, playerTags: d.tags, gameDay: d.gameDay }),
       });
       if (!r.ok) {
         const body = (await r.json().catch(() => null)) as { error?: string } | null;
@@ -172,7 +180,6 @@ export default function BenchSheetPage() {
     return players.map((p) => ({ ...p, name: short.get(p.id) ?? p.name }));
   }, [players]);
   const absentIds = useMemo(() => (draft?.gameDay.absentIds ?? []).map(String), [draft]);
-  const layout: GroupLayoutId = data?.settings.groupLayout ?? "guards-front";
   const groups = useMemo(() => (draft ? groupsFor({ ...draft.settings, groupLayout: layout }) : []), [draft, layout]);
   const queues = useMemo(
     () => (draft ? groupedQueues(players, { ...draft.settings, groupLayout: layout }, draft.gameDay.order.map(String), absentIds) : []),
@@ -204,6 +211,7 @@ export default function BenchSheetPage() {
   const benchOrder = useMemo(() => (draft?.gameDay.order ?? []).map(String), [draft]);
   const priority = useSeasonPriority(players, prioritySettings, benchOrder, absentIds);
 
+  const spotsWrong = !!draft && layout === "guards-front" && draft.settings.guardSpots + draft.settings.frontSpots !== ON_COURT;
   const header = (
     <div className="flex flex-wrap items-start justify-between gap-3">
       <div>
@@ -219,7 +227,7 @@ export default function BenchSheetPage() {
       {canEdit && draft && (
         <div className="flex items-center gap-2">
           {/* A first guess that's already right can be saved as it is. */}
-          <Button onClick={() => save.mutate(draft)} disabled={(!dirty && data?.saved !== false) || save.isPending}>
+          <Button onClick={() => save.mutate(draft)} disabled={(!dirty && data?.saved !== false) || spotsWrong || save.isPending}>
             {save.isPending && <Loader2 className="mr-2 h-4 w-4 animate-spin" />}
             Save
           </Button>
@@ -282,6 +290,13 @@ export default function BenchSheetPage() {
   const setSetting = (key: keyof BasketballSettings, value: number) =>
     update((d) => ({ ...d, settings: { ...d.settings, [key]: value } }));
   const setGameDay = (change: Partial<GameDay>) => update((d) => ({ ...d, gameDay: { ...d.gameDay, ...change } }));
+  // Five on the floor: changing one group's spots gives the rest to the other.
+  const setSpots = (key: "guardSpots" | "frontSpots", n: number) => {
+    if (!Number.isFinite(n)) return setSetting(key, n);
+    const spots = Math.max(0, Math.min(ON_COURT, Math.round(n)));
+    const other = key === "guardSpots" ? "frontSpots" : "guardSpots";
+    update((d) => ({ ...d, settings: { ...d.settings, [key]: spots, [other]: ON_COURT - spots } }));
+  };
   const absent = new Set(draft.gameDay.absentIds);
   const shiftsPerHalf = draft.settings.shiftMinutes > 0 ? Math.ceil(draft.settings.halfMinutes / draft.settings.shiftMinutes - 1e-9) : 0;
   const hasFlex = draft.settings.flexShifts > 0;
@@ -290,6 +305,12 @@ export default function BenchSheetPage() {
     <div className="space-y-6">
       {header}
 
+      {readOnly && !permissionLoading && (
+        <Alert>
+          <AlertCircle className="h-4 w-4" />
+          <AlertDescription>View only: you can print this sheet, but not change it.</AlertDescription>
+        </Alert>
+      )}
       {!data.saved && canEdit && (
         <Alert>
           <AlertCircle className="h-4 w-4" />
@@ -367,9 +388,14 @@ export default function BenchSheetPage() {
               <NumberField label="Shift length (min)" value={draft.settings.shiftMinutes} step={0.5} min={0.5} onChange={(n) => setSetting("shiftMinutes", n)} disabled={readOnly} hint={shiftsPerHalf ? `${shiftsPerHalf} shifts a ${draft.settings.periods === 4 ? "quarter" : "half"}` : undefined} />
               {layout === "guards-front" && (
                 <>
-                  <NumberField label="Guard spots" value={draft.settings.guardSpots} step={1} min={0} onChange={(n) => setSetting("guardSpots", n)} disabled={readOnly} />
-                  <NumberField label="Front spots" value={draft.settings.frontSpots} step={1} min={0} onChange={(n) => setSetting("frontSpots", n)} disabled={readOnly} hint={`${(draft.settings.guardSpots || 0) + (draft.settings.frontSpots || 0)} on court`} />
+                  <NumberField label="Guard spots" value={draft.settings.guardSpots} step={1} min={0} max={ON_COURT} onChange={(n) => setSpots("guardSpots", n)} disabled={readOnly} />
+                  <NumberField label="Front spots" value={draft.settings.frontSpots} step={1} min={0} max={ON_COURT} onChange={(n) => setSpots("frontSpots", n)} disabled={readOnly} hint={spotsWrong ? undefined : "5 on court in all"} />
                 </>
+              )}
+              {spotsWrong && (
+                <p role="alert" className="col-span-2 text-sm font-semibold text-destructive">
+                  Guard and front spots have to add up to 5 (now {(draft.settings.guardSpots || 0) + (draft.settings.frontSpots || 0)}).
+                </p>
               )}
               <NumberField label="Flex shifts" value={draft.settings.flexShifts} step={1} min={0} onChange={(n) => setSetting("flexShifts", n)} disabled={readOnly} hint="Coach's pick at the end of the game" />
             </div>
@@ -382,6 +408,7 @@ export default function BenchSheetPage() {
           <CardTitle>Who's here?</CardTitle>
           <Button
             variant="outline"
+            className={readOnly ? "hidden" : undefined}
             onClick={() => {
               const order = reshuffleStartingOrder(players, { ...draft.settings, groupLayout: layout }, absentIds);
               setGameDay({ order: order.map(Number) });
@@ -400,6 +427,7 @@ export default function BenchSheetPage() {
                   type="button"
                   role="switch"
                   aria-checked={here}
+                  disabled={readOnly}
                   onClick={() => setGameDay({ absentIds: here ? [...draft.gameDay.absentIds, p.id] : draft.gameDay.absentIds.filter((id) => id !== p.id) })}
                   className={`min-h-10 rounded-full border-2 px-4 text-sm font-semibold transition-colors ${here ? "border-primary bg-primary/10 text-primary" : "border-border text-muted-foreground line-through"}`}
                 >
@@ -414,6 +442,7 @@ export default function BenchSheetPage() {
                 key={q.group.key}
                 title={`${q.group.label} — starting order`}
                 players={q.players}
+                disabled={readOnly}
                 onReorder={(ids) => setGameDay({ order: reorderGroup(queues, i, ids.map(String), draft.gameDay.order.map(String)).map(Number) })}
               />
             ))}
@@ -486,8 +515,8 @@ export default function BenchSheetPage() {
       {/* Save stays in reach however far down the page the change was (above the phone tab bar). */}
       {dirty && canEdit && (
         <div className="sticky bottom-[calc(4.5rem+env(safe-area-inset-bottom))] z-20 flex items-center justify-between gap-3 rounded-lg border-2 border-primary bg-background px-4 py-2 shadow-lg md:bottom-4">
-          <span className="text-sm font-semibold">Unsaved changes</span>
-          <Button className="h-11 px-6" onClick={() => save.mutate(draft)} disabled={save.isPending}>
+          <span className="text-sm font-semibold">{spotsWrong ? "Guard and front spots have to add up to 5" : "Unsaved changes"}</span>
+          <Button className="h-11 px-6" onClick={() => save.mutate(draft)} disabled={spotsWrong || save.isPending}>
             {save.isPending && <Loader2 className="mr-2 h-4 w-4 animate-spin" />}
             Save changes
           </Button>

@@ -18,6 +18,7 @@ import {
   type Point,
 } from "@/lib/basketball-plays";
 import { COURT_WITH_BENCH_VIEWBOX, CourtLines, HOT_STROKE, PEN_STROKE, PlayLayers } from "@/components/basketball/court";
+import { keepAttached } from "@/components/basketball/play-attach";
 import type { PlayDraft } from "@/components/basketball/play-editor";
 
 type Tool = "move" | "erase" | PlayActionType;
@@ -157,7 +158,7 @@ export function PlayWhiteboard({
     else if (drag) {
       if (!drag.moved && Math.hypot(p.x - drag.from.x, p.y - drag.from.y) < 6) return;
       if (!drag.moved) setDrag({ ...drag, moved: true });
-      setData((d) => ({ ...d, players: d.players.map((x) => (x.spot === drag.spot ? { ...x, x: Math.round(p.x), y: Math.round(p.y) } : x)) }));
+      setData((d) => keepAttached(d, { ...d, players: d.players.map((x) => (x.spot === drag.spot ? { ...x, x: Math.round(p.x), y: Math.round(p.y) } : x)) }));
     } else if (stroke) {
       const last = stroke.points[stroke.points.length - 1];
       if (Math.hypot(last.x - p.x, last.y - p.y) >= 3) setStroke({ ...stroke, points: [...stroke.points, p] });

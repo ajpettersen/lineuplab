@@ -1,4 +1,4 @@
-import { useEffect, useRef, useState, type PointerEvent } from "react";
+import { useEffect, useMemo, useRef, useState, type PointerEvent } from "react";
 import { Loader2, Move, RotateCcw, Trash2, Undo2 } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
@@ -7,13 +7,13 @@ import { Textarea } from "@/components/ui/textarea";
 import { GROUP_LAYOUT_IDS, GROUP_LAYOUTS, type CourtSpot, type GroupLayoutId } from "@/lib/basketball-rotation";
 import {
   ACTION_LABELS,
+  addStroke,
   blankPlay,
   clampToCourt,
   distanceToLine,
   moveLine,
   moveLineEnd,
-  pathLength,
-  simplifyStroke,
+  positionsAt,
   smoothPath,
   stepCount,
   zigzagPath,
@@ -25,6 +25,7 @@ import {
   type Point,
 } from "@/lib/basketball-plays";
 import { CourtLines, PlayLayers } from "@/components/basketball/court";
+import { keepAttached } from "@/components/basketball/play-attach";
 
 type Tool = "move" | PlayActionType;
 
@@ -96,15 +97,19 @@ export function PlayEditor({
   const [name, setName] = useState(initial?.name ?? "");
   const [notes, setNotes] = useState(initial?.notes ?? "");
   const [groupLayout, setGroupLayout] = useState<GroupLayoutId>(initial?.groupLayout ?? defaultLayout);
-  const [data, setData] = useState<PlayData>(() => initial?.data ?? blankPlay());
+  const [data, setDataRaw] = useState<PlayData>(() => initial?.data ?? blankPlay());
   const [tool, setTool] = useState<Tool>("cut");
   const [step, setStep] = useState<number>(() => stepCount(initial?.data ?? blankPlay()));
-  const [stroke, setStroke] = useState<Point[] | null>(null);
+  const [stroke, setStroke] = useState<{ type: PlayActionType; points: Point[] } | null>(null);
   const [dragSpot, setDragSpot] = useState<CourtSpot | null>(null);
   // Line editing (Select / Move tool): the selected line and what's being dragged.
   const [selected, setSelected] = useState<number | null>(null);
   const [lineDrag, setLineDrag] = useState<{ index: number; mode: "line" | "start" | "end"; last: Point } | null>(null);
   const svgRef = useRef<SVGSVGElement>(null);
+  // Every change keeps later steps' lines on their players.
+  const setData = (change: (d: PlayData) => PlayData) => setDataRaw((d) => keepAttached(d, change(d)));
+  // Where everyone is when this step starts (the last one left them there), and who has the ball.
+  const now = useMemo(() => positionsAt(data, step), [data, step]);
 
   const current = JSON.stringify([name, notes ?? "", groupLayout, data]);
   const [opened] = useState(current);
@@ -152,11 +157,12 @@ export function PlayEditor({
   const nearestSpot = (p: Point): CourtSpot | null => {
     let best: CourtSpot | null = null;
     let bestD = 34;
-    for (const pl of data.players) {
-      const d = Math.hypot(pl.x - p.x, pl.y - p.y);
+    for (const { spot } of data.players) {
+      const at = now.positions[spot];
+      const d = Math.hypot(at.x - p.x, at.y - p.y);
       if (d < bestD) {
         bestD = d;
-        best = pl.spot;
+        best = spot;
       }
     }
     return best;
@@ -176,7 +182,10 @@ export function PlayEditor({
       }
       const spot = nearestSpot(p);
       if (spot !== null) {
-        setDragSpot(spot);
+        setSelected(null);
+        // The set-up is step 1; after that, dragging someone draws their cut.
+        if (step === 1) setDragSpot(spot);
+        else setStroke({ type: "cut", points: [now.positions[spot], p] });
         return;
       }
       let hit: number | null = null;
@@ -196,8 +205,7 @@ export function PlayEditor({
     setSelected(null);
     // Start from the nearest player when the stroke begins on one.
     const spot = nearestSpot(p);
-    const startAt = spot ? data.players.find((x) => x.spot === spot)! : p;
-    setStroke([{ x: startAt.x, y: startAt.y }, p]);
+    setStroke({ type: tool, points: [spot !== null && tool !== "pen" ? now.positions[spot] : p, p] });
   };
   const onMove = (e: PointerEvent<SVGSVGElement>) => {
     if (dragSpot === null && !stroke && !lineDrag) return;
@@ -210,26 +218,12 @@ export function PlayEditor({
     } else if (dragSpot !== null) {
       setData((d) => ({ ...d, players: d.players.map((x) => (x.spot === dragSpot ? { ...x, x: Math.round(p.x), y: Math.round(p.y) } : x)) }));
     } else if (stroke) {
-      const last = stroke[stroke.length - 1];
-      if (Math.hypot(last.x - p.x, last.y - p.y) >= 3) setStroke([...stroke, p]);
+      const last = stroke.points[stroke.points.length - 1];
+      if (Math.hypot(last.x - p.x, last.y - p.y) >= 3) setStroke({ ...stroke, points: [...stroke.points, p] });
     }
   };
   const onUp = () => {
-    if (stroke && tool !== "move") {
-      let points = simplifyStroke(stroke, tool);
-      // Ending on a player: stop just short so the arrowhead / screen bar shows.
-      const end = points[points.length - 1];
-      const target = tool === "pen" ? undefined : data.players.find((p) => Math.hypot(p.x - end.x, p.y - end.y) < 30);
-      if (target && points.length >= 2) {
-        const prev = points[points.length - 2];
-        const len = Math.hypot(target.x - prev.x, target.y - prev.y) || 1;
-        const back = Math.min(28, len - 4);
-        points = [...points.slice(0, -1), { x: Math.round(target.x - ((target.x - prev.x) / len) * back), y: Math.round(target.y - ((target.y - prev.y) / len) * back) }];
-      }
-      if (pathLength(points) >= 18) {
-        setData((d) => ({ ...d, actions: [...d.actions, { type: tool, step, points }] }));
-      }
-    }
+    if (stroke) setData((d) => addStroke(d, stroke.type, step, stroke.points, now.positions) ?? d);
     setStroke(null);
     setDragSpot(null);
     setLineDrag(null);
@@ -273,25 +267,25 @@ export function PlayEditor({
             {selectedAction && (
               <path d={smoothPath(selectedAction.points)} fill="none" stroke="#2563eb" strokeWidth="14" strokeLinecap="round" strokeLinejoin="round" opacity="0.25" />
             )}
-            <PlayLayers data={data} groupLayout={groupLayout} uptoStep={step} showStepNumbers />
+            <PlayLayers data={data} groupLayout={groupLayout} uptoStep={step} showStepNumbers positions={now.positions} ballHolder={now.holder} />
             {selectedAction &&
               [selectedAction.points[0], selectedAction.points[selectedAction.points.length - 1]].map((q, i) => (
                 <circle key={i} cx={q.x} cy={q.y} r="8" fill="#fff" stroke="#2563eb" strokeWidth="3" />
               ))}
-            {stroke && tool !== "move" && (
+            {stroke && (
               <path
-                d={tool === "dribble" ? zigzagPath(stroke) : tool === "pass" ? smoothPath([stroke[0], stroke[stroke.length - 1]]) : smoothPath(stroke)}
+                d={stroke.type === "dribble" ? zigzagPath(stroke.points) : stroke.type === "pass" ? smoothPath([stroke.points[0], stroke.points[stroke.points.length - 1]]) : smoothPath(stroke.points)}
                 fill="none"
                 stroke="#b45309"
                 strokeWidth="3"
-                strokeDasharray={tool === "pass" ? "9 7" : undefined}
+                strokeDasharray={stroke.type === "pass" ? "9 7" : undefined}
                 opacity="0.8"
               />
             )}
           </svg>
         </div>
         <p className="text-center text-xs text-muted-foreground">
-          {TOOLS.find((t) => t.tool === tool)?.hint}. Start a line on a player to draw from them.
+          {step > 1 && tool === "move" ? "Drag a player to where they go next. Tap a line to select it" : TOOLS.find((t) => t.tool === tool)?.hint}. {tool === "pen" ? "" : "Start a line on a player to draw from them."}
         </p>
       </div>
 
@@ -319,7 +313,7 @@ export function PlayEditor({
             </Button>
           </div>
           <p className="text-xs text-muted-foreground">
-            Lines you draw go in step {step} ({thisStep} so far). Earlier steps show faded; later steps are hidden while you draw.
+            Lines you draw go in step {step} ({thisStep} so far). {step > 1 && `Players start where step ${step - 1} left them. `}Earlier steps show faded; later steps are hidden while you draw.
           </p>
         </div>
 
