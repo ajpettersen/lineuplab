@@ -19,7 +19,10 @@
 import { placeInSpots, rebalance, type RebalanceResult, type RebalanceRules } from "./basketball-rebalance.ts";
 import {
   CUSTOM_GROUP,
+  gameLength,
   groupsFor,
+  minutesBefore,
+  periodLength,
   periodsOf,
   shiftSlots,
   startingQueues,
@@ -157,7 +160,7 @@ export function addFoul(s: LiveState, id: string, delta: 1 | -1 = 1, now = Date.
   const current = s.fouls?.[id] ?? 0;
   const next = Math.max(0, Math.min(FOUL_OUT, current + delta));
   if (next === current) return s;
-  const half = String(s.half);
+  const half = foulPeriod(s);
   let out: LiveState = {
     ...s,
     fouls: { ...(s.fouls ?? {}), [id]: next },
@@ -172,12 +175,12 @@ export function addFoul(s: LiveState, id: string, delta: 1 | -1 = 1, now = Date.
 }
 
 export function teamFoulsOf(s: LiveState, who: "us" | "them" = "us"): number {
-  return (who === "us" ? s.teamFouls : s.oppFouls)?.[String(s.half)] ?? 0;
+  return (who === "us" ? s.teamFouls : s.oppFouls)?.[foulPeriod(s)] ?? 0;
 }
 
 /** The other team's fouls (a tap per foul; −1 to correct). */
 export function addOppFoul(s: LiveState, delta: 1 | -1 = 1): LiveState {
-  const half = String(s.half);
+  const half = foulPeriod(s);
   return { ...s, oppFouls: { ...(s.oppFouls ?? {}), [half]: Math.max(0, (s.oppFouls?.[half] ?? 0) + delta) } };
 }
 
@@ -187,10 +190,13 @@ export function bonusLabel(teamFouls: number, periods = 2): string | null {
   return teamFouls >= DOUBLE_BONUS_AT ? "Double bonus" : teamFouls >= BONUS_AT ? "Bonus" : null;
 }
 
-/** 2 = halves, 4 = quarters. */
+/** Periods in this game: 2 halves or 4 quarters, plus any overtimes. */
 export function periodsIn(s: Pick<LiveState, "settings">): number {
-  return periodsOf(s.settings);
+  return periodsOf(s.settings) + (s.settings.overtimes?.length ?? 0);
 }
+
+/** Team fouls carry into overtime from the last period. */
+const foulPeriod = (s: LiveState) => String(Math.min(s.half, periodsOf(s.settings)));
 
 /**
  * Note who just went on or off court (call after every change). Players
@@ -242,7 +248,8 @@ const timeoutPeriod = (s: LiveState) => Math.min(periodsIn(s), s.phase === "half
 /** The periods that share one allowance right now: this half's (a half is two quarters), or the whole game's. */
 function timeoutPeriods(s: LiveState, per: TimeoutRule["per"]): number[] {
   const all = Array.from({ length: periodsIn(s) }, (_, i) => i + 1);
-  const halfOf = (period: number) => Math.ceil(period / (periodsIn(s) / 2));
+  // Overtime goes with the last half.
+  const halfOf = (period: number) => Math.min(2, Math.ceil(period / (periodsOf(s.settings) / 2)));
   return per === "game" ? all : all.filter((p) => halfOf(p) === halfOf(timeoutPeriod(s)));
 }
 
@@ -271,18 +278,18 @@ export function timeoutsOf(s: LiveState, team: Team = "us", per: TimeoutRule["pe
   return timeoutPeriods(s, per).reduce((sum, p) => sum + (s[timeoutKey(team)]?.[String(p)] ?? 0), 0);
 }
 
-/** Timeouts a team has left under the rule (never below 0). */
+/** Timeouts a team has left under the rule (never below 0). Each overtime adds one to what was left. */
 export function timeoutsLeft(s: LiveState, team: Team, rule: TimeoutRule): number {
-  return Math.max(0, rule.count - timeoutsOf(s, team, rule.per));
+  const extra = Math.max(0, timeoutPeriod(s) - periodsOf(s.settings));
+  return Math.max(0, rule.count + extra - timeoutsOf(s, team, rule.per));
 }
 
 /** Game seconds elapsed (both halves). */
 export function elapsedGameSec(s: LiveState): number {
-  const period = s.settings.halfMinutes * 60;
   if (s.phase === "pregame") return 0;
-  if (s.phase === "final") return period * periodsIn(s);
-  if (s.phase === "halftime") return period * s.half;
-  return (s.half - 1) * period + (period - s.clockSec);
+  if (s.phase === "final") return gameLength(s.settings) * 60;
+  if (s.phase === "halftime") return minutesBefore(s.settings, s.half + 1) * 60;
+  return (minutesBefore(s.settings, s.half) + periodLength(s.settings, s.half)) * 60 - s.clockSec;
 }
 
 /** Points for us or them (negative to correct), logged with who was on court. */
@@ -401,7 +408,7 @@ export function settle(s: LiveState, now: number): LiveState {
 export function startClock(s: LiveState, now: number): LiveState {
   if (s.phase === "final") return s;
   if (s.phase === "halftime") {
-    return { ...s, timeoutBy: null, phase: "live", half: s.half + 1, clockSec: s.settings.halfMinutes * 60, runningSince: now };
+    return { ...s, timeoutBy: null, phase: "live", half: s.half + 1, clockSec: periodLength(s.settings, s.half + 1) * 60, runningSince: now };
   }
   const starterIds = s.phase === "pregame" ? onCourtIds(s) : s.starterIds;
   return { ...s, phase: "live", runningSince: s.runningSince ?? now, starterIds, timeoutBy: null };
@@ -417,15 +424,58 @@ export function stopClock(s: LiveState, now: number): LiveState {
  * Moving it is treated as game time passing (or being taken back) for the
  * players on the floor right now: winding it down credits them, adding time
  * back takes it off (never below zero).
+ *
+ * After a period has ended (halftime or final), putting time back reopens that
+ * period with the clock stopped, and takes the time off the five who finished
+ * it. Left alone, the game just goes on to the next period.
  */
 export function setClock(s: LiveState, now: number, clockSec: number): LiveState {
   const settled = settle(s, now);
-  const max = s.settings.halfMinutes * 60;
+  const max = periodLength(s.settings, s.half) * 60;
   const value = Math.max(0, Math.min(max, clockSec));
+  if (settled.phase === "halftime" || settled.phase === "final") {
+    if (value <= EPS) return settled;
+    const before = elapsedGameSec(settled);
+    const finished = (settled.lineupLog ?? []).filter((l) => l.at < before - EPS).pop()?.on ?? onCourtIds(settled);
+    const playedSec = { ...settled.playedSec };
+    for (const id of finished) playedSec[id] = Math.max(0, (playedSec[id] ?? 0) - value);
+    // A change made during the break now happened before the time that's left.
+    const lineupLog = settled.lineupLog?.filter((l) => l.at <= before - value);
+    return { ...withoutUnplayedOvertime(settled), phase: "live", clockSec: value, playedSec, runningSince: null, ...(lineupLog ? { lineupLog } : {}) };
+  }
   const passed = settled.clockSec - value;
   const playedSec = { ...settled.playedSec };
   for (const id of onCourtIds(settled)) playedSec[id] = Math.max(0, (playedSec[id] ?? 0) + passed);
   return { ...settled, clockSec: value, playedSec, runningSince: settled.runningSince === null ? null : now };
+}
+
+/** Overtimes that were added but haven't started are taken off again. */
+function withoutUnplayedOvertime(s: LiveState): LiveState {
+  const played = Math.max(0, s.half - periodsOf(s.settings));
+  if ((s.settings.overtimes?.length ?? 0) <= played) return s;
+  const settings = { ...s.settings, overtimes: s.settings.overtimes!.slice(0, played) };
+  return { ...s, settings, subsMade: Math.min(s.subsMade, shiftSlots(settings).length - 1) };
+}
+
+/**
+ * The game ended tied: one more period of `minutes`. It waits (like halftime)
+ * until the clock is started. Whoever is on stays on and there are no planned
+ * subs; the coach subs by hand.
+ */
+export function addOvertime(s: LiveState, minutes: number): LiveState {
+  if (s.phase !== "final" || !(minutes > 0)) return s;
+  const settings = { ...s.settings, overtimes: [...(s.settings.overtimes ?? []), minutes] };
+  return { ...s, settings, phase: "halftime", subsMade: shiftSlots(settings).length - 1, nextFive: null };
+}
+
+/** Waiting for an overtime to start? */
+export function overtimeIsNext(s: LiveState): boolean {
+  return s.phase === "halftime" && s.half >= periodsOf(s.settings);
+}
+
+/** No overtime after all: back to the final. */
+export function cancelOvertime(s: LiveState): LiveState {
+  return overtimeIsNext(s) ? { ...withoutUnplayedOvertime(s), phase: "final" } : s;
 }
 
 /** Move the clock by `deltaSec` (positive adds time back, negative runs it down). */
@@ -438,7 +488,7 @@ export function currentShift(s: LiveState): number {
   const slots = shiftSlots(s.settings);
   if (s.phase === "pregame") return 0;
   if (s.phase === "halftime") return slots.findIndex((x) => x.period === s.half + 1); // the next period's first shift is next
-  const elapsed = s.settings.halfMinutes * 60 - s.clockSec;
+  const elapsed = periodLength(s.settings, s.half) * 60 - s.clockSec;
   let index = slots.findIndex((x) => x.period === s.half);
   slots.forEach((x, i) => {
     if (x.period === s.half && elapsed >= x.startMin * 60 - EPS) index = i;
@@ -479,7 +529,7 @@ export function flexDone(s: LiveState): boolean {
 export function benchSideNow(s: Pick<LiveState, "half" | "phase" | "settings">, firstHalf: "left" | "right" | null | undefined): "left" | "right" | null {
   if (!firstHalf) return null;
   const period = s.phase === "halftime" ? s.half + 1 : s.half;
-  return period > periodsIn(s) / 2 ? (firstHalf === "left" ? "right" : "left") : firstHalf;
+  return period > periodsOf(s.settings) / 2 ? (firstHalf === "left" ? "right" : "left") : firstHalf;
 }
 
 /** Seconds of game clock until the flex starts, when it's in this period and hasn't begun. */
@@ -614,7 +664,7 @@ export function setFlexIds(s: LiveState, ids: string[]): LiveState {
  * that it would move subs that already happened.
  */
 export function canSetFlexMinutes(s: LiveState): boolean {
-  return s.phase !== "final" && s.half < periodsIn(s);
+  return s.phase !== "final" && s.half < periodsOf(s.settings);
 }
 export function setFlexMinutes(s: LiveState, minutes: number | null): LiveState {
   if (!canSetFlexMinutes(s)) return s;
@@ -775,7 +825,7 @@ export function subDue(s: LiveState): boolean {
 /** Seconds of game clock until the next sub time in this half, or null if none is left. */
 export function secondsToNextSub(s: LiveState): number | null {
   if (s.phase !== "live" && s.phase !== "pregame") return null;
-  const elapsed = s.settings.halfMinutes * 60 - s.clockSec;
+  const elapsed = periodLength(s.settings, s.half) * 60 - s.clockSec;
   const next = shiftSlots(s.settings).find((x) => x.period === s.half && x.startMin * 60 > elapsed + EPS);
   if (!next || (next.flex && !s.flexIds?.length)) return null;
   return next.startMin * 60 - elapsed;
@@ -829,6 +879,30 @@ export function swapPlayers(s: LiveState, now: number, a: string, b: string): Li
     queues[pa[0]][pa[1]] = b;
     queues[pb[0]][pb[1]] = a;
     return { ...x, queues, ...tradeHomes(x, [{ in: a, out: b }]) };
+  });
+}
+
+/** How many more could be on court: fewer than five are on and someone is on the bench. */
+export function openSpots(s: LiveState): number {
+  const spots = s.groups.reduce((n, g) => n + g.spots.length, 0);
+  return Math.min(Math.max(0, spots - onCourtIds(s).length), bench(s).length);
+}
+
+/**
+ * Put a bench player on court without taking anyone off, when a group has run
+ * out of players (two guards out, say). They play with that group from then on.
+ */
+export function addToCourt(s: LiveState, now: number, id: string): LiveState {
+  if (openSpots(s) === 0 || !bench(s).includes(id)) return s;
+  return offPlanChange(s, now, (x) => {
+    const to = x.groups.findIndex((g, i) => (x.queues[i]?.length ?? 0) < g.spots.length);
+    if (to < 0) return x;
+    const moved = x.queues.map((q, i) => removeFrom(q, x.starts[i], id));
+    return {
+      ...x,
+      queues: moved.map((m, i) => (i === to ? [...m.queue, id] : m.queue)),
+      starts: moved.map((m) => m.start),
+    };
   });
 }
 
@@ -910,6 +984,8 @@ export function undoLast(s: LiveState, now: number): LiveState {
   return {
     ...settled,
     ...previous,
+    // In overtime there are no planned subs to go back to.
+    ...(overtimeIsNext(settled) || settled.half > periodsOf(settled.settings) ? { subsMade: settled.subsMade } : {}),
     nextFive: settled.nextFive ?? previous.nextFive ?? null,
     outIds: settled.outIds.filter((id) => !inQueues.has(id)),
     undo: settled.undo.slice(0, -1),
@@ -964,9 +1040,8 @@ export function courtSpots(s: LiveState, previous: Map<string, CourtSpot> | null
  */
 export function projectMinutes(s: LiveState): { sec: Record<string, number>; openSec: number; flexAtSec: number | null } {
   const sec = { ...s.playedSec };
-  const period = s.settings.halfMinutes * 60;
   const slots = shiftSlots(s.settings);
-  const startOf = (i: number) => (slots[i].period - 1) * period + slots[i].startMin * 60;
+  const startOf = (i: number) => (minutesBefore(s.settings, slots[i].period) + slots[i].startMin) * 60;
   const firstFlex = firstFlexShift(s);
   const flexAtSec = firstFlex === null ? null : startOf(firstFlex);
   let openSec = 0;
@@ -976,7 +1051,7 @@ export function projectMinutes(s: LiveState): { sec: Record<string, number>; ope
   let x: LiveState = { ...s, runningSince: null, undo: [] };
   for (let i = Math.max(0, from); i < slots.length; i++) {
     const at = Math.max(elapsed, startOf(i));
-    x = { ...x, phase: "live", half: slots[i].period, clockSec: period * slots[i].period - at, undo: [] };
+    x = { ...x, phase: "live", half: slots[i].period, clockSec: minutesBefore(s.settings, slots[i].period + 1) * 60 - at, undo: [] };
     for (let made = -1; x.subsMade < i && made !== x.subsMade; ) {
       made = x.subsMade;
       x = makeSub(x, 0);
@@ -995,7 +1070,7 @@ function planStart(s: LiveState): { first: number; currentLeftSec: number } {
   const cur = currentShift(s);
   if (s.phase === "halftime") return { first: cur, currentLeftSec: 0 };
   const slot = shiftSlots(s.settings)[cur];
-  const end = ((slot.period - 1) * s.settings.halfMinutes + slot.startMin + slot.minutes) * 60;
+  const end = (minutesBefore(s.settings, slot.period) + slot.startMin + slot.minutes) * 60;
   return { first: cur + 1, currentLeftSec: Math.max(0, end - elapsedGameSec(s)) };
 }
 
