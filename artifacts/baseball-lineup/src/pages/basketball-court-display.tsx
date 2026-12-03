@@ -45,7 +45,7 @@ import { Button } from "@/components/ui/button";
 import { useConfirm } from "@/lib/confirm";
 import { useToast } from "@/hooks/use-toast";
 import { toastError } from "@/lib/toast-error";
-import { FlexFiveDialog, FlexLengthField, type FlexChoice } from "@/components/basketball/flex-controls";
+import { FlexFiveDialog, FlexLengthField, ManualSubDialog, type FlexChoice } from "@/components/basketball/flex-controls";
 import { useHeartbeat } from "@/hooks/use-heartbeat";
 import { useTeamSettings } from "@/hooks/use-team-settings";
 import { formatClock, groupsFor, periodShort, periodsOf, shiftSlots } from "@/lib/basketball-rotation";
@@ -101,6 +101,10 @@ import {
   planRebalance,
   applyRebalance,
   applyFlex,
+  manualSub,
+  nextFiveIds,
+  pairsForFive,
+  setNextFive,
   benchSideNow,
   canSetFlexMinutes,
   firstFlexShift,
@@ -533,6 +537,7 @@ export default function BasketballCourtDisplay() {
   const [rebalanceOpen, setRebalanceOpen] = useState(false);
   // Picking who finishes the game (the flex at the end).
   const [flexOpen, setFlexOpen] = useState(false);
+  const [manualOpen, setManualOpen] = useState(false);
   // Which side our bench is on (Plays). Kept here too so it can be set before tip-off.
   const [benchLocal, setBenchLocal] = useState<"left" | "right" | null>(() => {
     try {
@@ -684,6 +689,8 @@ export default function BasketballCourtDisplay() {
   const flexIn = view ? flexDone(view) : false;
   const flexPicked = !!view?.flexIds?.length;
   const flexNext = view ? flexIsNext(view) : false;
+  // The coach's own five for the next sub, if they set one.
+  const mine = view ? nextFiveIds(view) : null;
   const pickFlexSoon = hasFlex && !flexIn && !flexPicked && toFlex !== null && toFlex <= 120 && view?.runningSince != null;
   const headsUp = !due && toNext !== null && toNext <= HEADS_UP_SEC && view?.runningSince != null && upcoming.in.length > 0;
 
@@ -1007,6 +1014,9 @@ export default function BasketballCourtDisplay() {
             {view.phase !== "final" && (
               <Button variant="ghost" size="sm" onClick={() => setRebalanceOpen(true)}>Rebalance rest of game</Button>
             )}
+            {view.phase !== "final" && view.phase !== "pregame" && (
+              <Button variant="ghost" size="sm" onClick={() => { setPanel(null); setManualOpen(true); }}>Manual sub</Button>
+            )}
             {view.phase !== "final" && !flexIn && (hasFlex || canSetFlexMinutes(view)) && (
               <Button variant="ghost" size="sm" onClick={() => { setPanel(null); setFlexOpen(true); }}>Flex &amp; closing five</Button>
             )}
@@ -1209,11 +1219,13 @@ export default function BasketballCourtDisplay() {
               </>
             ) : upcoming.in.length > 0 && toNext !== null ? (
               <>
-                <span className="font-semibold">{flexNext ? "Closing five" : "Next sub"} in {fmt(toNext)}</span>
+                <span className="font-semibold">{flexNext ? "Closing five" : mine ? "Your sub" : "Next sub"} in {fmt(toNext)}</span>
                 <span className="text-muted-foreground"> (at {fmt(view.clockSec - toNext)})</span>
                 <span className="mx-2">·</span>
                 {subWhat()}
               </>
+            ) : mine && toNext !== null ? (
+              <span className="font-semibold">You're keeping these five on at {fmt(view.clockSec - toNext)}.</span>
             ) : view.phase === "halftime" ? (
               <span className="font-semibold">{periodCount === 4 && view.half !== 2 ? `End of Q${view.half}.` : "Halftime."} Subs carry on {periodCount === 4 ? `in Q${view.half + 1}` : "in the 2nd half"}.</span>
             ) : (
@@ -1231,8 +1243,17 @@ export default function BasketballCourtDisplay() {
                 <Button variant="outline" onClick={() => act(makeSub)} className="gap-1"><ChevronsRight className="h-4 w-4" /> Sub now</Button>
               )
             )}
+            {view.phase !== "pregame" && (
+              <Button
+                variant="outline"
+                onClick={() => setManualOpen(true)}
+                className={`px-3 ${due ? "border-black/40 bg-transparent text-black hover:bg-black/10" : ""} ${flexNext && !flexIn ? "hidden sm:inline-flex" : ""}`}
+              >
+                Manual sub
+              </Button>
+            )}
             {hasFlex && !flexIn && (!due || flexNext) && view.half + (view.phase === "halftime" ? 1 : 0) >= periodCount && (
-              <Button variant={pickFlexSoon || (flex && !flexPicked) ? "default" : "outline"} onClick={() => setFlexOpen(true)} className="gap-1">
+              <Button variant={pickFlexSoon || (flex && !flexPicked) ? "default" : "outline"} onClick={() => setFlexOpen(true)} className={`gap-1 ${flexNext || pickFlexSoon ? "" : "hidden sm:inline-flex"}`}>
                 {flexPicked ? <Check className="h-4 w-4" /> : null} {due ? "Change" : "Closing five"}
               </Button>
             )}
@@ -1267,6 +1288,33 @@ export default function BasketballCourtDisplay() {
             <Button size="sm" variant="ghost" onClick={() => setState({ ...(state ?? view), offPlan: false })}>Keep the plan</Button>
           </div>
         </div>
+      )}
+
+      {manualOpen && view.phase !== "final" && (
+        <ManualSubDialog
+          players={availableIds
+            .map((id) => ({ id, name: nameOf(id), detail: fmt(view.playedSec[id] ?? 0), onCourt: onIds.has(id) }))
+            .sort((a, b) => Number(b.onCourt) - Number(a.onCourt) || owed(b.id) - owed(a.id) || a.name.localeCompare(b.name))}
+          onCourt={[...onIds]}
+          planned={mine}
+          pairsFor={(ids) => pairsForFive(view, ids)}
+          nameOf={nameOf}
+          nextAt={toNext !== null && !flexNext ? fmt(view.clockSec - toNext) : null}
+          due={view.subsMade < shift}
+          onNow={(ids) => {
+            act((s, t) => manualSub(s, t, ids));
+            setManualOpen(false);
+          }}
+          onNext={(ids) => {
+            act((s) => setNextFive(s, ids));
+            setManualOpen(false);
+          }}
+          onBackToPlan={() => {
+            act((s) => setNextFive(s, []));
+            setManualOpen(false);
+          }}
+          onClose={() => setManualOpen(false)}
+        />
       )}
 
       {flexOpen && (

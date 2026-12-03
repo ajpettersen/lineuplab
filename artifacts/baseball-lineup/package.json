@@ -18,6 +18,7 @@
     "test:basketball-live-sync": "node test/basketball-live-sync.test.ts",
     "test:basketball-flex": "node test/basketball-flex.test.ts",
     "test:short-names": "node test/short-names.test.ts",
+    "test:basketball-manual-sub": "node test/basketball-manual-sub.test.ts",
     "test:basketball-plays": "node ./test/basketball-plays.test.ts"
   },
   "devDependencies": {

@@ -57,6 +57,8 @@ export function describeChange(prev: LiveState | null, next: LiveState, nameOf: 
   const flexKey = (x: LiveState) => (x.flexIds ?? []).join(",");
   if (flexKey(next) !== flexKey(prev)) parts.push(next.flexIds?.length ? `picked the closing group (${next.flexIds.map(nameOf).join(", ")})` : "cleared the closing group");
   if ((next.settings.flexMinutes ?? null) !== (prev.settings.flexMinutes ?? null)) parts.push(next.settings.flexMinutes ? `set the flex to ${fmt(next.settings.flexMinutes * 60)}` : "changed the flex");
+  const five = (x: LiveState) => (x.nextFive ? x.nextFive.ids.join(",") : "");
+  if (five(next) !== five(prev) && next.subsMade === prev.subsMade) parts.push(next.nextFive ? `set the next sub (${next.nextFive.ids.map(nameOf).join(", ")})` : "put the next sub back to the plan");
   if (next.benchSide !== prev.benchSide) parts.push("marked our bench");
   const newlyOut = next.outIds.filter((id) => !prev.outIds.includes(id));
   const back = prev.outIds.filter((id) => !next.outIds.includes(id));

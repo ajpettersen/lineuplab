@@ -91,6 +91,116 @@ export interface FlexPlayer {
   onCourt?: boolean;
 }
 
+function PlayerPicker({ players, ids, most, onToggle }: { players: FlexPlayer[]; ids: string[]; most: number; onToggle: (id: string) => void }) {
+  return (
+    <div className="grid grid-cols-2 gap-2">
+      {players.map((p) => {
+        const on = ids.includes(p.id);
+        return (
+          <button
+            key={p.id}
+            type="button"
+            role="checkbox"
+            aria-checked={on}
+            disabled={!on && ids.length >= most}
+            onClick={() => onToggle(p.id)}
+            className={`flex min-h-12 items-center gap-2 rounded-md border-2 px-3 text-left disabled:opacity-45 ${on ? "border-primary bg-primary text-primary-foreground" : "border-border hover:bg-muted"}`}
+          >
+            <Check className={`h-4 w-4 shrink-0 ${on ? "" : "invisible"}`} />
+            <span className="min-w-0 flex-1">
+              <span className="block truncate font-semibold">{p.name}</span>
+              {p.onCourt && <span className="block text-[11px] opacity-80">on court</span>}
+            </span>
+            {p.detail && <span className="font-mono text-xs tabular-nums opacity-80">{p.detail}</span>}
+          </button>
+        );
+      })}
+    </div>
+  );
+}
+
+/**
+ * A manual sub: choose who should be on court, any number of changes at
+ * once, and put them in now or at the next sub time instead of the plan's.
+ */
+export function ManualSubDialog({
+  players,
+  onCourt,
+  planned,
+  pairsFor,
+  nameOf,
+  nextAt,
+  due,
+  onNow,
+  onNext,
+  onBackToPlan,
+  onClose,
+}: {
+  players: FlexPlayer[];
+  /** Who's on now. */
+  onCourt: string[];
+  /** The five already set for the next sub, if any. */
+  planned: string[] | null;
+  pairsFor: (ids: string[]) => { in: string; out: string }[];
+  nameOf: (id: string) => string;
+  /** Clock time of the next planned sub ("10:00"), or null when none is left to change. */
+  nextAt: string | null;
+  /** A planned sub is waiting: this is that sub. */
+  due: boolean;
+  onNow: (ids: string[]) => void;
+  onNext: (ids: string[]) => void;
+  onBackToPlan: () => void;
+  onClose: () => void;
+}) {
+  const here = new Set(players.map((p) => p.id));
+  const [ids, setIds] = useState<string[]>(() => (planned ?? onCourt).filter((id) => here.has(id)));
+  const most = Math.min(5, players.length);
+  const full = ids.length === most;
+  const pairs = full ? pairsFor(ids) : [];
+  const fresh = players.filter((p) => !p.onCourt).map((p) => p.id).slice(0, most);
+  return (
+    <Dialog open onOpenChange={(o) => !o && onClose()}>
+      <DialogContent className="max-h-[92dvh] max-w-lg overflow-y-auto">
+        <DialogHeader>
+          <DialogTitle>Manual sub</DialogTitle>
+          <DialogDescription>Tap off whoever comes out, then tap on whoever goes in.</DialogDescription>
+        </DialogHeader>
+        <div className="flex items-center justify-between text-sm">
+          <span className="font-semibold">{full ? `${most} on` : `Pick ${most - ids.length} more`}</span>
+          <span className="flex gap-3">
+            {fresh.length === most && <button type="button" className="text-primary underline" onClick={() => setIds(fresh)}>All five from the bench</button>}
+            <button type="button" className="text-primary underline" onClick={() => setIds(onCourt.filter((id) => here.has(id)))}>Start over</button>
+          </span>
+        </div>
+        <PlayerPicker players={players} ids={ids} most={most} onToggle={(id) => setIds((v) => (v.includes(id) ? v.filter((x) => x !== id) : v.length < most ? [...v, id] : v))} />
+        <div className="min-h-12 rounded-md bg-muted/60 px-3 py-2 text-sm" aria-live="polite">
+          {!full ? (
+            <span className="text-muted-foreground">The number is minutes played so far.</span>
+          ) : pairs.length === 0 ? (
+            <span className="text-muted-foreground">These five are already on.</span>
+          ) : (
+            pairs.map((p) => (
+              <div key={p.in}><span className="font-bold">{nameOf(p.in)}</span> in for <span className="font-bold">{nameOf(p.out)}</span></div>
+            ))
+          )}
+        </div>
+        <div className="grid gap-2">
+          <Button className="h-12 text-base" disabled={!full || pairs.length === 0} onClick={() => onNow(ids)}>Put them in now</Button>
+          {nextAt && !due && (
+            <Button variant="outline" className="h-12 text-base" disabled={!full} onClick={() => onNext(ids)}>
+              {full && pairs.length === 0 ? `Keep these five on at ${nextAt}` : `At the next sub (${nextAt})`}
+            </Button>
+          )}
+          {planned && <Button variant="ghost" onClick={onBackToPlan}>Go back to the planned sub</Button>}
+        </div>
+        <p className="text-center text-xs text-muted-foreground">
+          {due ? "This replaces the sub that's waiting." : nextAt ? `If you put them in now, the planned sub at ${nextAt} still comes up.` : "The rest of the plan carries on."}
+        </p>
+      </DialogContent>
+    </Dialog>
+  );
+}
+
 /** Pick the five who finish the game, ahead of the last sub. */
 export function FlexFiveDialog({
   players,
@@ -137,29 +247,7 @@ export function FlexFiveDialog({
             {ids.length > 0 && <button type="button" className="text-primary underline" onClick={() => setIds([])}>Clear</button>}
           </span>
         </div>
-        <div className="grid grid-cols-2 gap-2">
-          {players.map((p) => {
-            const on = ids.includes(p.id);
-            return (
-              <button
-                key={p.id}
-                type="button"
-                role="checkbox"
-                aria-checked={on}
-                disabled={!on && ids.length >= most}
-                onClick={() => toggle(p.id)}
-                className={`flex min-h-12 items-center gap-2 rounded-md border-2 px-3 text-left disabled:opacity-45 ${on ? "border-primary bg-primary text-primary-foreground" : "border-border hover:bg-muted"}`}
-              >
-                <Check className={`h-4 w-4 shrink-0 ${on ? "" : "invisible"}`} />
-                <span className="min-w-0 flex-1">
-                  <span className="block truncate font-semibold">{p.name}</span>
-                  {p.onCourt && <span className="block text-[11px] opacity-80">on court</span>}
-                </span>
-                {p.detail && <span className="font-mono text-xs tabular-nums opacity-80">{p.detail}</span>}
-              </button>
-            );
-          })}
-        </div>
+        <PlayerPicker players={players} ids={ids} most={most} onToggle={toggle} />
         <p className="text-xs text-muted-foreground">
           The number is {detailLabel}.{ids.length > 0 && ids.length < most ? ` Any open spot is filled by whoever is already on.` : ""}
         </p>
