@@ -29,6 +29,7 @@ import {
   Hand,
   Moon,
   Sun,
+  Tablet,
   MoreHorizontal,
   Users,
   ChevronsRight,
@@ -499,7 +500,7 @@ function OutZone({ active }: { active: boolean }) {
   );
 }
 
-export default function BasketballCourtDisplay() {
+export default function BasketballCourtDisplay({ framed = false }: { /** Already in the iPad view. */ framed?: boolean }) {
   const [, params] = useRoute("/games/:id/display");
   const gameId = parseInt(params?.id ?? "0");
   useHeartbeat();
@@ -656,8 +657,9 @@ export default function BasketballCourtDisplay() {
   const shortName = useMemo(() => shortNames(roster ?? []), [roster]);
   const nameOf = useCallback((id: string) => shortName.get(id) ?? id, [shortName]);
   namesRef.current = nameOf;
-  // Another device runs the clock: its controls are read-only here.
-  const clockLocked = !sync.clockOwner;
+  // Another device runs the clock: its controls are read-only here. Before the
+  // game nobody does (setting up on a computer mustn't lock the iPad): whoever starts it.
+  const clockLocked = !sync.clockOwner && view?.phase !== "pregame";
   const sortNames = (ids: string[]) => ids.map(nameOf).sort((a, b) => a.localeCompare(b));
 
   const due = view ? subDue(view) : false;
@@ -1167,6 +1169,12 @@ export default function BasketballCourtDisplay() {
           >
             {dark ? <Sun className="h-5 w-5" /> : <Moon className="h-5 w-5" />}
           </Button>
+          {/* Computers only: an iPad already is one. */}
+          {!framed && (
+            <Link href={`/games/${gameId}/display?view=ipad`} className="hidden md:[@media(pointer:fine)]:block">
+              <Button variant="outline" className="gap-1"><Tablet className="h-5 w-5" /> iPad view</Button>
+            </Link>
+          )}
         </div>
       </header>
 
@@ -1570,6 +1578,12 @@ export default function BasketballCourtDisplay() {
                   {dark ? "On" : "Off"}
                 </Button>
               </label>
+              {!framed && (
+                <Link href={`/games/${gameId}/display?view=ipad`} className="flex items-center justify-between gap-3 text-sm font-semibold">
+                  See it as on an iPad
+                  <Button size="sm" variant="outline" className="gap-1"><Tablet className="h-4 w-4" /> iPad view</Button>
+                </Link>
+              )}
               {selected && onIds.has(selected) && (
                 <Button variant="outline" className="w-full gap-1" onClick={() => { act((s, t) => takeOut(s, t, selected)); setPanel(null); }}>
                   <UserMinus className="h-4 w-4" /> Take {nameOf(selected)} out of the game
