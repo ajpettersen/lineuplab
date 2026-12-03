@@ -218,6 +218,11 @@ export interface RotationInput {
   pairing?: PairingRules | null;
   /** The five picked for the flex at the end (player ids), if chosen ahead of time. */
   flexIds?: string[] | null;
+  /**
+   * The coach's own fives (lib/basketball-fives.ts): where each player plays.
+   * Then there are no position groups: `order` is one queue, five at a time.
+   */
+  homes?: Record<string, CourtSpot> | null;
 }
 
 export interface RowGroup {
@@ -275,6 +280,8 @@ export interface RotationResult {
   queues: Record<string, string[]>;
   /** True when this is the coach's own plan (rows' ids are in spot order 1–5). */
   custom: boolean;
+  /** Where each player plays, when the coach set the fives. */
+  homes: Record<string, CourtSpot> | null;
 }
 
 /** One group covering all five spots, used for a coach's own plan. */
@@ -441,6 +448,10 @@ export function startingQueues(input: RotationInput): {
   const absent = new Set(input.absentIds ?? []);
   const present = withLayoutRoles(input.players, input.settings).filter(p => !absent.has(p.id) && p.name.trim());
   const order = input.order ?? [...(input.guardOrder ?? []), ...(input.frontOrder ?? [])];
+  if (input.homes) {
+    if (present.length < 5) warnings.push(`Only ${present.length} players here for 5 spots, so the team plays short-handed.`);
+    return { groups: [CUSTOM_GROUP], queues: [ordered(present, order)], spots: [Math.min(5, present.length)], present, playingAs: new Map(), warnings };
+  }
   const queues = groups.map(g => ordered(present.filter(p => p.role === g.key), order));
   const here = queues.map(q => q.length);
   const playingAs = new Map<string, string>();
@@ -492,7 +503,7 @@ export function buildRotation(input: RotationInput): RotationResult {
     flexShifts: Math.floor(input.settings.flexShifts),
   };
   const custom = !!input.customShifts && input.customShifts.length > 0;
-  const empty: RotationResult = { groups: groupsFor(settings), halves: [], minutes: [], flexSuggestion: [], flexSuggestionIds: [], warnings, queues: {}, custom };
+  const empty: RotationResult = { groups: groupsFor(settings), halves: [], minutes: [], flexSuggestion: [], flexSuggestionIds: [], warnings, queues: {}, custom, homes: input.homes ?? null };
 
   const settingsError = validSettings(settings);
   if (settingsError) {
@@ -615,7 +626,7 @@ export function buildRotation(input: RotationInput): RotationResult {
   const lengthOf = (shift: number) => slots[shift].minutes;
   const describe = (shift: number) =>
     `${periodName(slots[shift].period, periods)} ${formatClock(settings.halfMinutes - slots[shift].startMin)}`;
-  const roleLabel = new Map(groups.map(g => [g.key, g.one]));
+  const roleLabel = new Map([...groupsFor(settings), ...groups].map(g => [g.key, g.one]));
 
   // Pairing rules: say where the plan breaks one (never silently).
   if (hasPairingRules(input.pairing)) {
@@ -631,7 +642,7 @@ export function buildRotation(input: RotationInput): RotationResult {
       }
     }
     for (const { text, at } of broken.values()) {
-      warnings.push(`Pairing rule broken: ${text} in ${plural(at.length, "shift")} (${at.slice(0, 3).join(", ")}${at.length > 3 ? ", …" : ""}). Try Fix order for rules.`);
+      warnings.push(`Pairing rule broken: ${text} in ${plural(at.length, "shift")} (${at.slice(0, 3).join(", ")}${at.length > 3 ? ", …" : ""}). ${input.homes ? "Trade players between the fives to fix it." : "Try Fix order for rules."}`);
     }
   }
 
@@ -695,6 +706,7 @@ export function buildRotation(input: RotationInput): RotationResult {
     warnings,
     queues: custom ? {} : Object.fromEntries(groups.map((g, i) => [g.key, queues[i].map(p => p.id)])),
     custom,
+    homes: input.homes ?? null,
   };
 }
 
@@ -766,24 +778,34 @@ export function assignSpots(
 /**
  * Like assignSpots, but players who were already on court keep the spot they
  * had (`previous`: player id → spot) if it's still one of their group's spots.
- * Players coming in take the open spots by the same rules.
+ * Players coming in take the open spots by the same rules, or their own spot
+ * when the coach set the fives (`homes`). When nearly everyone changes, the
+ * new group's own spots come first and whoever stays on fills the open one.
  */
 export function stickySpots(
   onCourt: { ids: string[]; spots: CourtSpot[] }[],
   players: BasketballPlayer[],
   previous: Map<string, CourtSpot> | null,
+  homes: Record<string, CourtSpot> | null = null,
 ): { spot: CourtSpot | null; id: string }[] {
   const byId = new Map(players.map((p) => [p.id, p]));
   const taken = new Map<CourtSpot, string>();
   const unplaced: string[] = [];
   for (const group of onCourt) {
-    const fresh: string[] = [];
-    for (const id of group.ids) {
-      const spot = previous?.get(id);
-      if (spot && group.spots.includes(spot) && !taken.has(spot)) taken.set(spot, id);
-      else fresh.push(id);
-    }
-    unplaced.push(...placeGroup(fresh, group.spots, byId, taken));
+    let left = group.ids;
+    const claim = (ids: string[], spotOf: (id: string) => CourtSpot | undefined) => {
+      left = left.filter((id) => {
+        const spot = ids.includes(id) ? spotOf(id) : undefined;
+        if (!spot || !group.spots.includes(spot) || taken.has(spot)) return true;
+        taken.set(spot, id);
+        return false;
+      });
+    };
+    const staying = group.ids.filter((id) => previous?.has(id));
+    if (homes && staying.length <= 2) claim(group.ids.filter((id) => !staying.includes(id)), (id) => homes[id]);
+    claim(staying, (id) => previous?.get(id));
+    if (homes) claim(group.ids, (id) => homes[id]);
+    unplaced.push(...placeGroup(left, group.spots, byId, taken));
   }
   const spots: { spot: CourtSpot | null; id: string }[] = ([1, 2, 3, 4, 5] as CourtSpot[])
     .filter((s) => taken.has(s))
@@ -836,7 +858,7 @@ export function spotsByShift(result: RotationResult, players: BasketballPlayer[]
       map.set(row.shift, new Map((row.groups[0]?.ids ?? []).slice(0, 5).map((id, i) => [(i + 1) as CourtSpot, id])));
       continue;
     }
-    const spots = stickySpots(result.groups.map((g, i) => ({ ids: row.groups[i]?.ids ?? [], spots: g.spots })), players, previous);
+    const spots = stickySpots(result.groups.map((g, i) => ({ ids: row.groups[i]?.ids ?? [], spots: g.spots })), players, previous, result.homes);
     const placed = spots.filter((x): x is { spot: CourtSpot; id: string } => x.spot !== null);
     previous = new Map(placed.map(x => [x.id, x.spot]));
     map.set(row.shift, new Map(placed.map(x => [x.spot, x.id])));
