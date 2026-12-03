@@ -492,7 +492,7 @@ export default function BasketballGame() {
     return (
       <tr className={`border-t ${first ? "" : ""}`}>
         <td className="py-2 pr-2 align-middle">
-          <span className="inline-flex min-w-[3.25rem] justify-center rounded-full bg-broadcast-navy px-2 py-1 font-numeric text-xs font-bold text-white tabular-nums">
+          <span className="inline-flex min-w-[3.25rem] justify-center rounded-full bg-primary px-2 py-1 font-numeric text-xs font-bold text-primary-foreground tabular-nums">
             {row.clock}
           </span>
         </td>

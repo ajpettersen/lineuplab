@@ -910,7 +910,7 @@ export default function BasketballCourtDisplay({ framed = false }: { /** Already
     setEditingClock(false);
   };
 
-  // The scoreboard is dark in both modes, so its buttons are light on dark.
+  // The scoreboard is in the team's colors (lib/team-theme.ts), dark in both modes, so its buttons are light on dark.
   const onBoard = "border-white/25 bg-white/10 text-white hover:bg-white/20 hover:text-white";
   const stepName = clockStep === 60 ? "1 minute" : `${clockStep} second${clockStep === 1 ? "" : "s"}`;
   const nudge = (way: 1 | -1, className = "") => (
@@ -953,7 +953,7 @@ export default function BasketballCourtDisplay({ framed = false }: { /** Already
     return (
       <div className={`flex min-w-0 flex-col items-center gap-1 pad:gap-2 pad:landscape:gap-3 ${flip ? "pad:landscape:flex-row-reverse" : "pad:landscape:flex-row"}`}>
         <div className={`contents w-full min-w-0 flex-col gap-2 pad:landscape:flex pad:landscape:flex-1 ${flip ? "pad:items-start" : "pad:items-end"}`}>
-          <div className="order-1 max-w-full truncate text-center font-display text-sm font-bold uppercase tracking-wide text-white/80 pad:text-xl">{label}</div>
+          <div className={`order-1 max-w-full truncate text-center font-display text-sm font-bold uppercase tracking-wide pad:text-xl ${team === "us" ? "text-[var(--board-highlight,#fcd34d)]" : "text-white/80"}`}>{label}</div>
           <div className="order-3 hidden gap-1 pad:flex">
             {[1, 2, 3].map((n) => (
               <Button key={n} variant="outline" className={`h-12 w-10 px-0 text-lg font-bold landscape:w-12 ${onBoard}`} onClick={() => setState(addPoints(state ?? view, team, n, Date.now()))} aria-label={`${label} plus ${n}`}>+{n}</Button>
@@ -1139,9 +1139,9 @@ export default function BasketballCourtDisplay({ framed = false }: { /** Already
 
   return (
     <div className="flex min-h-[100dvh] flex-col bg-background pb-[calc(4rem+env(safe-area-inset-bottom))] text-foreground pad:fixed pad:inset-0 pad:min-h-0 pad:overflow-hidden pad:overscroll-none pad:pb-0">
-      {/* Scoreboard: the score on either side of the clock. Dark in both modes. */}
+      {/* Scoreboard: the score on either side of the clock. Team colors, dark in both modes. */}
       <header
-        className="relative shrink-0 bg-[#0b1220] pb-2 text-white pad:pb-3"
+        className="relative shrink-0 border-b-4 border-[var(--board-stripe,hsl(var(--accent)))] bg-[var(--board,#0b1220)] pb-2 text-white pad:pb-3"
         style={{
           // The app runs full-screen on iPad/iPhone with a see-through status bar.
           paddingTop: "max(0.5rem, env(safe-area-inset-top))",
@@ -1176,7 +1176,7 @@ export default function BasketballCourtDisplay({ framed = false }: { /** Already
                   type="button"
                   onClick={() => { if (clockLocked) return; setClockInput(fmt(view.clockSec)); setEditingClock(true); }}
                   title="Tap to set the clock"
-                  className="min-w-28 rounded-md text-center font-display text-4xl font-bold leading-none tabular-nums text-amber-300 pad:min-w-40 pad:text-6xl"
+                  className="min-w-28 rounded-md text-center font-display text-4xl font-bold leading-none tabular-nums text-[var(--board-highlight,#fcd34d)] pad:min-w-40 pad:text-6xl"
                 >
                   {fmt(view.clockSec)}
                 </button>

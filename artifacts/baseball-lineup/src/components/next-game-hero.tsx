@@ -168,7 +168,7 @@ export function NextGameHero({
             {!isPast && (
               <Button
                 size="lg"
-                className="bg-broadcast-gold text-broadcast-navy hover:bg-amber-300 font-broadcast uppercase tracking-wider shadow-[0_4px_16px_rgba(251,191,36,0.35)] border-0"
+                className="bg-broadcast-gold text-[var(--highlight-ink,#0f172a)] hover:bg-[var(--highlight-hover,var(--color-amber-300))] font-broadcast uppercase tracking-wider shadow-[0_4px_16px_var(--highlight-glow,rgba(251,191,36,0.35))] border-0"
                 onClick={() =>
                   // Basketball: one tap straight into the court display (same tab, so it works
                   // as an iPad home-screen app); baseball keeps its separate display tab.
@@ -196,7 +196,7 @@ export function NextGameHero({
                 variant="outline"
                 className={
                   isPast
-                    ? "w-full sm:w-auto bg-broadcast-gold text-broadcast-navy hover:bg-amber-300 border-0 font-broadcast uppercase tracking-wider shadow-[0_4px_16px_rgba(251,191,36,0.35)]"
+                    ? "w-full sm:w-auto bg-broadcast-gold text-[var(--highlight-ink,#0f172a)] hover:bg-[var(--highlight-hover,var(--color-amber-300))] border-0 font-broadcast uppercase tracking-wider shadow-[0_4px_16px_var(--highlight-glow,rgba(251,191,36,0.35))]"
                     : "w-full sm:w-auto bg-transparent text-white border-white/40 hover:bg-white/10 hover:text-white font-broadcast uppercase tracking-wider"
                 }
                 data-testid="button-hero-open-game"

@@ -95,7 +95,7 @@ export function TimeoutBar({ state, team, rule, label, onClick }: { state: LiveS
       {rule && (
         <span className="flex gap-1">
           {Array.from({ length: rule.count }, (_, i) => (
-            <span key={i} className={`h-2 flex-1 rounded-full ${i < left ? "bg-amber-300" : "bg-white/20"}`} />
+            <span key={i} className={`h-2 flex-1 rounded-full ${i < left ? "bg-[var(--board-highlight,#fcd34d)]" : "bg-white/20"}`} />
           ))}
         </span>
       )}
