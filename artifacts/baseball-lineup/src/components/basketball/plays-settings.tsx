@@ -1,4 +1,4 @@
-import { useState } from "react";
+import { useRef, useState } from "react";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { Plus } from "lucide-react";
 import { Button } from "@/components/ui/button";
@@ -21,6 +21,27 @@ export function PlaysSettings({ canEdit }: { canEdit: boolean }) {
   const { data: plays = [], isLoading } = useQuery({ queryKey: PLAYS_KEY, queryFn: fetchPlays });
   const { data: setup } = useQuery({ queryKey: BASKETBALL_SETUP_KEY, queryFn: fetchBasketballSetup, select: normalizeSetup });
   const [editing, setEditing] = useState<BasketballPlay | "new" | null>(null);
+  const dirty = useRef(false);
+  const open = (play: BasketballPlay | "new") => {
+    dirty.current = false;
+    setEditing(play);
+  };
+  /** Cancel, the X, Escape or a tap outside: ask first if there's a drawing to lose. */
+  const close = async () => {
+    if (save.isPending) return;
+    if (
+      dirty.current &&
+      !(await confirm({
+        title: "Close without saving?",
+        description: "What you changed on this play will be lost.",
+        confirmText: "Close without saving",
+        cancelText: "Keep drawing",
+        variant: "destructive",
+      }))
+    )
+      return;
+    setEditing(null);
+  };
   const defaultLayout: GroupLayoutId = setup?.settings.groupLayout ?? "guards-front";
 
   const save = useMutation({
@@ -52,7 +73,7 @@ export function PlaysSettings({ canEdit }: { canEdit: boolean }) {
           </CardDescription>
         </div>
         {canEdit && (
-          <Button onClick={() => setEditing("new")} className="gap-1"><Plus className="h-4 w-4" /> New play</Button>
+          <Button onClick={() => open("new")} className="gap-1"><Plus className="h-4 w-4" /> New play</Button>
         )}
       </CardHeader>
       <CardContent>
@@ -66,7 +87,7 @@ export function PlaysSettings({ canEdit }: { canEdit: boolean }) {
               <li key={p.id}>
                 <button
                   type="button"
-                  onClick={() => canEdit && setEditing(p)}
+                  onClick={() => canEdit && open(p)}
                   disabled={!canEdit}
                   className="w-full overflow-hidden rounded-md border text-left transition-colors hover:border-primary disabled:cursor-default"
                 >
@@ -86,7 +107,7 @@ export function PlaysSettings({ canEdit }: { canEdit: boolean }) {
         )}
       </CardContent>
 
-      <Dialog open={editing !== null} onOpenChange={(o) => !o && setEditing(null)}>
+      <Dialog open={editing !== null} onOpenChange={(o) => !o && void close()}>
         <DialogContent className="max-h-[94dvh] max-w-5xl overflow-y-auto">
           <DialogHeader>
             <DialogTitle>{editing === "new" ? "New play" : "Edit play"}</DialogTitle>
@@ -99,7 +120,8 @@ export function PlaysSettings({ canEdit }: { canEdit: boolean }) {
               defaultLayout={defaultLayout}
               saving={save.isPending}
               onSave={(draft) => save.mutate(draft)}
-              onCancel={() => setEditing(null)}
+              onCancel={() => void close()}
+              onDirty={(d) => { dirty.current = d; }}
               onDelete={
                 editing === "new"
                   ? undefined
