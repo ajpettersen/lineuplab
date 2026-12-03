@@ -8,7 +8,6 @@ import {
   getGetGameQueryKey,
   getListGamesQueryKey,
   useGetGame,
-  useUpdateGame,
 } from "@workspace/api-client-react";
 import {
   AlertCircle,
@@ -47,8 +46,6 @@ import { QuickScoreDialog } from "@/components/quick-score-dialog";
 import { SeasonPriorityButton, SeasonPriorityNotes, useSeasonPriority } from "@/components/basketball/season-priority";
 import { FlexFiveDialog, FlexLengthField, type FlexChoice } from "@/components/basketball/flex-controls";
 import { FixOrderForRules } from "@/components/basketball/fix-order-button";
-import { withSync } from "@/lib/sync-envelope";
-import { isVersionConflict } from "@/lib/conflict-registry";
 import { effectiveStatus } from "@/lib/game-status";
 import {
   buildRotation,
@@ -382,7 +379,6 @@ export default function BasketballGame() {
     const map = new Map(season.players.map((p) => [String(p.playerId), Math.max(0, p.seconds - (thisGame.get(p.playerId) ?? 0))]));
     return [...map.values()].some((v) => v > 0) ? map : null;
   }, [season, stats]);
-  const updateGame = useUpdateGame();
   // Quick changes from the controls above the grid (shift length, subs at a
   // time, flex): saved right away, and the grid updates immediately.
   const quickSave = useMutation({
@@ -419,8 +415,6 @@ export default function BasketballGame() {
   const [scoreOpen, setScoreOpen] = useState(() => typeof window !== "undefined" && new URLSearchParams(window.location.search).get("complete") === "1");
   const [lineupOpen, setLineupOpen] = useState(false);
   const [flexOpen, setFlexOpen] = useState(false);
-  const [ourScore, setOurScore] = useState("");
-  const [opponentScore, setOpponentScore] = useState("");
 
   const rotation = useMemo(
     () => (setup && lineup ? buildRotation(gameRotationInput(setup, lineup)) : null),
@@ -461,26 +455,6 @@ export default function BasketballGame() {
   const shiftMinutes = lineup?.shiftMinutes ?? setup?.settings.shiftMinutes ?? 0;
   const flexChoice = setup ? flexChoiceOf(lineup ?? null, setup) : null;
   const hasFlex = flexChoice !== null;
-
-  const saveScore = () => {
-    updateGame.mutate(
-      withSync(
-        { id, data: { status: "completed", ourScore: parseInt(ourScore) || 0, opponentScore: parseInt(opponentScore) || 0 } },
-        game.rowVersion,
-      ),
-      {
-        onSuccess: () => {
-          qc.invalidateQueries({ queryKey: getGetGameQueryKey(id) });
-          qc.invalidateQueries({ queryKey: getListGamesQueryKey() });
-          toast({ title: "Final score saved" });
-        },
-        onError: (err) => {
-          if (isVersionConflict(err)) return;
-          toastError(toast, "Couldn't save the score", err);
-        },
-      },
-    );
-  };
 
   const recorded = [...(stats?.players ?? [])].sort(
     (a, b) => Number(b.started) - Number(a.started) || b.seconds - a.seconds || a.name.localeCompare(b.name),
@@ -914,8 +888,8 @@ export default function BasketballGame() {
             gameType: game.gameType ?? null,
             competitiveness: game.competitiveness ?? null,
             tournamentId: game.tournamentId ?? null,
-            bracketStage: null,
-            isChampionship: null,
+            bracketStage: game.bracketStage === "pool" || game.bracketStage === "bracket" ? game.bracketStage : null,
+            isChampionship: game.isChampionship === true,
             notes: game.notes ?? null,
           }}
           onClose={() => setEditOpen(false)}

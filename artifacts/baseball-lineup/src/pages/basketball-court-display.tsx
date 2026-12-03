@@ -1211,7 +1211,7 @@ export default function BasketballCourtDisplay({ framed = false }: { /** Already
                       title={view.phase === "pregame" && needsLineup ? "Set this game's lineup first" : undefined}
                       className="h-11 flex-1 gap-1.5 bg-white px-4 text-base font-bold text-black hover:bg-white/90"
                     >
-                      <Play className="h-5 w-5" /> {view.phase === "pregame" ? "Start game" : view.phase === "halftime" ? (periodCount === 4 ? `Start Q${view.half + 1}` : "Start 2nd half") : "Resume"}
+                      <Play className="h-5 w-5" /> {view.phase === "pregame" ? "Start game" : view.phase === "halftime" ? (periodCount === 4 ? `Start Q${view.half + 1}` : "Start 2nd half") : view.clockSec <= 0 ? (view.half >= periodCount ? "End game" : periodCount === 4 ? `End Q${view.half}` : "End half") : "Resume"}
                     </Button>
                   )}
                   {view.phase === "live" && (

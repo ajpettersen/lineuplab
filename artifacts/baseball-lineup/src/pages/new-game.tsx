@@ -180,7 +180,9 @@ export default function NewGame() {
       toast({
         title: "Pick a tournament",
         description:
-          "Choose an existing tournament or create one so this game's pitch counts roll up correctly.",
+          isBasketball
+            ? "Choose an existing tournament or create one for this game."
+            : "Choose an existing tournament or create one so this game's pitch counts roll up correctly.",
         variant: "destructive",
       });
       return;
@@ -403,20 +405,20 @@ export default function NewGame() {
                 id="location"
                 value={location}
                 onChange={(e) => setLocation(e.target.value)}
-                placeholder="Field name or address"
+                placeholder={isBasketball ? "Gym name or address" : "Field name or address"}
               />
             </div>
             <div className="flex flex-col gap-1.5">
               <Label>Game Type</Label>
               <div className="grid grid-cols-1 gap-2 sm:grid-cols-3">
                 {([
-                  { v: "none" as const, label: "Unspecified", hint: "Use my fairness setting" },
-                  { v: "league" as const, label: "League", hint: "Even out plate appearances" },
+                  { v: "none" as const, label: "Unspecified", hint: isBasketball ? "No label" : "Use my fairness setting" },
+                  { v: "league" as const, label: "League", hint: isBasketball ? "Regular season game" : "Even out plate appearances" },
                   // Tournament option only shown when the team's
                   // tournament feature flag is on (Settings →
                   // Defaults → "We play tournaments").
                   ...(tournamentsEnabled
-                    ? [{ v: "tournament" as const, label: "Tournament", hint: "Most competitive" }]
+                    ? [{ v: "tournament" as const, label: "Tournament", hint: isBasketball ? "Part of a tournament" : "Most competitive" }]
                     : []),
                 ]).map((opt) => (
                   <button
@@ -454,8 +456,9 @@ export default function NewGame() {
                   Tournament
                 </Label>
                 <p className="text-xs text-muted-foreground -mt-0.5">
-                  Pitch counts and rest tracking roll up to whichever
-                  tournament you pick here.
+                  {isBasketball
+                    ? "The game shows up on the tournament you pick here."
+                    : "Pitch counts and rest tracking roll up to whichever tournament you pick here."}
                 </p>
                 {tournamentIdFromQuery != null ? (
                   <p className="text-sm text-muted-foreground italic">
@@ -546,9 +549,9 @@ export default function NewGame() {
           <DialogHeader>
             <DialogTitle>New tournament</DialogTitle>
             <DialogDescription>
-              Just the basics — pitch limits and rest tiers fall back to
-              your team defaults. You can fine-tune them later from the
-              Tournaments page.
+              {isBasketball
+                ? "Just the basics. You can add the rest later from the Tournaments page."
+                : "Just the basics — pitch limits and rest tiers fall back to your team defaults. You can fine-tune them later from the Tournaments page."}
             </DialogDescription>
           </DialogHeader>
           <div className="space-y-3">

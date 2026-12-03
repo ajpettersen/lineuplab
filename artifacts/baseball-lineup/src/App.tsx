@@ -422,6 +422,12 @@ function StashAndRedirectToSignIn() {
   return <Redirect to="/sign-in" />;
 }
 
+/** Batting, pitching and arm care pages: an old link on a basketball team opens its own stats. */
+function BaseballStatsPage({ children }: { children: React.ReactNode }) {
+  const { sport } = useTeamSettings();
+  return sport === "basketball" ? <Redirect to="/stats" replace /> : <>{children}</>;
+}
+
 /**
  * Auto-redirect new signups into the /welcome wizard. We avoid the
  * "every coach with null onboardingCompletedAt" trap (which dragged
@@ -511,8 +517,12 @@ function AppRoutes() {
                 <Route path="/practices/:id" component={PracticeDetail} />
                 <Route path="/practices" component={Practices} />
                 <Route path="/stats" component={Stats} />
-                <Route path="/season-stats" component={SeasonStats} />
-                <Route path="/arm-watch" component={ArmWatch} />
+                <Route path="/season-stats">
+                  <BaseballStatsPage><SeasonStats /></BaseballStatsPage>
+                </Route>
+                <Route path="/arm-watch">
+                  <BaseballStatsPage><ArmWatch /></BaseballStatsPage>
+                </Route>
                 <Route path="/bench-sheet" component={BenchSheet} />
                 {/* Constraints lives inside Settings now — keep the old URL alive for bookmarks. */}
                 <Route path="/constraints">
