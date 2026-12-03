@@ -96,6 +96,9 @@ import {
   secondsToNextSub,
   nudgeClock,
   setClock,
+  withLatestLineup,
+  newLineupOffer,
+  startedWithoutPlay,
   settle,
   skipSub,
   startClock,
@@ -574,17 +577,19 @@ export default function BasketballCourtDisplay({ framed = false }: { /** Already
     },
     staleTime: Infinity,
   });
+  const [saved, setStateRaw] = useState<LiveState | null>(() => (gameId ? loadState(gameId) : null));
   const { data: gameLineup, isLoading: lineupLoading } = useQuery({
     queryKey: gameLineupKey(gameId),
     enabled: !!gameId,
     queryFn: () => fetchGameLineup(gameId),
     select: normalizeLineup,
     staleTime: 0, // it may have just been changed on another device
+    // Left open before the game, keep up with Set Lineup.
+    refetchInterval: !saved || saved.phase === "pregame" || startedWithoutPlay(saved) ? 15_000 : false,
   });
   const isLoading = setupLoading || lineupLoading;
 
 
-  const [state, setStateRaw] = useState<LiveState | null>(() => (gameId ? loadState(gameId) : null));
   const [now, setNow] = useState(() => Date.now());
   const [selected, setSelected] = useState<string | null>(null);
   const [dragging, setDragging] = useState<string | null>(null);
@@ -637,7 +642,7 @@ export default function BasketballCourtDisplay({ framed = false }: { /** Already
   // Second-coach mode: the live game is shared with other coaches' devices.
   const { data: teamCtx } = useTeamContext();
   const canWrite = usePermission().can("partial");
-  const stateRef = useRef<LiveState | null>(state);
+  const stateRef = useRef<LiveState | null>(saved);
   const namesRef = useRef<(id: string) => string>((id) => id);
   const sync = useLiveSync({
     gameId,
@@ -680,6 +685,8 @@ export default function BasketballCourtDisplay({ framed = false }: { /** Already
     if (!setup || gameLineup === undefined) return null;
     return { ...startState(gameRotationInput(setup, gameLineup)), ...(benchLocal ? { benchSide: benchLocal } : {}) };
   }, [setup, gameLineup, benchLocal]);
+  const state = useMemo(() => withLatestLineup(saved, pregame), [saved, pregame]);
+  const newLineup = useMemo(() => newLineupOffer(saved, pregame), [saved, pregame]);
   const base = state ?? pregame;
   const view = base ? settle(base, now) : null;
 
@@ -1366,6 +1373,14 @@ export default function BasketballCourtDisplay({ framed = false }: { /** Already
         <div className="flex shrink-0 flex-wrap items-center justify-between gap-3 bg-amber-100 px-3 py-3 text-amber-950 pad:px-5 dark:bg-amber-900/40 dark:text-amber-100">
           <span className="font-semibold">Set this game's lineup first: who's here and how many sub at a time.</span>
           <Link href={`/games/${gameId}`}><Button size="sm">Set Lineup</Button></Link>
+        </div>
+      )}
+
+      {/* Start was tapped but nothing was played, and Set Lineup is different now. */}
+      {newLineup && canWrite && (
+        <div role="alert" className="flex shrink-0 flex-wrap items-center justify-between gap-x-3 gap-y-2 bg-amber-100 px-3 py-2 text-amber-950 pad:px-5 dark:bg-amber-900/40 dark:text-amber-100">
+          <span className="font-semibold">Set Lineup is different from this game.</span>
+          <Button onClick={() => { setState(newLineup); setSelected(null); }}>Use the new lineup</Button>
         </div>
       )}
 
