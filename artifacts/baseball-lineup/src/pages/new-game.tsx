@@ -35,6 +35,7 @@ import { useToast } from "@/hooks/use-toast";
 import { toastError } from "@/lib/toast-error";
 import { withSync } from "@/lib/sync-envelope";
 import { isVersionConflict } from "@/lib/conflict-registry";
+import { TimeoutRuleField, useTimeoutRule } from "@/components/basketball/timeouts";
 import { useTeamSettings } from "@/hooks/use-team-settings";
 import { useCalendarSync } from "@/components/calendar-sync";
 
@@ -51,6 +52,8 @@ export default function NewGame() {
   const prefsQuery = useGetPreferences();
   const { usesTournaments, sportProfile } = useTeamSettings();
   const calendar = useCalendarSync();
+  const isBasketball = sportProfile.id === "basketball";
+  const timeouts = useTimeoutRule(null, isBasketball);
   const tournamentsEnabled = usesTournaments && sportProfile.features.tournaments;
 
   // When the coach lands on this page from a tournament's "Create new
@@ -224,6 +227,7 @@ export default function NewGame() {
       {
         onSuccess: (game) => {
           qc.invalidateQueries({ queryKey: getListGamesQueryKey() });
+          timeouts.save(game.id).catch((err) => toastError(toast, "Game added, but the timeouts didn't save", err));
           // If a tournament was either pre-linked via ?tournamentId=
           // or picked / created in the form, link the freshly-created
           // game to it via PATCH (the create endpoint doesn't accept
@@ -509,6 +513,7 @@ export default function NewGame() {
                 )}
               </div>
             )}
+            {isBasketball && timeouts.ready && <TimeoutRuleField form={timeouts} />}
             <div className="flex flex-col gap-1.5">
               <Label htmlFor="notes">Notes (optional)</Label>
               <Input

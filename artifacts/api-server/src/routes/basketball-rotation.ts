@@ -182,6 +182,45 @@ router.patch("/basketball-rotation/rules", async (req, res): Promise<void> => {
   res.json({ ok: true, rules });
 });
 
+// New Game, Edit Game or the court display: timeouts per team. `usual` makes it
+// the team's usual rule; otherwise it's for this game only (null = the usual).
+const TimeoutRuleZ = z.object({ count: z.number().int().min(1).max(10), per: z.enum(["half", "game"]) });
+
+router.put("/basketball-games/:gameId/timeouts", async (req, res): Promise<void> => {
+  const userId = req.ownerUserId!;
+  const gameId = gameIdParam(req.params.gameId);
+  if (!gameId || !(await getOwnedGame(userId, gameId))) {
+    res.status(404).json({ error: "Game not found" });
+    return;
+  }
+  const parsed = z.object({ rule: TimeoutRuleZ.nullable(), usual: z.boolean() }).safeParse(req.body);
+  if (!parsed.success) {
+    res.status(400).json({ error: "Timeouts must be 1 to 10, per half or per game." });
+    return;
+  }
+  const { rule, usual } = parsed.data;
+  const rules = await db.transaction(async (tx) => {
+    await tx.insert(basketballRotationSettingsTable).values({ userId }).onConflictDoNothing();
+    const [saved] = await tx
+      .select({ rules: basketballRotationSettingsTable.rules })
+      .from(basketballRotationSettingsTable)
+      .where(eq(basketballRotationSettingsTable.userId, userId))
+      .for("update");
+    const { timeouts, gameTimeouts, ...rest } = saved?.rules ?? {};
+    const games = { ...gameTimeouts };
+    delete games[String(gameId)];
+    if (!usual && rule) games[String(gameId)] = rule;
+    const nextUsual = usual ? rule : timeouts;
+    const next = { ...rest, ...(nextUsual ? { timeouts: nextUsual } : {}), ...(Object.keys(games).length ? { gameTimeouts: games } : {}) };
+    await tx
+      .update(basketballRotationSettingsTable)
+      .set({ rules: next, updatedAt: new Date() })
+      .where(eq(basketballRotationSettingsTable.userId, userId));
+    return next;
+  });
+  res.json({ ok: true, rules });
+});
+
 // Settings → Rotation: default subs at a time (1–5), or null to ask for each game.
 router.patch("/basketball-rotation/default-sub-size", async (req, res): Promise<void> => {
   const userId = req.ownerUserId!;

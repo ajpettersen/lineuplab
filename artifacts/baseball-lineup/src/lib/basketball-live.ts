@@ -107,8 +107,11 @@ export interface LiveState extends Lineup {
    * lineup. `at` is game seconds elapsed; a correction is a negative `pts`.
    */
   scoreLog?: ScoreEvent[];
-  /** Our timeouts by half ("1", "2"). */
+  /** Our timeouts by period ("1", "2", …), and the other team's. */
   timeouts?: Record<string, number>;
+  oppTimeouts?: Record<string, number>;
+  /** Who called the timeout the clock is stopped for (cleared when it starts again). */
+  timeoutBy?: "us" | "them" | null;
   /**
    * When each player's current stretch on court (or on the bench) began, in
    * game seconds, for the rebalance limits. Kept up to date by trackStints.
@@ -221,15 +224,52 @@ export function stintSec(s: LiveState, id: string): number {
   return st ? Math.max(0, elapsedGameSec(s) - st.since) : 0;
 }
 
-/** Timeout: stop the clock and count it for this half. The clock stays stopped until Start/Resume. */
-export function callTimeout(s: LiveState, now: number): LiveState {
-  const stopped = stopClock(s, now);
-  const half = String(stopped.half);
-  return { ...stopped, timeouts: { ...(stopped.timeouts ?? {}), [half]: (stopped.timeouts?.[half] ?? 0) + 1 } };
+/** How many timeouts each team gets. */
+export interface TimeoutRule {
+  count: number;
+  per: "half" | "game";
+}
+type Team = "us" | "them";
+const timeoutKey = (team: Team) => (team === "us" ? "timeouts" : "oppTimeouts");
+
+/** The period a timeout counts for now: during a break, the one coming up. */
+const timeoutPeriod = (s: LiveState) => Math.min(periodsIn(s), s.phase === "halftime" ? s.half + 1 : s.half);
+
+/** The periods that share one allowance right now: this half's (a half is two quarters), or the whole game's. */
+function timeoutPeriods(s: LiveState, per: TimeoutRule["per"]): number[] {
+  const all = Array.from({ length: periodsIn(s) }, (_, i) => i + 1);
+  const halfOf = (period: number) => Math.ceil(period / (periodsIn(s) / 2));
+  return per === "game" ? all : all.filter((p) => halfOf(p) === halfOf(timeoutPeriod(s)));
 }
 
-export function timeoutsOf(s: LiveState): number {
-  return s.timeouts?.[String(s.half)] ?? 0;
+/** Timeout: stop the clock and count it for whoever called it. The clock stays stopped until Start/Resume. */
+export function callTimeout(s: LiveState, now: number, team: Team = "us"): LiveState {
+  return { ...addTimeout(stopClock(s, now), team), timeoutBy: team };
+}
+
+/** Count a timeout that was missed, without touching the clock. */
+export function addTimeout(s: LiveState, team: Team): LiveState {
+  const key = timeoutKey(team);
+  const period = String(timeoutPeriod(s));
+  return { ...s, [key]: { ...(s[key] ?? {}), [period]: (s[key]?.[period] ?? 0) + 1 } };
+}
+
+/** Take back the latest timeout counted for a team in this half (or this game). */
+export function takeBackTimeout(s: LiveState, team: Team, per: TimeoutRule["per"] = "half"): LiveState {
+  const key = timeoutKey(team);
+  const period = timeoutPeriods(s, per).reverse().find((p) => (s[key]?.[String(p)] ?? 0) > 0);
+  if (!period) return s;
+  return { ...s, timeoutBy: s.timeoutBy === team ? null : s.timeoutBy, [key]: { ...s[key], [String(period)]: s[key]![String(period)] - 1 } };
+}
+
+/** Timeouts a team has used this half (or this game). */
+export function timeoutsOf(s: LiveState, team: Team = "us", per: TimeoutRule["per"] = "half"): number {
+  return timeoutPeriods(s, per).reduce((sum, p) => sum + (s[timeoutKey(team)]?.[String(p)] ?? 0), 0);
+}
+
+/** Timeouts a team has left under the rule (never below 0). */
+export function timeoutsLeft(s: LiveState, team: Team, rule: TimeoutRule): number {
+  return Math.max(0, rule.count - timeoutsOf(s, team, rule.per));
 }
 
 /** Game seconds elapsed (both halves). */
@@ -356,10 +396,10 @@ export function settle(s: LiveState, now: number): LiveState {
 export function startClock(s: LiveState, now: number): LiveState {
   if (s.phase === "final") return s;
   if (s.phase === "halftime") {
-    return { ...s, phase: "live", half: s.half + 1, clockSec: s.settings.halfMinutes * 60, runningSince: now };
+    return { ...s, timeoutBy: null, phase: "live", half: s.half + 1, clockSec: s.settings.halfMinutes * 60, runningSince: now };
   }
   const starterIds = s.phase === "pregame" ? onCourtIds(s) : s.starterIds;
-  return { ...s, phase: "live", runningSince: s.runningSince ?? now, starterIds };
+  return { ...s, phase: "live", runningSince: s.runningSince ?? now, starterIds, timeoutBy: null };
 }
 
 export function stopClock(s: LiveState, now: number): LiveState {

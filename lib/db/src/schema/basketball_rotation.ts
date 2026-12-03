@@ -67,6 +67,15 @@ export interface BasketballRules {
   neverTogether?: string[][];
   /** Groups that need at least one player on court at all times (e.g. ball-handlers). */
   atLeastOne?: { label: string; ids: string[] }[];
+  /** Timeouts each team usually gets. Absent = not set. */
+  timeouts?: BasketballTimeoutRule;
+  /** Games with their own timeout rule, by game id. */
+  gameTimeouts?: Record<string, BasketballTimeoutRule>;
+}
+
+export interface BasketballTimeoutRule {
+  count: number;
+  per: "half" | "game";
 }
 
 export type BasketballRotationSettings = typeof basketballRotationSettingsTable.$inferSelect;
