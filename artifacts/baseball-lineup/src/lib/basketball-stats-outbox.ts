@@ -27,6 +27,8 @@ export const pendingStatsKey = (gameId: number) => `lineuplab:basketball-stats-p
 const KEEP_MS = 14 * 24 * 60 * 60 * 1000;
 /** Browsers refuse `keepalive` requests over 64 KB. */
 const KEEPALIVE_MAX = 50_000;
+/** On weak signal a request can hang; give up so the next try can go. */
+const TIMEOUT_MS = 10_000;
 
 const baseUrl = () => (import.meta.env?.BASE_URL ?? "/").replace(/\/$/, "");
 
@@ -49,12 +51,15 @@ function remove(key: string) {
 
 async function put(gameId: number, waiting: Waiting): Promise<void> {
   const body = JSON.stringify({ ...waiting.payload, ageSec: Math.max(0, Math.round((Date.now() - waiting.at) / 1000)) });
+  const abort = new AbortController();
+  const timer = setTimeout(() => abort.abort(), TIMEOUT_MS);
   const r = await fetch(`${baseUrl()}/api/basketball-games/${gameId}/stats`, {
     method: "PUT",
     headers: { "Content-Type": "application/json" },
     keepalive: body.length < KEEPALIVE_MAX,
     body,
-  });
+    signal: abort.signal,
+  }).finally(() => clearTimeout(timer));
   if (!r.ok) throw new Error(`Saving game stats failed (${r.status})`);
 }
 

@@ -8,11 +8,11 @@ const store = new Map<string, string>();
   key: (i: number) => [...store.keys()][i] ?? null,
   get length() { return store.size; },
 };
-let answer: () => Promise<Response> | Response = () => { throw new TypeError("offline"); };
+let answer: (signal?: AbortSignal | null) => Promise<Response> | Response = () => { throw new TypeError("offline"); };
 let sent: { url: string; body: any }[] = [];
 (globalThis as any).fetch = async (url: string, init: RequestInit) => {
   const body = JSON.parse(String(init.body));
-  const r = await answer();
+  const r = await answer(init.signal);
   sent.push({ url, body });
   return r;
 };
@@ -70,6 +70,20 @@ let n = 0;
 answer = () => (++n === 1 ? new Response("", { status: 500 }) : ok());
 await sendAllPendingStats();
 assert.deepEqual([hasPendingStats(1), hasPendingStats(2)], [true, false]);
+
+// A request that hangs on weak signal is given up on, so the next try can go.
+{
+  const realTimeout = globalThis.setTimeout;
+  (globalThis as any).setTimeout = (f: () => void, ms: number) => realTimeout(f, ms / 1000);
+  answer = (signal) => new Promise((_, reject) => signal?.addEventListener("abort", () => reject(new Error("aborted"))));
+  const gaveUp = await Promise.race([queueStats(9, stats(50)).then(() => true), new Promise((r) => realTimeout(() => r(false), 1000))]);
+  globalThis.setTimeout = realTimeout;
+  assert.ok(gaveUp, "a hung request blocks the next try");
+  assert.ok(hasPendingStats(9), "kept for the next try");
+  answer = ok;
+  assert.equal(await sendPendingStats(9), true);
+  assert.ok(!hasPendingStats(9));
+}
 
 // Reset game forgets it; very old or unreadable ones are dropped unsent.
 clearPendingStats(1);
