@@ -38,6 +38,7 @@ import { Skeleton } from "@/components/ui/skeleton";
 import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/components/ui/tabs";
 import { EditGameDialog } from "@/components/edit-game-dialog";
 import { GameSheetPrint } from "@/components/basketball/game-sheet-print";
+import { shortNames } from "@/lib/short-names";
 import { FivesBoard } from "@/components/basketball/fives-board";
 import { QueueList } from "@/components/basketball/queue-list";
 import { useToast } from "@/hooks/use-toast";
@@ -509,6 +510,13 @@ export default function BasketballGame() {
     () => (rotation && setup ? shiftSpots(rotation, rotationPlayers(setup)) : new Map<number, Map<CourtSpot, string>>()),
     [rotation, setup],
   );
+  // The printed sheet goes by first names (as on the court display), so it fits one page.
+  const print = useMemo(() => {
+    if (!setup || !lineup) return null;
+    const short = shortNames(setup.players.map((p) => ({ id: String(p.id), name: p.name })));
+    const named = { ...setup, players: setup.players.map((p) => ({ ...p, name: short.get(String(p.id)) ?? p.name })) };
+    return { setup: named, rotation: buildRotation(gameRotationInput(named, lineup)) };
+  }, [setup, lineup]);
   const color = useMemo(() => {
     const ids = setup ? setup.players.map((p) => String(p.id)) : [];
     return (pid: string) => CHIP_COLORS[Math.max(0, ids.indexOf(pid)) % CHIP_COLORS.length];
@@ -841,17 +849,17 @@ export default function BasketballGame() {
                   <p className="mt-3 text-xs text-muted-foreground">
                     {presentCount} players here · {ownPlan ? "following your own plan" : `${lineup.subSize} sub at a time`}. Run it live on the Court Display: it alerts you at each sub and you can change things on the fly.
                   </p>
-                  {createPortal(
+                  {print && createPortal(
                     <div id="game-sheet-print">
                       <GameSheetPrint
                         title={`${teamName || "Our team"} Bench Sheet — vs. ${game.opponent} · ${format(date, "MMM d")}`}
-                        result={rotation}
-                        players={withLayoutRoles(rotationPlayers(setup), setup.settings)}
+                        result={print.rotation}
+                        players={withLayoutRoles(rotationPlayers(print.setup), setup.settings)}
                         spotsByShift={spotsByShift}
                         halfMinutes={setup.settings.halfMinutes}
                         shiftMinutes={shiftMinutes}
                         subSize={lineup.subSize}
-                        absentNames={setup.players.filter((p) => lineup.absentIds.includes(p.id)).map((p) => p.name)}
+                        absentNames={print.setup.players.filter((p) => lineup.absentIds.includes(p.id)).map((p) => p.name)}
                         seasonSeconds={seasonBefore}
                         notes={game.notes}
                       />
