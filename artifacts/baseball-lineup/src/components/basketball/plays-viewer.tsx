@@ -1,7 +1,8 @@
 import { useEffect, useMemo, useRef, useState, type PointerEvent } from "react";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { format } from "date-fns";
-import { ArrowLeftRight, ChevronLeft, ChevronRight, Loader2, Pause, Pencil, Play, Plus, RotateCcw } from "lucide-react";
+import { Link } from "wouter";
+import { ArrowLeft, ArrowLeftRight, ChevronLeft, ChevronRight, Loader2, Pause, Pencil, Play, Plus, RotateCcw } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { PAD, useMedia } from "@/hooks/use-media";
 import { useToast } from "@/hooks/use-toast";
@@ -35,6 +36,7 @@ const asPlay = (d: PlayDraft): BasketballPlay => ({ ...d, id: d.id ?? 0, name: d
 export function PlaysViewer({
   open,
   onClose,
+  exitHref,
   namesBySpot,
   clockRunning,
   onPauseClock,
@@ -46,6 +48,8 @@ export function PlaysViewer({
 }: {
   open: boolean;
   onClose: () => void;
+  /** Where Exit goes: the same place as on the other pages. */
+  exitHref: string;
   namesBySpot: Partial<Record<CourtSpot, string>>;
   clockRunning: boolean;
   onPauseClock: () => void;
@@ -243,7 +247,12 @@ export function PlaysViewer({
       aria-label="Plays"
     >
       <div className="flex flex-wrap items-center justify-between gap-2 border-b px-3 py-2 md:px-5">
-        <div className="flex items-center gap-2">
+        <div className="flex min-w-0 items-center gap-2">
+          {!editing && (
+            <Link href={exitHref} className="shrink-0">
+              <Button variant="ghost" size="sm" className="gap-1 px-2"><ArrowLeft className="h-4 w-4" /> Exit</Button>
+            </Link>
+          )}
           {play && !editing && (
             <Button variant="ghost" size="sm" className="gap-1" onClick={() => show(null)}>
               <ChevronLeft className="h-4 w-4" /> All plays
