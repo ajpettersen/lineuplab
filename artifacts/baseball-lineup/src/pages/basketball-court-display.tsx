@@ -45,7 +45,8 @@ import { Button } from "@/components/ui/button";
 import { useConfirm } from "@/lib/confirm";
 import { useToast } from "@/hooks/use-toast";
 import { toastError } from "@/lib/toast-error";
-import { FlexFiveDialog, FlexLengthField, ManualSubDialog, type FlexChoice } from "@/components/basketball/flex-controls";
+import { FlexFiveDialog, FlexLengthField, type FlexChoice } from "@/components/basketball/flex-controls";
+import { ManualSubDialog } from "@/components/basketball/manual-sub-dialog";
 import { useHeartbeat } from "@/hooks/use-heartbeat";
 import { useTeamSettings } from "@/hooks/use-team-settings";
 import { formatClock, groupsFor, periodShort, periodsOf, shiftSlots } from "@/lib/basketball-rotation";
@@ -657,9 +658,11 @@ export default function BasketballCourtDisplay() {
 
   const due = view ? subDue(view) : false;
   const upcoming = view ? nextSub(view) : { in: [], out: [] };
-  // 1–2 at a time: say who goes in for whom. 3–5: lead with who comes out.
+  // The coach's own five for the next sub, if they set one.
+  const mine = view ? nextFiveIds(view) : null;
+  // 1–2 at a time, or the coach paired them: say who goes in for whom. 3–5: lead with who comes out.
   const pairs = view ? nextSubPairs(view) : [];
-  const paired = upcoming.in.length > 0 && upcoming.in.length <= 2;
+  const paired = upcoming.in.length > 0 && (upcoming.in.length <= 2 || mine !== null);
   const subWhat = () =>
     paired ? (
       <span className="font-semibold">
@@ -689,8 +692,6 @@ export default function BasketballCourtDisplay() {
   const flexIn = view ? flexDone(view) : false;
   const flexPicked = !!view?.flexIds?.length;
   const flexNext = view ? flexIsNext(view) : false;
-  // The coach's own five for the next sub, if they set one.
-  const mine = view ? nextFiveIds(view) : null;
   const pickFlexSoon = hasFlex && !flexIn && !flexPicked && toFlex !== null && toFlex <= 120 && view?.runningSince != null;
   const headsUp = !due && toNext !== null && toNext <= HEADS_UP_SEC && view?.runningSince != null && upcoming.in.length > 0;
 
@@ -746,6 +747,27 @@ export default function BasketballCourtDisplay() {
     setSelected(null);
   };
 
+  // Whoever goes in gets the spot on the drawing of the player they go in for.
+  const takeSpots = (chosen: { in: string; out: string }[]) => {
+    const map = previousSpots.current;
+    if (!map) return;
+    for (const p of chosen) {
+      const [a, b] = [map.get(p.in), map.get(p.out)];
+      map.delete(p.in);
+      map.delete(p.out);
+      if (b) map.set(p.in, b);
+      if (a) map.set(p.out, a);
+    }
+  };
+  const subMade = () => {
+    if (mine) takeSpots(pairs);
+    act(makeSub);
+  };
+  const swap = (a: string, b: string) => {
+    takeSpots([{ in: a, out: b }]);
+    act((s, t) => swapPlayers(s, t, a, b));
+  };
+
   // Drop a player on another to swap them (bench ↔ court, or across groups),
   // or on the out-of-game area to take them out.
   const onDragEnd = ({ active, over }: DragEndEvent) => {
@@ -754,13 +776,13 @@ export default function BasketballCourtDisplay() {
     const from = String(active.id).replace(/^player:/, "");
     if (over.id === "out") return act((s, t) => takeOut(s, t, from));
     const to = String(over.id).replace(/^player:/, "");
-    if (to !== from) act((s, t) => swapPlayers(s, t, from, to));
+    if (to !== from) swap(from, to);
   };
 
   const tapPlayer = (id: string) => {
     if (!selected) return setSelected(id);
     if (selected === id) return setSelected(null);
-    act((s, t) => swapPlayers(s, t, selected, id));
+    swap(selected, id);
   };
 
   if (isLoading || !view) {
@@ -1235,12 +1257,12 @@ export default function BasketballCourtDisplay() {
           <div className="flex flex-wrap gap-2">
             {due ? (
               <>
-                <Button onClick={() => act(makeSub)} className="h-10 bg-black text-white hover:bg-black/80 md:h-11 md:px-8">Sub made</Button>
+                <Button onClick={subMade} className="h-10 bg-black text-white hover:bg-black/80 md:h-11 md:px-8">Sub made</Button>
                 <Button variant="outline" onClick={() => act(skipSub)} className="border-black/40 bg-transparent text-black hover:bg-black/10">Skip</Button>
               </>
             ) : (
               upcoming.in.length > 0 && view.phase !== "pregame" && (
-                <Button variant="outline" onClick={() => act(makeSub)} className="gap-1"><ChevronsRight className="h-4 w-4" /> Sub now</Button>
+                <Button variant="outline" onClick={subMade} className="gap-1"><ChevronsRight className="h-4 w-4" /> Sub now</Button>
               )
             )}
             {view.phase !== "pregame" && (
@@ -1292,21 +1314,23 @@ export default function BasketballCourtDisplay() {
 
       {manualOpen && view.phase !== "final" && (
         <ManualSubDialog
-          players={availableIds
-            .map((id) => ({ id, name: nameOf(id), detail: fmt(view.playedSec[id] ?? 0), onCourt: onIds.has(id) }))
-            .sort((a, b) => Number(b.onCourt) - Number(a.onCourt) || owed(b.id) - owed(a.id) || a.name.localeCompare(b.name))}
-          onCourt={[...onIds]}
-          planned={mine}
-          pairsFor={(ids) => pairsForFive(view, ids)}
+          key={[[...onIds].sort(), [...availableIds].sort()].join("|")} // another coach made a change: start from who's here now
+          onCourt={spots.map((x) => x.id)}
+          bench={availableIds.filter((id) => !onIds.has(id)).sort((a, b) => owed(b) - owed(a) || nameOf(a).localeCompare(nameOf(b)))}
           nameOf={nameOf}
+          timeOf={(id) => fmt(view.playedSec[id] ?? 0)}
+          saved={mine && pairs}
+          planPairs={nextSubPairs(setNextFive(view, []))}
+          pairsFor={(ids) => pairsForFive(view, ids)}
           nextAt={toNext !== null && !flexNext ? fmt(view.clockSec - toNext) : null}
           due={view.subsMade < shift}
-          onNow={(ids) => {
-            act((s, t) => manualSub(s, t, ids));
+          onNow={(ids, chosen) => {
+            takeSpots(chosen);
+            act((s, t) => manualSub(s, t, ids, chosen));
             setManualOpen(false);
           }}
-          onNext={(ids) => {
-            act((s) => setNextFive(s, ids));
+          onNext={(ids, chosen) => {
+            act((s) => setNextFive(s, ids, chosen));
             setManualOpen(false);
           }}
           onBackToPlan={() => {

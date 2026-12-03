@@ -37,6 +37,13 @@ export type { CourtSpot } from "./basketball-rotation.ts";
 
 export type LivePhase = "pregame" | "live" | "halftime" | "final";
 
+/** The coach's own five for one coming sub, and who they said goes in for whom. */
+export interface NextFive {
+  shift: number;
+  ids: string[];
+  pairs?: { in: string; out: string }[];
+}
+
 interface Lineup {
   /** One queue per group (same order as `groups`), player ids. */
   queues: string[][];
@@ -49,7 +56,7 @@ interface Lineup {
   script?: string[][] | null;
   /** Kept so Undo also takes back "the lineup changed from the plan" and a used-up pick for the next sub. */
   offPlan?: boolean;
-  nextFive?: { shift: number; ids: string[] } | null;
+  nextFive?: NextFive | null;
 }
 
 export interface LiveState extends Lineup {
@@ -85,7 +92,7 @@ export interface LiveState extends Lineup {
    * The coach's own five for one coming sub, instead of the planned one.
    * Only counts for that shift, so it can't linger after it's made or skipped.
    */
-  nextFive?: { shift: number; ids: string[] } | null;
+  nextFive?: NextFive | null;
   /** Which side our bench is on in the first half, facing our basket (it flips when teams switch baskets). */
   benchSide?: "left" | "right";
   /** Personal fouls this game, by player id. */
@@ -465,10 +472,10 @@ function coverFive(s: LiveState, ids: string[]): string[] {
 // ── Manual sub: the coach's own five, mid game ───────────────────────────
 
 /**
- * Who goes in for whom to get this five on court: a guard for a guard where
- * possible, then whoever is left.
+ * Who goes in for whom to get this five on court: as the coach paired them
+ * (`chosen`), then a guard for a guard where possible, then whoever is left.
  */
-export function pairsForFive(s: LiveState, ids: string[]): { in: string; out: string }[] {
+export function pairsForFive(s: LiveState, ids: string[], chosen: { in: string; out: string }[] = []): { in: string; out: string }[] {
   const on = fiveBySpot(s);
   const five = coverFive(s, ids);
   if (five.length === 0) return [];
@@ -476,6 +483,12 @@ export function pairsForFive(s: LiveState, ids: string[]): { in: string; out: st
   const outs = on.filter((id) => !five.includes(id));
   const ins = five.filter((id) => !on.includes(id));
   const pairs: { in: string; out: string }[] = [];
+  for (const p of chosen) {
+    if (!outs.includes(p.out) || !ins.includes(p.in)) continue;
+    pairs.push({ in: p.in, out: p.out });
+    outs.splice(outs.indexOf(p.out), 1);
+    ins.splice(ins.indexOf(p.in), 1);
+  }
   for (const out of [...outs]) {
     const i = ins.findIndex((id) => role(id) === role(out));
     if (i < 0) continue;
@@ -487,8 +500,8 @@ export function pairsForFive(s: LiveState, ids: string[]): { in: string; out: st
 }
 
 /** The queues once this five is on: each pair trades places, so the rotation carries on from the new group. */
-function queuesWith(s: LiveState, ids: string[]): string[][] {
-  const trade = new Map(pairsForFive(s, ids).flatMap((p) => [[p.in, p.out], [p.out, p.in]] as [string, string][]));
+function queuesWith(s: LiveState, ids: string[], chosen?: { in: string; out: string }[]): string[][] {
+  const trade = new Map(pairsForFive(s, ids, chosen).flatMap((p) => [[p.in, p.out], [p.out, p.in]] as [string, string][]));
   return s.queues.map((q) => q.map((id) => trade.get(id) ?? id));
 }
 
@@ -496,22 +509,22 @@ function queuesWith(s: LiveState, ids: string[]): string[][] {
  * Put the coach's five in now, as one sub (one Undo). When a planned sub is
  * waiting, this is that sub; otherwise the next one still comes at its time.
  */
-export function manualSub(s: LiveState, now: number, ids: string[]): LiveState {
+export function manualSub(s: LiveState, now: number, ids: string[], chosen?: { in: string; out: string }[]): LiveState {
   if (pairsForFive(s, ids).length === 0) return s;
   const due = settle(s, now);
   const waiting = due.phase !== "pregame" && due.subsMade < currentShift(due);
   return offPlanChange(s, now, (x) => ({
     ...x,
-    queues: queuesWith(x, ids),
+    queues: queuesWith(x, ids, chosen),
     subsMade: waiting ? currentShift(x) : x.subsMade,
     nextFive: waiting ? null : x.nextFive ?? null,
   }));
 }
 
 /** Use this five at the next planned sub instead of the plan's (empty = back to the plan). */
-export function setNextFive(s: LiveState, ids: string[]): LiveState {
+export function setNextFive(s: LiveState, ids: string[], chosen?: { in: string; out: string }[]): LiveState {
   if (flexIsNext(s) || flexDone(s)) return s;
-  return { ...s, nextFive: ids.length ? { shift: s.subsMade + 1, ids: [...new Set(ids)].slice(0, 5) } : null };
+  return { ...s, nextFive: ids.length ? { shift: s.subsMade + 1, ids: [...new Set(ids)].slice(0, 5), ...(chosen?.length ? { pairs: chosen } : {}) } : null };
 }
 
 /**
@@ -627,7 +640,7 @@ export function nextSubPairs(s: LiveState): { in: string; out: string }[] {
     return five.length ? pairsTo(fiveBySpot(s), five) : [];
   }
   const mine = nextFiveIds(s);
-  if (mine) return pairsForFive(s, mine);
+  if (mine) return pairsForFive(s, mine, s.nextFive?.pairs);
   if (s.script) {
     // Who comes in takes the spot of whoever was there, when they're coming off.
     const before = (s.queues[0] ?? []).slice(0, 5);
@@ -677,7 +690,7 @@ export function nextSub(s: LiveState): { in: string[]; out: string[] } {
   }
   const mine = nextFiveIds(s);
   if (mine) {
-    const pairs = pairsForFive(s, mine);
+    const pairs = pairsForFive(s, mine, s.nextFive?.pairs);
     return { in: pairs.map((p) => p.in), out: pairs.map((p) => p.out) };
   }
   const after = new Set(s.script ? scriptedNext(s).slice(0, 5) : onCourtIds({ ...s, starts: advanced(s) }));
@@ -722,7 +735,7 @@ export function makeSub(s: LiveState, now: number): LiveState {
   if (flexDone(s)) return s;
   if (flexIsNext(s)) return applyFlex(s, now);
   const mine = nextFiveIds(s);
-  if (mine) return offPlanChange(s, now, (x) => ({ ...x, queues: queuesWith(x, mine), subsMade: x.subsMade + 1, nextFive: null }));
+  if (mine) return offPlanChange(s, now, (x) => ({ ...x, queues: queuesWith(x, mine, x.nextFive?.pairs), subsMade: x.subsMade + 1, nextFive: null }));
   return withUndo(s, now, (x) =>
     x.script ? { ...x, queues: [scriptedNext(x)], starts: [0], subsMade: x.subsMade + 1 } : { ...x, starts: advanced(x), subsMade: x.subsMade + 1 },
   );
