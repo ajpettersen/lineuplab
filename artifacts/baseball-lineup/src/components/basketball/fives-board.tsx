@@ -31,7 +31,7 @@ function Tile({ id, name, detail, spot, starter, picked, onTap, onSpot }: { id: 
         aria-label={`${spot ? `${SPOT_CODES[spot]}: ` : ""}${name ?? "open spot"}`}
         className={`min-h-10 min-w-0 flex-1 touch-manipulation select-none px-1 text-left [-webkit-touch-callout:none] ${name ? "cursor-grab" : ""}`}
       >
-        <span className={`block truncate leading-tight ${name ? "font-bold" : "text-sm text-muted-foreground"}`}>{name ?? "One stays on"}</span>
+        <span className={`block leading-tight [overflow-wrap:anywhere] ${name ? "font-bold" : "text-sm text-muted-foreground"}`}>{name ?? "One stays on"}</span>
         {detail && <span className={`block text-xs tabular-nums leading-tight ${picked ? "opacity-90" : "text-muted-foreground"}`}>{detail}</span>}
       </button>
     </div>

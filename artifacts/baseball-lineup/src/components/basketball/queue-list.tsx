@@ -36,14 +36,16 @@ export function QueueList({ title, players, onReorder, spots, onSpot, disabled =
               onDragEnd={() => setDragging(null)}
               onDragOver={(e) => e.preventDefault()}
               onDrop={(e) => onDrop(e, i)}
-              className={`flex items-center gap-2 rounded-md border px-2 py-1 ${spots?.[p.id] ? "border-primary bg-primary/5" : "bg-background"} ${dragging === p.id ? "opacity-40" : ""}`}
+              className={`flex items-center gap-1 rounded-md border px-2 py-1 sm:gap-2 ${spots?.[p.id] ? "border-primary bg-primary/5" : "bg-background"} ${dragging === p.id ? "opacity-40" : ""}`}
             >
-              {!disabled && <GripVertical className="h-4 w-4 shrink-0 cursor-grab text-muted-foreground" aria-hidden="true" />}
-              <span className="w-5 text-right text-xs font-bold tabular-nums text-muted-foreground">{i + 1}</span>
-              <span className="min-w-0 flex-1 truncate font-medium">{p.name}</span>
+              {!disabled && <GripVertical className="hidden h-4 w-4 shrink-0 cursor-grab sm:block text-muted-foreground" aria-hidden="true" />}
+              <span className="w-4 shrink-0 text-right text-xs font-bold tabular-nums text-muted-foreground">{i + 1}</span>
+              <span className="ml-1 flex min-w-0 flex-1 flex-wrap items-center gap-x-2 sm:ml-0">
+                <span className="min-w-0 max-w-full font-medium leading-tight [overflow-wrap:anywhere]">{p.name}</span>
+                {p.big && <span className="rounded-full bg-primary/10 px-2 py-0.5 text-[11px] font-bold text-primary">Big</span>}
+                {p.position && <span className="rounded-full bg-primary/10 px-2 py-0.5 text-[11px] font-bold text-primary">{p.position}</span>}
+              </span>
               {spots?.[p.id] && onSpot && <SpotSelect spot={spots[p.id]} name={p.name} onChange={(s) => onSpot(p.id, s)} />}
-              {p.big && <span className="rounded-full bg-primary/10 px-2 py-0.5 text-[11px] font-bold text-primary">Big</span>}
-              {p.position && <span className="rounded-full bg-primary/10 px-2 py-0.5 text-[11px] font-bold text-primary">{p.position}</span>}
               {!disabled && (<>
               <Button type="button" variant="ghost" size="icon" className="h-8 w-8 shrink-0" onClick={() => move(i, i - 1)} disabled={i === 0} aria-label={`Move ${p.name} up`}>
                 <ArrowUp className="h-4 w-4" />
