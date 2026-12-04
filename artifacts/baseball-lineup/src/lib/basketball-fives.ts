@@ -1,10 +1,15 @@
-// Five in, five out: the coach picks the two fives themselves (Set Lineup),
+// The coach picks the first five and the second five themselves (Set Lineup),
 // any player at any spot. Saved as the game's `customShifts` with exactly two
 // lists: the first five, then the second, each in spot order. A first-five
 // player in the second list marks an open spot (fewer than 10 players here).
-// The game then runs on one queue (first five, second five, extras), so with
-// 10 players the fives trade places every sub, and with 9 or 11+ the groups
-// slide along by a player so everyone plays about the same.
+// The saved order always starts with the same players in the same order.
+// The game then runs on one queue (first five, second five, extras), and subs
+// at a time only says how far it moves each sub, never who is in which five:
+//   - five at a time: with 10 players the fives trade places every sub, and
+//     with 9 or 11+ the groups slide along by a player so everyone plays about
+//     the same;
+//   - 1–4 at a time: the second five comes in a few spots at a time, each for
+//     the starter at their own spot (turnOrder in basketball-rotation.ts).
 // Tested in test/basketball-fives.test.ts.
 
 import { buildRotation, groupsFor, spotsByShift, withLayoutRoles, type BasketballPlayer, type BasketballSettings, type CourtSpot } from "./basketball-rotation.ts";
@@ -119,13 +124,19 @@ export function fivesFromOrder(players: BasketballPlayer[], settings: Basketball
 /** How the fives are saved with the game (see the top of this file). */
 export function fivesToShifts(f: Fives): string[][] {
   const first = ids(f.first);
-  if (ids(f.second).length === 0) return [first];
-  return [first, f.second.map((id) => id ?? first[0])];
+  // A different player per open spot: the server drops repeats, which would move everyone after them up a spot.
+  return [first, five(f.second).map((id, k) => id ?? first[k]).filter((id) => id !== undefined)];
 }
 
 /** The fives of a saved game, or null when it has none (or a full plan of the coach's own). */
 export function savedFives(customShifts: string[][] | null | undefined, subSize: number, order: string[], here: string[]): Fives | null {
-  if (subSize !== 5 || !customShifts || customShifts.length < 1 || customShifts.length > 2) return null;
+  if (!customShifts || customShifts.length < 1 || customShifts.length > 2) return null;
+  if (subSize !== 5) {
+    // One list is an older save: only the starters' spots (savedStarterSpots). Two can also be a
+    // coach's own two-shift sheet; the fives are always saved with the order starting the same way.
+    if (customShifts.length !== 2) return null;
+    if ([...new Set(customShifts.flat())].some((id, k) => order[k] !== id)) return null;
+  }
   const [first, second = []] = customShifts;
   return settleFives(
     { first: five(first), second: five(second.map((id) => (first.includes(id) ? null : id))), extras: order.filter((id) => !first.includes(id) && !second.includes(id)) },
@@ -134,8 +145,8 @@ export function savedFives(customShifts: string[][] | null | undefined, subSize:
 }
 
 /**
- * 1–4 at a time, the coach can still say where each starter plays. Saved as
- * `customShifts` with one list: the starters at spots 1–5.
+ * Older saves, 1–4 at a time: where each starter plays, as `customShifts` with
+ * one list (the starters at spots 1–5). The rest came in by position group.
  */
 export function savedStarterSpots(customShifts: string[][] | null | undefined, subSize: number): Record<string, CourtSpot> | null {
   if (subSize === 5 || customShifts?.length !== 1 || customShifts[0].length !== 5) return null;
