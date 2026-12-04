@@ -995,20 +995,23 @@ export default function BasketballCourtDisplay({ framed = false }: { /** Already
     const timeoutBar = <TimeoutBar state={view} team={team} rule={timeoutRule} label={label} onClick={() => setTimeoutOpen("edit")} />;
     const flip = team === "them";
     return (
-      <div className={`flex min-w-0 flex-col items-center gap-1 pad:gap-2 pad:landscape:gap-3 ${flip ? "pad:landscape:flex-row-reverse" : "pad:landscape:flex-row"}`}>
-        <div className={`contents w-full min-w-0 flex-col gap-2 pad:landscape:flex pad:landscape:flex-1 low:gap-1 ${flip ? "pad:items-start" : "pad:items-end"}`}>
-          <div className={`order-1 max-w-full truncate text-center font-display text-sm font-bold uppercase tracking-wide pad:text-xl ${team === "us" ? "text-[var(--board-highlight,#fcd34d)]" : "text-white/80"}`}>{label}</div>
-          <div className="order-3 hidden gap-1 pad:flex">
+      <div className={`flex min-w-0 flex-col items-center gap-1 pad:gap-2 pad:landscape:gap-3 pad:landscape:justify-end ${flip ? "pad:landscape:flex-row-reverse" : "pad:landscape:flex-row"}`}>
+        {/* Name, buttons and timeouts share one center line; the −1 and − hang beside it. */}
+        <div className="contents min-w-0 flex-col items-center gap-2 pad:landscape:flex low:gap-1">
+          <div className={`order-1 max-w-full truncate text-center font-display text-sm font-bold uppercase tracking-wide pad:text-xl pad:landscape:max-w-[min(100%,13.5rem)] ${team === "us" ? "text-[var(--board-highlight,#fcd34d)]" : "text-white/80"}`}>{label}</div>
+          <div className="relative order-3 hidden gap-1 pad:flex">
             {[1, 2, 3].map((n) => (
               <Button key={n} variant="outline" className={`h-12 w-10 px-0 text-lg font-bold landscape:w-12 low:h-10 ${onBoard}`} onClick={() => setState(addPoints(state ?? view, team, n, Date.now()))} aria-label={`${label} plus ${n}`}>+{n}</Button>
             ))}
-            <Button variant="ghost" className="h-12 w-8 px-0 low:h-10 text-white/60 hover:bg-white/10 hover:text-white" aria-label={`Take a point off ${label}`} disabled={pts === 0} onClick={() => setState(addPoints(state ?? view, team, -1, Date.now()))}>−1</Button>
+            <span className="absolute left-full ml-1">
+              <Button variant="ghost" className="h-12 w-8 px-0 low:h-10 text-white/60 hover:bg-white/10 hover:text-white" aria-label={`Take a point off ${label}`} disabled={pts === 0} onClick={() => setState(addPoints(state ?? view, team, -1, Date.now()))}>−1</Button>
+            </span>
           </div>
-          <div className="order-4 hidden w-full max-w-[13.5rem] pad:block">{timeoutBar}</div>
+          <div className="order-4 hidden w-[13.5rem] max-w-full pad:block">{timeoutBar}</div>
         </div>
-        <div className="order-2 flex items-center justify-center pad:min-w-[6.5rem]">
-          <span className={`min-w-12 text-center font-display font-bold leading-none tabular-nums pad:text-8xl low:text-7xl ${pts > 99 ? "text-5xl" : "text-6xl"}`} aria-label={`${label} ${pts}`}>{pts}</span>
-          <button type="button" className="flex h-11 w-7 items-center justify-center text-lg text-white/60 disabled:opacity-30 pad:hidden" aria-label={`Take a point off ${label}`} disabled={pts === 0} onClick={() => setState(addPoints(state ?? view, team, -1, Date.now()))}>−</button>
+        <div className="relative order-2 flex items-center justify-center pad:min-w-[6.5rem]">
+          <span className={`min-w-12 text-center font-display font-bold leading-none tabular-nums low:text-7xl ${pts > 99 ? "text-4xl min-[380px]:text-5xl pad:text-7xl" : "text-6xl pad:text-8xl"}`} aria-label={`${label} ${pts}`}>{pts}</span>
+          <button type="button" className="absolute left-full flex h-11 w-7 items-center justify-center text-lg text-white/60 disabled:opacity-30 pad:hidden" aria-label={`Take a point off ${label}`} disabled={pts === 0} onClick={() => setState(addPoints(state ?? view, team, -1, Date.now()))}>−</button>
         </div>
         <div className="order-3 grid w-full grid-cols-3 gap-1 pad:hidden">
           {[1, 2, 3].map((n) => (
@@ -1238,7 +1241,7 @@ export default function BasketballCourtDisplay({ framed = false }: { /** Already
         <Link href={`/games/${gameId}`} className="absolute left-2 z-10">
           <Button variant="ghost" size="sm" className="gap-1 px-2 text-white/80 hover:bg-white/10 hover:text-white"><ArrowLeft className="h-4 w-4" /> Exit</Button>
         </Link>
-        <div className="grid grid-cols-[minmax(0,1fr)_auto_minmax(0,1fr)] items-end gap-x-3 pt-7 pad:items-center pad:gap-x-4 pad:pt-0">
+        <div className="grid grid-cols-[minmax(0,1fr)_auto_minmax(0,1fr)] items-end gap-x-3 pt-7 pad:items-center pad:gap-x-4 pad:portrait:pt-6 pad:landscape:pt-0">
           {scoreSide("us")}
           <div className="flex flex-col items-center gap-1.5 pad:gap-2 low:gap-1">
             <div className="flex items-center gap-3">
