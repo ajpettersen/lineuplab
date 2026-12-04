@@ -495,7 +495,6 @@ export default function BenchSheetPage() {
                   spotsByShift={spotsByShift(rotation, withLayoutRoles(sheetPlayers, { groupLayout: layout }))}
                   halfMinutes={draft.settings.halfMinutes}
                   shiftMinutes={draft.settings.shiftMinutes}
-                  subSize={data.defaultSubSize ?? 2}
                   absentNames={sheetPlayers.filter((p) => absent.has(Number(p.id))).map((p) => p.name)}
                 />
               </div>,
