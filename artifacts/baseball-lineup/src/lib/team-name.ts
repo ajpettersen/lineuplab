@@ -8,7 +8,8 @@
  *      ("Minnetonka - Pettersen" → "Minnetonka").
  *   2. Find the longest contiguous run of NON-modifier tokens — that
  *      run is the city / mascot. Modifier tokens are color words
- *      ("Blue", "Gold") and youth level codes ("10AA", "12U", "U10").
+ *      ("Blue", "Gold"), youth level codes ("10AA", "12U", "U10") and
+ *      school-team words ("7th Grade Boys").
  *   3. If no non-modifier tokens exist (e.g. the input was literally
  *      "10AA Blue"), fall back to the original input untouched —
  *      better to show too much than to show "Blue" as the team name.
@@ -48,12 +49,18 @@ const TEAM_LEVEL_RE = /^(?:\d{1,2}[A-Z]{1,3}|U\d{1,2}|A{1,3}|B|C)$/;
 
 const bare = (token: string) => token.replace(/^[.,;:]+|[.,;:]+$/g, "");
 
+// School-team words: "7th Grade Boys". A number only counts right before one of them.
+const SCHOOL_WORD_RE = /^(?:grade|graders?|boys|girls)$/i;
+const ORDINAL_RE = /^\d{1,2}(?:st|nd|rd|th)$/i;
+
 /** `next` is the word after it, which tells a town ("Forest Lake") from a color. */
 function isModifier(token: string, next?: string): boolean {
   const raw = bare(token);
   if (!raw) return false;
   if (next && COLOR_TOWNS[raw.toLowerCase()]?.includes(bare(next).toLowerCase())) return false;
+  if (ORDINAL_RE.test(raw)) return !!next && SCHOOL_WORD_RE.test(bare(next));
   return (
+    SCHOOL_WORD_RE.test(raw) ||
     TEAM_MODIFIER_COLORS.has(raw.toLowerCase()) ||
     TEAM_LEVEL_RE.test(raw.toUpperCase())
   );

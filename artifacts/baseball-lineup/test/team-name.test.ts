@@ -22,6 +22,13 @@ assert.equal(shortenTeamName("Edina White"), "Edina");
 assert.equal(shortenTeamName("White Edina 10A"), "Edina");
 assert.equal(shortenTeamName("Lakeville North"), "Lakeville North");
 assert.equal(shortenTeamName("10AA Blue"), "10AA Blue");
+// So are school-team words, wherever they are.
+assert.equal(shortenTeamName("Minnetonka 7th Grade Boys Blue"), "Minnetonka");
+assert.equal(shortenTeamName("7th Grade Girls Eden Prairie"), "Eden Prairie");
+assert.equal(shortenTeamName("Edina 8th Graders"), "Edina");
+assert.equal(shortenTeamName("7th Grade Boys Blue"), "7th Grade Boys Blue");
+assert.equal(shortenTeamName("7th Street Hoops"), "7th Street Hoops");
+assert.equal(formatOpponentForMatchup("Wayzata 7th Grade Boys", "Minnetonka 7th Grade Boys Blue"), "Wayzata");
 assert.equal(formatOpponentForMatchup("10AA Blue - Pettersen at Edina", "Minnetonka Blue"), "Edina");
 assert.equal(formatOpponentForMatchup("Westonka 10AA (Westonka)", "Minnetonka Blue"), "Westonka");
 console.log("team-name: all checks passed");
