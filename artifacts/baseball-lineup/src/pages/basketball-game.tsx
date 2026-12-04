@@ -567,7 +567,7 @@ export default function BasketballGame() {
                 <span className="font-semibold text-muted-foreground">Coach's pick</span>
               )}
               {canEdit && row.pick !== undefined && rotation && row.shift === rotation.halves.flatMap((h) => h.rows).find((r) => r.flex)?.shift && (
-                <Button size="sm" variant="outline" className="h-8" onClick={() => setFlexOpen(true)}>{row.pick ? "Change" : "Pick closing five"}</Button>
+                <Button size="sm" variant="outline" className="min-h-10" onClick={() => setFlexOpen(true)}>{row.pick ? "Change" : "Pick closing five"}</Button>
               )}
             </div>
           </td>
@@ -607,7 +607,7 @@ export default function BasketballGame() {
   return (
     <div className="flex flex-col gap-6">
       <Link href="/games">
-        <Button variant="ghost" size="sm" className="gap-1"><ArrowLeft className="h-4 w-4" /> Schedule</Button>
+        <Button variant="ghost" size="sm" className="min-h-10 gap-1"><ArrowLeft className="h-4 w-4" /> Schedule</Button>
       </Link>
 
       {/* Header card, like the baseball game page */}
@@ -633,10 +633,10 @@ export default function BasketballGame() {
             </div>
             <div className="flex flex-wrap gap-2">
               <Link href="/depth-chart">
-                <Button variant="outline" size="sm" className="gap-1"><ListOrdered className="h-4 w-4" /> Depth chart</Button>
+                <Button variant="outline" size="sm" className="min-h-10 gap-1"><ListOrdered className="h-4 w-4" /> Depth chart</Button>
               </Link>
               {canEdit && (
-                <Button variant="outline" size="sm" onClick={() => setEditOpen(true)} className="gap-1"><Edit className="h-4 w-4" /> Edit</Button>
+                <Button variant="outline" size="sm" onClick={() => setEditOpen(true)} className="min-h-10 gap-1"><Edit className="h-4 w-4" /> Edit</Button>
               )}
             </div>
           </div>
@@ -688,10 +688,10 @@ export default function BasketballGame() {
       )}
 
       <Tabs defaultValue="rotation">
-        <TabsList className="grid w-full grid-cols-3">
-          <TabsTrigger value="rotation">Rotation</TabsTrigger>
-          <TabsTrigger value="minutes">Minutes</TabsTrigger>
-          <TabsTrigger value="played">Game stats</TabsTrigger>
+        <TabsList className="grid h-12 w-full grid-cols-3">
+          <TabsTrigger value="rotation" className="h-full">Rotation</TabsTrigger>
+          <TabsTrigger value="minutes" className="h-full">Minutes</TabsTrigger>
+          <TabsTrigger value="played" className="h-full">Game stats</TabsTrigger>
         </TabsList>
 
         <TabsContent value="rotation" className="mt-4">
@@ -700,10 +700,10 @@ export default function BasketballGame() {
               <CardTitle>Rotation</CardTitle>
               <div className="flex flex-wrap gap-2">
                 <Link href={`/games/${id}/display`}>
-                  <Button variant="outline" size="sm" className="gap-1"><Tv className="h-4 w-4" /> Court Display</Button>
+                  <Button variant="outline" size="sm" className="min-h-10 gap-1"><Tv className="h-4 w-4" /> Court Display</Button>
                 </Link>
                 {rotation && rotation.halves.length > 0 && (
-                  <Button variant="outline" size="sm" className="gap-1" onClick={() => window.print()}>
+                  <Button variant="outline" size="sm" className="min-h-10 gap-1" onClick={() => window.print()}>
                     <Printer className="h-4 w-4" /> Print
                   </Button>
                 )}
@@ -719,7 +719,7 @@ export default function BasketballGame() {
                         type="button"
                         variant="outline"
                         size="icon"
-                        className="h-9 w-9"
+                        className="h-10 w-10"
                         aria-label="Shorter shifts"
                         disabled={quickSave.isPending || shiftMinutes <= 0.5}
                         onClick={() => quickSave.mutate({ shiftMinutes: Math.max(0.5, shiftMinutes - 0.5) })}
@@ -731,7 +731,7 @@ export default function BasketballGame() {
                         type="button"
                         variant="outline"
                         size="icon"
-                        className="h-9 w-9"
+                        className="h-10 w-10"
                         aria-label="Longer shifts"
                         disabled={quickSave.isPending || shiftMinutes + 0.5 > setup.settings.halfMinutes}
                         onClick={() => quickSave.mutate({ shiftMinutes: Math.min(setup.settings.halfMinutes, shiftMinutes + 0.5) })}
@@ -762,7 +762,7 @@ export default function BasketballGame() {
                                   : { customShifts: null }),
                             });
                           }}
-                          className={`h-9 w-9 rounded-md border-2 text-sm font-bold ${lineup.subSize === n ? "border-primary bg-primary text-primary-foreground" : "border-border bg-background hover:bg-muted"}`}
+                          className={`h-10 w-10 rounded-md border-2 text-sm font-bold ${lineup.subSize === n ? "border-primary bg-primary text-primary-foreground" : "border-border bg-background hover:bg-muted"}`}
                         >
                           {n}
                         </button>

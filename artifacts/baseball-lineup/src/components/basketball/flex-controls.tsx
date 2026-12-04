@@ -104,14 +104,19 @@ function PlayerPicker({ players, ids, most, onToggle }: { players: FlexPlayer[];
             aria-checked={on}
             disabled={!on && ids.length >= most}
             onClick={() => onToggle(p.id)}
-            className={`flex min-h-12 items-center gap-2 rounded-md border-2 px-3 text-left disabled:opacity-45 ${on ? "border-primary bg-primary text-primary-foreground" : "border-border hover:bg-muted"}`}
+            className={`flex min-h-12 items-center gap-1 rounded-md border-2 px-3 py-1.5 text-left disabled:opacity-45 ${on ? "border-primary bg-primary text-primary-foreground" : "border-border hover:bg-muted"}`}
           >
-            <Check className={`h-4 w-4 shrink-0 ${on ? "" : "invisible"}`} />
             <span className="min-w-0 flex-1">
-              <span className="block truncate font-semibold">{p.name}</span>
-              {p.onCourt && <span className="block text-[11px] opacity-80">on court</span>}
+              <span className="block break-words font-semibold leading-tight">{p.name}</span>
+              {(p.detail || p.onCourt) && (
+                <span className="block text-xs opacity-80">
+                  {p.detail && <span className="font-mono tabular-nums">{p.detail}</span>}
+                  {p.detail && p.onCourt && " · "}
+                  {p.onCourt && "on court"}
+                </span>
+              )}
             </span>
-            {p.detail && <span className="font-mono text-xs tabular-nums opacity-80">{p.detail}</span>}
+            <Check className={`h-4 w-4 shrink-0 ${on ? "" : "invisible"}`} />
           </button>
         );
       })}
@@ -161,13 +166,13 @@ export function FlexFiveDialog({
         <div className="flex items-center justify-between text-sm">
           <span className="font-semibold">{ids.length} of {most} picked</span>
           <span className="flex gap-3">
-            {suggested.length > 0 && <button type="button" className="text-primary underline" onClick={() => setIds(suggested.filter((id) => here.has(id)).slice(0, most))}>Most owed time</button>}
-            {ids.length > 0 && <button type="button" className="text-primary underline" onClick={() => setIds([])}>Clear</button>}
+            {suggested.length > 0 && <button type="button" className="min-h-10 text-primary underline" onClick={() => setIds(suggested.filter((id) => here.has(id)).slice(0, most))}>Most owed time</button>}
+            {ids.length > 0 && <button type="button" className="min-h-10 text-primary underline" onClick={() => setIds([])}>Clear</button>}
           </span>
         </div>
         <PlayerPicker players={players} ids={ids} most={most} onToggle={toggle} />
         <p className="text-xs text-muted-foreground">
-          The number is {detailLabel}.{ids.length > 0 && ids.length < most ? ` Any open spot is filled by whoever is already on.` : ""}
+          The time under each name is {detailLabel}.{ids.length > 0 && ids.length < most ? ` Any open spot is filled by whoever is already on.` : ""}
         </p>
         <DialogFooter className="gap-2">
           <Button variant="outline" onClick={onClose}>Cancel</Button>
