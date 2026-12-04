@@ -42,7 +42,12 @@ for (let n = 5; n <= 13; n++) {
 }
 // A full plan of the coach's own isn't mistaken for two fives.
 assert.equal(savedFives([ten.first, ten.second, ten.first, ten.second] as string[][], 5, [], hereOf(10)), null);
-assert.equal(savedFives([ten.first, ten.second] as string[][], 2, [], hereOf(10)), null);
+// Saved the same way for any subs at a time; one list at 1–4 is an older save (only the starters' spots).
+for (const size of [1, 2, 3, 4, 5]) assert.deepEqual(savedFives(fivesToShifts(ten), size, fivesOrder(ten), hereOf(10)), ten);
+assert.equal(savedFives([ten.first] as string[][], 2, [], hereOf(10)), null);
+// Two or more open spots survive the server, which drops repeats in a list.
+const two: Fives = { first: [..."abcde"], second: ["f", null, "g", null, "h"], extras: [] };
+assert.deepEqual(savedFives(fivesToShifts(two).map((l) => [...new Set(l)]), 2, fivesOrder(two), hereOf(8)), two);
 
 // The rotation is the two fives, over and over, at their spots (through the flex length).
 const plan = buildRotation(input(ten, 10));

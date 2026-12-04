@@ -21,6 +21,7 @@
     "test:basketball-spots": "node test/basketball-spots.test.ts",
     "test:basketball-periods": "node test/basketball-periods.test.ts",
     "test:basketball-fives": "node test/basketball-fives.test.ts",
+    "test:basketball-fives-subs": "node test/basketball-fives-subs.test.ts",
     "test:short-names": "node test/short-names.test.ts",
     "test:basketball-sub-board": "node test/basketball-sub-board.test.ts",
     "test:basketball-manual-sub": "node test/basketball-manual-sub.test.ts",
