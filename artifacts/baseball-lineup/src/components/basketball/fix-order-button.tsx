@@ -3,7 +3,8 @@ import { Wrench } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import type { RotationInput } from "@/lib/basketball-rotation";
 import { hasPairingRules } from "@/lib/basketball-pairing";
-import { fixOrderForRules, orderViolations } from "@/lib/basketball-pairing-fix";
+import { fixFivesForRules, fixOrderForRules, orderViolations } from "@/lib/basketball-pairing-fix";
+import { fivesOrder, homeSpots, type Fives } from "@/lib/basketball-fives";
 
 /**
  * Set Lineup / Bench Sheet: when this starting order breaks a pairing rule,
@@ -35,6 +36,42 @@ export function FixOrderForRules({ input, onOrder, disabled }: { input: Rotation
           }}
         >
           <Wrench className="h-4 w-4" /> Fix order for rules
+        </Button>
+      )}
+      {result && <span className="text-xs text-muted-foreground">{result}</span>}
+    </div>
+  );
+}
+
+/** The same for Set Lineup's starters and bench: trades as few players as it can. */
+export function FixFivesForRules({ input, fives, onFives }: { input: RotationInput; fives: Fives; onFives: (fives: Fives) => void }) {
+  const [result, setResult] = useState<string | null>(null);
+  const breaks = useMemo(
+    () => (hasPairingRules(input.pairing) ? orderViolations({ ...input, order: fivesOrder(fives), homes: homeSpots(fives) }) : 0),
+    [input, fives],
+  );
+  if (!hasPairingRules(input.pairing) || (breaks === 0 && !result)) return null;
+  return (
+    <div className="flex flex-wrap items-center gap-2">
+      {breaks > 0 && (
+        <Button
+          type="button"
+          size="sm"
+          variant="outline"
+          className="gap-1"
+          onClick={() => {
+            const fixed = fixFivesForRules(input, fives);
+            if (fixed.after < fixed.before) onFives(fixed.fives);
+            setResult(
+              fixed.after === 0
+                ? "Players traded places: every shift now follows your pairing rules."
+                : fixed.after < fixed.before
+                  ? `Players traded places: ${fixed.after} shift${fixed.after === 1 ? "" : "s"} still break a rule.`
+                  : "No trade meets these pairing rules better. Rebalance on the court display may, within your limits.",
+            );
+          }}
+        >
+          <Wrench className="h-4 w-4" /> Fix for rules
         </Button>
       )}
       {result && <span className="text-xs text-muted-foreground">{result}</span>}
