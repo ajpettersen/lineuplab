@@ -2,6 +2,7 @@
 // any player at any spot. Saved as the game's `customShifts` with exactly two
 // lists: the first five, then the second, each in spot order. A first-five
 // player in the second list marks an open spot (fewer than 10 players here).
+// The saved order always starts with the same players in the same order.
 // The game then runs on one queue (first five, second five, extras), and subs
 // at a time only says how far it moves each sub, never who is in which five:
 //   - five at a time: with 10 players the fives trade places every sub, and
@@ -129,8 +130,13 @@ export function fivesToShifts(f: Fives): string[][] {
 
 /** The fives of a saved game, or null when it has none (or a full plan of the coach's own). */
 export function savedFives(customShifts: string[][] | null | undefined, subSize: number, order: string[], here: string[]): Fives | null {
-  // One list at 1–4 a time is an older save: only the starters' spots (savedStarterSpots).
-  if (!customShifts || customShifts.length > 2 || customShifts.length < (subSize === 5 ? 1 : 2)) return null;
+  if (!customShifts || customShifts.length < 1 || customShifts.length > 2) return null;
+  if (subSize !== 5) {
+    // One list is an older save: only the starters' spots (savedStarterSpots). Two can also be a
+    // coach's own two-shift sheet; the fives are always saved with the order starting the same way.
+    if (customShifts.length !== 2) return null;
+    if ([...new Set(customShifts.flat())].some((id, k) => order[k] !== id)) return null;
+  }
   const [first, second = []] = customShifts;
   return settleFives(
     { first: five(first), second: five(second.map((id) => (first.includes(id) ? null : id))), extras: order.filter((id) => !first.includes(id) && !second.includes(id)) },

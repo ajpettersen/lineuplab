@@ -44,6 +44,9 @@ for (let n = 5; n <= 13; n++) {
 assert.equal(savedFives([ten.first, ten.second, ten.first, ten.second] as string[][], 5, [], hereOf(10)), null);
 // Saved the same way for any subs at a time; one list at 1–4 is an older save (only the starters' spots).
 for (const size of [1, 2, 3, 4, 5]) assert.deepEqual(savedFives(fivesToShifts(ten), size, fivesOrder(ten), hereOf(10)), ten);
+// A coach's own two-shift sheet at 1–4 stays that: its order doesn't start with those players in that order.
+assert.equal(savedFives([ten.first, ten.second] as string[][], 2, [..."acegibdfhj"], hereOf(10)), null);
+assert.equal(savedFives([ten.first, ten.second] as string[][], 2, [], hereOf(10)), null);
 assert.equal(savedFives([ten.first] as string[][], 2, [], hereOf(10)), null);
 // Two or more open spots survive the server, which drops repeats in a list.
 const two: Fives = { first: [..."abcde"], second: ["f", null, "g", null, "h"], extras: [] };
