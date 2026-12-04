@@ -358,6 +358,16 @@ function usePlayerDnd(id: string) {
   return { ref, attributes: drag.attributes, listeners: drag.listeners, isDragging: drag.isDragging, isOver: drop.isOver && !drag.isDragging };
 }
 
+/** A foul button gets louder as the player nears fouling out. */
+const foulTone = (fouls: number) =>
+  fouls >= FOUL_OUT
+    ? "border-red-600 bg-red-600 text-white"
+    : fouls === FOUL_OUT - 1
+      ? "border-red-500 bg-red-50 text-red-700 dark:bg-red-950/40 dark:text-red-200"
+      : fouls === 3
+        ? "border-amber-400 bg-amber-50 text-amber-800 dark:bg-amber-900/30 dark:text-amber-200"
+        : "hover:bg-muted";
+
 function CourtToken({
   spot,
   id,
@@ -514,8 +524,10 @@ function BenchRow({
 /**
  * While dragging: drop a player here to take them out of the game. Otherwise a
  * one-line hint at the same height, so nothing moves when a drag starts.
+ * `bar` (buttons for the player you tapped) takes its place; on phones it sits
+ * just above the bottom bar, so it's on screen however far you've scrolled.
  */
-function OutZone({ active, hint }: { active: boolean; hint: React.ReactNode }) {
+function OutZone({ active, hint, bar }: { active: boolean; hint: React.ReactNode; bar?: React.ReactNode }) {
   const { setNodeRef, isOver } = useDroppable({ id: "out" });
   return (
     <div
@@ -526,7 +538,9 @@ function OutZone({ active, hint }: { active: boolean; hint: React.ReactNode }) {
           : "text-muted-foreground"
       }`}
     >
-      {active ? <><UserMinus className="h-5 w-5" /> Drop here to take out of the game</> : hint}
+      {active ? <><UserMinus className="h-5 w-5" /> Drop here to take out of the game</> : bar ? (
+        <div className="fixed inset-x-0 bottom-[calc(3.5rem+env(safe-area-inset-bottom))] z-20 flex h-14 items-center gap-2 border-t bg-background px-2 pad:static pad:h-full pad:w-full pad:border-0 pad:bg-transparent pad:px-0">{bar}</div>
+      ) : hint}
     </div>
   );
 }
@@ -593,11 +607,14 @@ export default function BasketballCourtDisplay({ framed = false }: { /** Already
   const [now, setNow] = useState(() => Date.now());
   const [selected, setSelected] = useState<string | null>(null);
   const [dragging, setDragging] = useState<string | null>(null);
+  // The foul just given (or taken back) on Court, shown until the next tap.
+  const [foulNote, setFoulNote] = useState<{ id: string; by: 1 | -1; at: number; cameIn: string[] } | null>(null);
   // The bottom bar: which page is open under the score, clock and sub alert.
   const [page, setPageRaw] = useState<CourtPage>("court");
   const setPage = (next: CourtPage) => {
     setPageRaw(next);
     setSelected(null);
+    setFoulNote(null);
     window.scrollTo(0, 0);
   };
   const pad = useMedia(PAD);
@@ -829,6 +846,7 @@ export default function BasketballCourtDisplay({ framed = false }: { /** Already
     setNow(t);
     setState(fn(state ?? view, t));
     setSelected(null);
+    setFoulNote(null);
   };
 
   // Whoever goes in gets the spot on the drawing of the player they go in for.
@@ -870,6 +888,7 @@ export default function BasketballCourtDisplay({ framed = false }: { /** Already
   };
 
   const tapPlayer = (id: string) => {
+    setFoulNote(null);
     if (!selected) return setSelected(id);
     if (selected === id) return setSelected(null);
     swap(selected, id);
@@ -1044,6 +1063,91 @@ export default function BasketballCourtDisplay({ framed = false }: { /** Already
         </div>
   );
   const giveFoul = (p: BasketballPlayer, by: 1 | -1) => setState(addFoul(state ?? view, p.id, by, Date.now()));
+  // On Court: tap a player, then Foul +. Letting go of the player afterward
+  // means the next tap picks someone new instead of swapping the two.
+  const cameIn = (before: LiveState, after: LiveState) => {
+    const had = new Set(onCourtIds(before));
+    return onCourtIds(after).filter((x) => !had.has(x));
+  };
+  const courtFoul = async (id: string, by: 1 | -1) => {
+    const p = view.players.find((x) => x.id === id);
+    if (!p) return;
+    if (by === 1 && foulsOf(view, id) === FOUL_OUT - 1) {
+      const covers = cameIn(view, addFoul(view, id, 1, Date.now()));
+      const ok = await confirm({
+        title: `Foul number ${FOUL_OUT} on ${nameOf(id)}?`,
+        description: `${nameOf(id)} fouls out and leaves the game. ${covers.length ? `${joinNames(covers.map(nameOf))} goes in now.` : "Nobody on the bench is set to cover, so you'll have an open spot to fill."}`,
+        confirmText: `${nameOf(id)} fouled out`,
+        cancelText: "No foul",
+        variant: "destructive",
+      });
+      if (!ok) return setSelected(null);
+    }
+    // The clock and other coaches keep going while that question is open.
+    const before = stateRef.current ?? view;
+    const t = Date.now();
+    const after = addFoul(before, id, by, t);
+    setSelected(null);
+    if (after === before) return;
+    setState(after);
+    setFoulNote({ id, by, at: t, cameIn: cameIn(before, after) });
+  };
+  const courtBar = () => {
+    if (selected && onIds.has(selected)) {
+      const fouls = foulsOf(view, selected);
+      const name = nameOf(selected);
+      return (
+        <>
+          <button
+            type="button"
+            onClick={() => void courtFoul(selected, 1)}
+            disabled={fouls >= FOUL_OUT}
+            aria-label={`Foul on ${name} (${fouls} so far)`}
+            className={`h-11 shrink-0 whitespace-nowrap rounded-md border-2 px-3 text-base font-bold tabular-nums low:h-9 ${fouls < 3 ? "text-foreground" : ""} ${foulTone(fouls)}`}
+          >
+            Foul + <span className="ml-1">{fouls}F</span>
+          </button>
+          <button
+            type="button"
+            onClick={() => void courtFoul(selected, -1)}
+            disabled={fouls === 0}
+            aria-label={`Take back a foul from ${name}`}
+            className="h-11 w-11 shrink-0 rounded-md border text-lg text-foreground hover:bg-muted disabled:hidden low:h-9"
+          >
+            −
+          </button>
+          <span className="min-w-0 flex-1 text-left leading-tight">
+            <span className="block truncate text-base font-bold text-foreground">{name}</span>
+            <span className="block truncate text-xs">Or tap to swap</span>
+          </span>
+          <Button variant="outline" className="h-11 shrink-0 gap-1 px-3 low:h-9" aria-label={`Take ${name} out of the game`} onClick={() => act((s, t) => takeOut(s, t, selected))}>
+            <UserMinus className="h-4 w-4" /> Out<span className="hidden pad:inline"> of the game</span>
+          </Button>
+        </>
+      );
+    }
+    if (!foulNote || selected) return null;
+    const fouls = foulsOf(view, foulNote.id);
+    const name = nameOf(foulNote.id);
+    const fouledOut = foulNote.by === 1 && fouls >= FOUL_OUT;
+    // A foul-out stays up until the next tap. The rest clear themselves.
+    if (!fouledOut && now - foulNote.at > 10_000) return null;
+    const count = `${fouls} foul${fouls === 1 ? "" : "s"}`;
+    return (
+      <div className={`flex min-h-11 w-full items-center gap-2 rounded-md px-3 text-left low:min-h-9 ${fouledOut ? "bg-red-600 text-white" : "bg-muted text-foreground"}`} role="status">
+        <span className="min-w-0 flex-1 text-base font-bold leading-tight line-clamp-2">
+          {fouledOut
+            ? `${name} fouled out. ${foulNote.cameIn.length ? `${joinNames(foulNote.cameIn.map(nameOf))} is in.` : "Nobody came in."}`
+            : foulNote.by === 1
+              ? `Foul on ${name}: ${count}`
+              : `Foul taken back: ${name} has ${count}${onIds.has(foulNote.id) ? "" : " and is on the bench"}`}
+        </span>
+        {foulNote.by === 1 && fouls > 0 && (
+          <Button variant="outline" size="sm" className="h-9 shrink-0 bg-background text-foreground" onClick={() => void courtFoul(foulNote.id, -1)}>Take back</Button>
+        )}
+      </div>
+    );
+  };
   /** One player on the Players & fouls page. */
   const playerCard = (p: BasketballPlayer, tight: boolean) => {
     const fouls = foulsOf(view, p.id);
@@ -1070,15 +1174,7 @@ export default function BasketballCourtDisplay({ framed = false }: { /** Already
           onClick={() => giveFoul(p, 1)}
           disabled={fouls >= FOUL_OUT || out}
           aria-label={`Foul on ${p.name} (${fouls} so far)`}
-          className={`h-full max-h-11 min-h-9 w-14 pad:w-[4.5rem] shrink-0 whitespace-nowrap rounded-md border-2 text-base font-bold tabular-nums disabled:opacity-70 ${
-            fouls >= FOUL_OUT
-              ? "border-red-600 bg-red-600 text-white"
-              : fouls === FOUL_OUT - 1
-                ? "border-red-500 bg-red-50 text-red-700 dark:bg-red-950/40 dark:text-red-200"
-                : fouls === 3
-                  ? "border-amber-400 bg-amber-50 text-amber-800 dark:bg-amber-900/30 dark:text-amber-200"
-                  : "hover:bg-muted"
-          }`}
+          className={`h-full max-h-11 min-h-9 w-14 pad:w-[4.5rem] shrink-0 whitespace-nowrap rounded-md border-2 text-base font-bold tabular-nums disabled:opacity-70 ${foulTone(fouls)}`}
         >
           {fouls}F +
         </button>
@@ -1188,6 +1284,7 @@ export default function BasketballCourtDisplay({ framed = false }: { /** Already
   const resetGame = async () => {
     if (!(await confirm({ title: "Reset this game?", description: "The clock, subs and playing time go back to the start, using the Bench Sheet's current setup.", confirmText: "Reset game", variant: "destructive" }))) return;
     setState(null);
+    setFoulNote(null);
     clearPendingStats(gameId);
     void sync.clear();
     setSelected(null);
@@ -1642,6 +1739,7 @@ export default function BasketballCourtDisplay({ framed = false }: { /** Already
         onDragStart={(e: DragStartEvent) => {
           setDragging(String(e.active.id).replace(/^player:/, ""));
           setSelected(null);
+          setFoulNote(null);
         }}
         onDragCancel={() => setDragging(null)}
         onDragEnd={onDragEnd}
@@ -1689,14 +1787,10 @@ export default function BasketballCourtDisplay({ framed = false }: { /** Already
           )}
           <OutZone
             active={dragging !== null}
+            bar={courtBar()}
             hint={
               selected ? (
-                <>
-                  {onIds.has(selected) ? `Tap the bench to sub ${nameOf(selected)}, or the court to trade spots.` : `Tap who ${nameOf(selected)} goes in for.`}
-                  {onIds.has(selected) && (
-                    <Button variant="outline" size="sm" className="gap-1" onClick={() => act((s, t) => takeOut(s, t, selected))}><UserMinus className="h-4 w-4" /> Out of the game</Button>
-                  )}
-                </>
+                `Tap who ${nameOf(selected)} goes in for.`
               ) : view.phase === "final" ? null : (
                 "Tap two players to sub or trade spots (or drag)."
               )
