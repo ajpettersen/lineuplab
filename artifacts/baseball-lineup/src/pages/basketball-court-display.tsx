@@ -1014,20 +1014,25 @@ export default function BasketballCourtDisplay({ framed = false }: { /** Already
     const timeoutBar = <TimeoutBar state={view} team={team} rule={timeoutRule} label={label} onClick={() => setTimeoutOpen("edit")} />;
     const flip = team === "them";
     return (
-      <div className={`flex min-w-0 flex-col items-center gap-1 pad:gap-2 pad:landscape:gap-3 ${flip ? "pad:landscape:flex-row-reverse" : "pad:landscape:flex-row"}`}>
-        <div className={`contents w-full min-w-0 flex-col gap-2 pad:landscape:flex pad:landscape:flex-1 low:gap-1 ${flip ? "pad:items-start" : "pad:items-end"}`}>
+      <div className={`flex min-w-0 flex-col items-center gap-1 pad:gap-2 pad:landscape:gap-3 pad:landscape:justify-end ${flip ? "pad:landscape:flex-row-reverse" : "pad:landscape:flex-row"}`}>
+        {/* Name, buttons and timeouts share one center line; the −1 and − hang beside it. */}
+        <div className="contents min-w-0 flex-col items-center gap-2 pad:landscape:flex pad:landscape:w-[13.5rem] low:gap-1">
           <div className={`order-1 max-w-full truncate text-center font-display text-sm font-bold uppercase tracking-wide pad:text-xl ${team === "us" ? "text-[var(--board-highlight,#fcd34d)]" : "text-white/80"}`}>{label}</div>
-          <div className="order-3 hidden gap-1 pad:flex">
+          <div className="relative order-3 hidden gap-1 pad:flex">
             {[1, 2, 3].map((n) => (
               <Button key={n} variant="outline" className={`h-12 w-10 px-0 text-lg font-bold landscape:w-12 low:h-10 ${onBoard}`} onClick={() => setState(addPoints(state ?? view, team, n, Date.now()))} aria-label={`${label} plus ${n}`}>+{n}</Button>
             ))}
-            <Button variant="ghost" className="h-12 w-8 px-0 low:h-10 text-white/60 hover:bg-white/10 hover:text-white" aria-label={`Take a point off ${label}`} disabled={pts === 0} onClick={() => setState(addPoints(state ?? view, team, -1, Date.now()))}>−1</Button>
+            <span className="absolute left-full ml-1">
+              <Button variant="ghost" className="h-12 w-8 px-0 low:h-10 text-white/60 hover:bg-white/10 hover:text-white" aria-label={`Take a point off ${label}`} disabled={pts === 0} onClick={() => setState(addPoints(state ?? view, team, -1, Date.now()))}>−1</Button>
+            </span>
           </div>
-          <div className="order-4 hidden w-full max-w-[13.5rem] pad:block">{timeoutBar}</div>
+          <div className="order-4 hidden w-[13.5rem] max-w-full pad:block">{timeoutBar}</div>
         </div>
-        <div className="order-2 flex items-center justify-center pad:min-w-[6.5rem]">
-          <span className={`min-w-12 text-center font-display font-bold leading-none tabular-nums pad:text-8xl low:text-7xl ${pts > 99 ? "text-5xl" : "text-6xl"}`} aria-label={`${label} ${pts}`}>{pts}</span>
-          <button type="button" className="flex h-11 w-7 items-center justify-center text-lg text-white/60 disabled:opacity-30 pad:hidden" aria-label={`Take a point off ${label}`} disabled={pts === 0} onClick={() => setState(addPoints(state ?? view, team, -1, Date.now()))}>−</button>
+        <div className="relative order-2 flex items-center justify-center pad:min-w-[6.5rem]">
+          <span className={`min-w-12 text-center font-display font-bold leading-none tabular-nums low:text-7xl ${pts > 99 ? "text-4xl min-[380px]:text-5xl pad:text-7xl" : "text-6xl pad:text-8xl"}`} aria-label={`${label} ${pts}`}>{pts}</span>
+          <button type="button" className="absolute left-full flex h-11 w-7 items-center justify-center disabled:opacity-40 pad:hidden" aria-label={`Take a point off ${label}`} disabled={pts === 0} onClick={() => setState(addPoints(state ?? view, team, -1, Date.now()))}>
+            <span className="flex h-7 w-6 items-center justify-center rounded border border-white/40 bg-white/10 text-xs font-bold text-white">−1</span>
+          </button>
         </div>
         <div className="order-3 grid w-full grid-cols-3 gap-1 pad:hidden">
           {[1, 2, 3].map((n) => (
@@ -1152,20 +1157,21 @@ export default function BasketballCourtDisplay({ framed = false }: { /** Already
     const target = targets.get(p.id);
     const spot = spots.find((x) => x.id === p.id)?.spot;
     return (
-      <li key={p.id} className={`flex min-h-14 items-center gap-2 overflow-hidden rounded-md border px-2 pad:min-h-0 pad:px-3 ${out ? "border-dashed bg-muted/50" : ""}`}>
+      <li key={p.id} className={`flex min-h-14 items-center gap-2 overflow-hidden rounded-md border px-2 pad:min-h-0 pad:px-3 ${spot ? "pad:portrait:flex-wrap pad:portrait:content-center pad:portrait:gap-y-1" : ""} ${out ? "border-dashed bg-muted/50" : ""}`}>
         {spot && view.phase !== "final" && <SpotSelect spot={spot} name={p.name} onChange={(to) => moveTo(p.id, to)} className="max-h-full max-w-16 pad:max-w-none" />}
-        <div className="min-w-0 flex-1">
-          <div className={`flex items-baseline gap-2 ${tight ? "" : "pad:text-xl low:text-base"}`}>
+        {/* iPad portrait: a player on the floor has too many buttons for one line, so the name goes above them. */}
+        <div className={`min-w-0 flex-1 ${spot ? "pad:portrait:order-first pad:portrait:flex pad:portrait:basis-full pad:portrait:items-center pad:portrait:justify-between pad:portrait:gap-2" : ""}`}>
+          <div className={`flex min-w-0 items-baseline gap-2 ${tight ? "" : "pad:text-xl low:text-base"}`}>
             <span className={`truncate font-bold leading-tight ${out ? "text-muted-foreground" : ""}`}>{nameOf(p.id)}</span>
             <span className={`truncate text-xs text-muted-foreground ${spot ? "hidden pad:inline" : ""}`}>{out ? "Out of the game" : `${groupFor(p.id)?.one ?? ""}${p.big ? " · Big" : ""}`}</span>
           </div>
-          <div className="flex items-center gap-2 overflow-hidden whitespace-nowrap text-sm leading-tight">
+          <div className="flex flex-wrap items-center gap-x-2 whitespace-nowrap text-sm leading-tight pad:shrink-0 pad:flex-nowrap">
             <span className="font-mono tabular-nums">{fmt(view.playedSec[p.id] ?? 0)}</span>
             {target && <span className="hidden text-muted-foreground landscape:inline">of {fmt(target.targetSec)}</span>}
             {pace.get(p.id) && <PaceChip pace={pace.get(p.id)!} />}
           </div>
         </div>
-        <button type="button" onClick={() => giveFoul(p, -1)} disabled={fouls === 0} aria-label={`Take back a foul from ${p.name}`} className="h-full max-h-11 min-h-9 w-9 shrink-0 rounded-md border text-lg text-muted-foreground hover:bg-muted disabled:invisible">−</button>
+        <button type="button" onClick={() => giveFoul(p, -1)} disabled={fouls === 0} aria-label={`Take back a foul from ${p.name}`} className={`h-full max-h-11 min-h-9 w-9 shrink-0 rounded-md border text-lg text-muted-foreground hover:bg-muted disabled:invisible ${spot ? "pad:portrait:ml-auto" : ""}`}>−</button>
         <button
           type="button"
           onClick={() => giveFoul(p, 1)}
@@ -1176,9 +1182,9 @@ export default function BasketballCourtDisplay({ framed = false }: { /** Already
           {fouls}F +
         </button>
         {out ? (
-          <Button variant="outline" size="icon" className="shrink-0 text-primary" aria-label={`Put ${p.name} back in the game`} title="Back in the game" onClick={() => act((s, t) => putBack(s, t, p))}><UserPlus className="h-5 w-5" /></Button>
+          <Button variant="outline" size="icon" className="shrink-0 text-primary pad:ml-3" aria-label={`Put ${p.name} back in the game`} title="Back in the game" onClick={() => act((s, t) => putBack(s, t, p))}><UserPlus className="h-5 w-5" /></Button>
         ) : (
-          <Button variant="ghost" size="icon" className="shrink-0 text-muted-foreground" aria-label={`Take ${p.name} out of the game`} title="Take out of the game" onClick={() => act((s, t) => takeOut(s, t, p.id))}><UserMinus className="h-5 w-5" /></Button>
+          <Button variant="ghost" size="icon" className="shrink-0 text-muted-foreground pad:ml-3" aria-label={`Take ${p.name} out of the game`} title="Take out of the game" onClick={() => act((s, t) => takeOut(s, t, p.id))}><UserMinus className="h-5 w-5" /></Button>
         )}
       </li>
     );
@@ -1229,7 +1235,7 @@ export default function BasketballCourtDisplay({ framed = false }: { /** Already
     const list = (title: string, who: BasketballPlayer[]) => (
       <section className="flex min-h-0 flex-col" aria-label={title}>
         <h2 className="mb-1 font-display text-lg font-bold uppercase pad:text-xl low:mb-0 low:text-base">{title}</h2>
-        <ul className="grid gap-1.5 low:gap-1 pad:min-h-0 pad:flex-1 pad:[grid-template-rows:repeat(var(--rows),minmax(0,5.5rem))]" style={{ "--rows": rows } as React.CSSProperties}>
+        <ul className="grid gap-1.5 low:gap-1 pad:min-h-0 pad:flex-1 pad:[grid-template-rows:repeat(var(--rows),minmax(0,5.5rem))] pad:portrait:[grid-template-rows:repeat(var(--own),minmax(0,5.5rem))]" style={{ "--rows": rows, "--own": Math.max(5, who.length) } as React.CSSProperties}>
           {who.map((p) => playerCard(p, rows > 6))}
         </ul>
       </section>
@@ -1237,7 +1243,7 @@ export default function BasketballCourtDisplay({ framed = false }: { /** Already
     return (
       <main className="flex flex-1 flex-col gap-2 p-3 pad:min-h-0 pad:px-5 pad:py-3 low:gap-1 low:py-1">
         {teamFouls}
-        <div className="grid gap-4 pad:min-h-0 pad:flex-1 pad:grid-cols-2">
+        <div className="grid gap-4 pad:min-h-0 pad:flex-1 pad:grid-cols-2 pad:portrait:flex-initial">
           {list("On court", on)}
           {list("Bench", off)}
         </div>
@@ -1335,9 +1341,10 @@ export default function BasketballCourtDisplay({ framed = false }: { /** Already
         <Link href={`/games/${gameId}`} className="absolute left-2 z-10">
           <Button variant="ghost" size="sm" className="gap-1 px-2 text-white/80 hover:bg-white/10 hover:text-white"><ArrowLeft className="h-4 w-4" /> Exit</Button>
         </Link>
-        <div className="grid grid-cols-[minmax(0,1fr)_auto_minmax(0,1fr)] items-end gap-x-3 pt-7 pad:items-center pad:gap-x-4 pad:pt-0">
+        <div className="grid grid-cols-[minmax(0,1fr)_auto_minmax(0,1fr)] items-end gap-x-3 pt-7 pad:items-center pad:gap-x-4 pad:portrait:pt-6 pad:landscape:pt-0">
           {scoreSide("us")}
-          <div className="flex flex-col items-center gap-1.5 pad:gap-2 low:gap-1">
+          {/* Phones: one width whatever the button says, so the score buttons never shrink. */}
+          <div className="flex w-[7.25rem] flex-col items-center gap-1.5 pad:w-auto pad:gap-2 low:gap-1">
             <div className="flex items-center gap-3">
               <span className="whitespace-nowrap text-xs font-bold uppercase tracking-widest text-white/70 pad:text-sm">{halfLabel}</span>
               {/* How far − and + move the clock. Phones: the row under the scores. */}
@@ -1373,7 +1380,7 @@ export default function BasketballCourtDisplay({ framed = false }: { /** Already
             <div className="flex flex-col gap-1.5 self-stretch pad:flex-row pad:gap-2">
               {clockLocked && view.phase !== "final" ? (
                 <Button
-                  className="h-11 flex-1 bg-amber-400 px-4 text-base font-bold text-black hover:bg-amber-300"
+                  className="h-auto min-h-11 flex-1 whitespace-normal bg-amber-400 px-2 py-1 text-base font-bold leading-tight text-black hover:bg-amber-300 pad:h-11 pad:whitespace-nowrap pad:px-4"
                   disabled={!canWrite}
                   title={sync.clockName ? `The clock is on ${sync.clockName}'s device` : "The clock is on another device"}
                   onClick={() => sync.push(state ?? view, "took over the clock", { takeClock: true })}
@@ -1386,14 +1393,14 @@ export default function BasketballCourtDisplay({ framed = false }: { /** Already
                     <Button onClick={() => act(stopClock)} className={`h-11 flex-1 gap-1.5 border px-4 text-base font-bold ${onBoard}`}><Pause className="h-5 w-5" /> Pause</Button>
                   ) : view.phase === "final" ? (
                     <Link href={`/games/${gameId}?complete=1${view.score ? `&us=${view.score.us}&them=${view.score.them}` : ""}`} className="flex-1">
-                      <Button className="h-11 w-full gap-1.5 bg-white px-3 text-base font-bold text-black hover:bg-white/90"><Trophy className="h-5 w-5" /> Log the score</Button>
+                      <Button className="h-auto min-h-11 w-full gap-1.5 whitespace-normal bg-white px-2 py-1 text-base font-bold leading-tight text-black hover:bg-white/90 pad:h-11 pad:whitespace-nowrap pad:px-3"><Trophy className="h-5 w-5" /> Log the score</Button>
                     </Link>
                   ) : (
                     <Button
                       onClick={() => { void enableAlerts(); act(startClock); }}
                       disabled={view.phase === "pregame" && needsLineup}
                       title={view.phase === "pregame" && needsLineup ? "Set this game's lineup first" : undefined}
-                      className="h-11 flex-1 gap-1.5 bg-white px-4 text-base font-bold text-black hover:bg-white/90"
+                      className="h-auto min-h-11 flex-1 gap-1.5 whitespace-normal bg-white px-2 py-1 text-base font-bold leading-tight text-black hover:bg-white/90 pad:h-11 pad:whitespace-nowrap pad:px-4"
                     >
                       <Play className="h-5 w-5" /> {view.phase === "pregame" ? "Start game" : otNext ? "Start overtime" : view.phase === "halftime" ? (periodCount === 4 ? `Start Q${view.half + 1}` : "Start 2nd half") : view.clockSec <= 0 ? (inOvertime ? "End overtime" : view.half >= periodCount ? "End game" : periodCount === 4 ? `End Q${view.half}` : "End half") : "Resume"}
                     </Button>
@@ -1528,7 +1535,7 @@ export default function BasketballCourtDisplay({ framed = false }: { /** Already
           role="status"
           aria-live="assertive"
           className={`flex shrink-0 flex-wrap items-center justify-between gap-2 px-3 py-2 pad:min-h-[4.25rem] low:min-h-0 low:py-1 pad:gap-x-4 pad:px-5 pad:landscape:flex-nowrap ${
-            due ? "animate-pulse bg-amber-400 text-black" : headsUp || pickFlexSoon ? "bg-amber-100 text-amber-950 dark:bg-amber-900/40 dark:text-amber-100" : "bg-muted/60"
+            due ? "sub-due bg-amber-400 text-black" : headsUp || pickFlexSoon ? "bg-amber-100 text-amber-950 dark:bg-amber-900/40 dark:text-amber-100" : "bg-muted/60"
           }`}
         >
           <div className="min-w-0 text-base leading-snug pad:text-lg">

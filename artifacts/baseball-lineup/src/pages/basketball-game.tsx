@@ -1,7 +1,6 @@
 import { useMemo, useState } from "react";
 import { createPortal } from "react-dom";
 import { Link, useRoute } from "wouter";
-import { BASKETBALL_SEASON_KEY, fetchBasketballSeason, normalizeSeason } from "@/lib/basketball-season";
 import { useQuery, useQueryClient, useMutation } from "@tanstack/react-query";
 import { format } from "date-fns";
 import {
@@ -452,18 +451,6 @@ export default function BasketballGame() {
       return r.json();
     },
   });
-  const { data: season } = useQuery({
-    queryKey: BASKETBALL_SEASON_KEY,
-    queryFn: fetchBasketballSeason,
-    select: normalizeSeason,
-  });
-  // Season minutes before this game (the printout shows them next to today's plan).
-  const seasonBefore = useMemo(() => {
-    if (!season || season.gamesTracked === 0) return null;
-    const thisGame = new Map((stats?.players ?? []).map((p) => [p.playerId, p.seconds]));
-    const map = new Map(season.players.map((p) => [String(p.playerId), Math.max(0, p.seconds - (thisGame.get(p.playerId) ?? 0))]));
-    return [...map.values()].some((v) => v > 0) ? map : null;
-  }, [season, stats]);
   // Quick changes from the controls above the grid (shift length, subs at a
   // time, flex): saved right away, and the grid updates immediately.
   const quickSave = useMutation({
@@ -858,9 +845,7 @@ export default function BasketballGame() {
                         spotsByShift={spotsByShift}
                         halfMinutes={setup.settings.halfMinutes}
                         shiftMinutes={shiftMinutes}
-                        subSize={lineup.subSize}
                         absentNames={print.setup.players.filter((p) => lineup.absentIds.includes(p.id)).map((p) => p.name)}
-                        seasonSeconds={seasonBefore}
                         notes={game.notes}
                       />
                     </div>,
