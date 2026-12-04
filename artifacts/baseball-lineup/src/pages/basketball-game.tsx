@@ -48,7 +48,7 @@ import { QuickScoreDialog } from "@/components/quick-score-dialog";
 import { SeasonPriorityButton, SeasonPriorityNotes, useSeasonPriority } from "@/components/basketball/season-priority";
 import { FlexFiveDialog, FlexLengthField, type FlexChoice } from "@/components/basketball/flex-controls";
 import { FixFivesForRules, FixOrderForRules } from "@/components/basketball/fix-order-button";
-import { fivesFromOrder, fivesOrder, flipFives, homeSpots, settleFives, type Fives } from "@/lib/basketball-fives";
+import { fivesFromOrder, fivesOrder, flipFives, settleFives, type Fives } from "@/lib/basketball-fives";
 import { effectiveStatus } from "@/lib/game-status";
 import {
   buildRotation,
@@ -75,6 +75,7 @@ import {
   normalizeLineup,
   gameFives,
   gameLineupKey,
+  gamePlan,
   gameRotationInput,
   gameStarterSpots,
   savedAsFives,
@@ -189,9 +190,21 @@ function SetLineupDialog({
     () => ({ players, settings: prioritySettings, order, absentIds: absentList, pairing: { neverTogether: setup.rules.neverTogether ?? [], atLeastOne: setup.rules.atLeastOne ?? [] } }),
     [players, prioritySettings, order, absentList, setup],
   );
+  /** The lineup as it would be saved now. */
+  const draft = (): GameLineup => ({
+    absentIds: [...absent].map(Number),
+    order: [...(fives ? fivesOrder(fives) : queues.flatMap((q) => q.players.map((p) => p.id))), ...order].filter((id, i, all) => all.indexOf(id) === i).map(Number),
+    subSize,
+    shiftMinutes: shiftMinutes === setup.settings.shiftMinutes ? null : shiftMinutes,
+    flexShifts: flexSettings(flex, setup).flexShifts,
+    flex: { minutes: flexSettings(flex, setup).flexMinutes, ids: (initial?.flex?.ids ?? []).filter((id) => !absent.has(String(id))) },
+    customShifts: keepPlan ? initial?.customShifts ?? null : fives ? savedAsFives(fives).customShifts : null,
+  });
+  // Planned minutes and warnings, worked out from the same thing that gets saved.
   const preview = useMemo(
-    () => (fives && validShift ? buildRotation({ ...boardInput, order: fivesOrder(fives), homes: homeSpots(fives) }) : null),
-    [fives, validShift, boardInput],
+    () => (fives && validShift ? gamePlan(setup, { ...draft(), subSize: subSize || 2 }) : null),
+    // eslint-disable-next-line react-hooks/exhaustive-deps -- everything `draft` reads
+    [fives, validShift, setup, initial, absent, order, subSize, shiftMinutes, flex, keepPlan],
   );
   const priority = useSeasonPriority(players, prioritySettings, order, absentList, preview);
   const plannedMin = new Map(preview?.minutes.map((m) => [m.id, m.minutes]));
@@ -382,17 +395,7 @@ function SetLineupDialog({
           <Button variant="outline" onClick={onClose}>Cancel</Button>
           <Button
             disabled={saving || (!keepPlan && subSize < MIN_SUB_SIZE) || present.length === 0 || !validShift}
-            onClick={() =>
-              onSave({
-                absentIds: [...absent].map(Number),
-                order: [...(fives ? fivesOrder(fives) : queues.flatMap((q) => q.players.map((p) => p.id))), ...order].filter((id, i, all) => all.indexOf(id) === i).map(Number),
-                subSize,
-                shiftMinutes: shiftMinutes === setup.settings.shiftMinutes ? null : shiftMinutes,
-                flexShifts: flexSettings(flex, setup).flexShifts,
-                flex: { minutes: flexSettings(flex, setup).flexMinutes, ids: (initial?.flex?.ids ?? []).filter((id) => !absent.has(String(id))) },
-                customShifts: keepPlan ? initial?.customShifts ?? null : fives ? savedAsFives(fives).customShifts : null,
-              })
-            }
+            onClick={() => onSave(draft())}
             className="gap-2"
           >
             {saving ? <Loader2 className="h-4 w-4 animate-spin" /> : <Wand2 className="h-4 w-4" />}

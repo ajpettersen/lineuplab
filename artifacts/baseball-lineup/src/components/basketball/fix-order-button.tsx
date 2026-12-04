@@ -66,7 +66,7 @@ export function FixFivesForRules({ input, fives, onFives }: { input: RotationInp
               fixed.after === 0
                 ? "Players traded places: every shift now follows your pairing rules."
                 : fixed.after < fixed.before
-                  ? `Players traded places: ${fixed.after} shift${fixed.after === 1 ? "" : "s"} still break a rule.`
+                  ? `Players traded places: ${fixed.after} shift${fixed.after === 1 ? " still breaks" : "s still break"} a rule.`
                   : "No trade meets these pairing rules better. Rebalance on the court display may, within your limits.",
             );
           }}
