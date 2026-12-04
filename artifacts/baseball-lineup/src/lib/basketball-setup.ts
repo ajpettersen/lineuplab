@@ -1,4 +1,4 @@
-import type { BasketballPlayer, BasketballRole, BasketballSettings, CourtSpot, GuardPosition, RotationInput } from "@/lib/basketball-rotation";
+import { buildRotation, type BasketballPlayer, type BasketballRole, type BasketballSettings, type CourtSpot, type GuardPosition, type RotationInput, type RotationResult } from "@/lib/basketball-rotation";
 import type { TimeoutRule } from "@/lib/basketball-live";
 import { fivesFromOrder, fivesOrder, fivesToShifts, homeSpots, savedFives, savedStarterSpots, type Fives } from "@/lib/basketball-fives";
 import { DEFAULT_FAIRNESS, type FairnessRule } from "@/lib/basketball-fairness";
@@ -243,6 +243,14 @@ export function gameRotationInput(setup: BasketballSetup, lineup: GameLineup | n
     pairing: { neverTogether: setup.rules?.neverTogether ?? [], atLeastOne: setup.rules?.atLeastOne ?? [] },
     customShifts: lineup?.customShifts && hasOwnPlan(setup, lineup) ? lineup.customShifts.map((shift) => shift.map(String)) : null,
   };
+}
+
+/**
+ * A game's plan: shifts, planned minutes and warnings. Set Lineup's preview
+ * uses this too, with the lineup as it would be saved, so the two always match.
+ */
+export function gamePlan(setup: BasketballSetup, lineup: GameLineup | null): RotationResult {
+  return buildRotation(gameRotationInput(setup, lineup));
 }
 
 export async function fetchBasketballSetup(): Promise<BasketballSetup> {

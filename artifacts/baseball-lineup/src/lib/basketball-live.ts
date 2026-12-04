@@ -133,7 +133,9 @@ export interface LiveState extends Lineup {
   /**
    * The coach's fives at 1–4 a time (or changed to that during the game):
    * whoever comes in takes the spot of whoever they're in for, and `spotsSet`
-   * always holds where the five on court stand.
+   * always holds where the five on court stand. False = the fives at five at a
+   * time, until that's changed. Missing = started before this existed (or not
+   * the coach's fives): that game keeps the way it started.
    */
   bySpot?: boolean;
   /** True after a change the plan didn't call for (offers Rebalance). */
@@ -407,7 +409,7 @@ export function startState(input: RotationInput): LiveState {
     outIds: [],
     flexIds: input.flexIds?.length ? [...input.flexIds] : null,
     ...(!script && (input.homes ?? input.starterSpots) ? { homes: { ...(input.homes ?? input.starterSpots) } } : {}),
-    ...(!script && input.homes && (input.settings.subSize ?? 2) < 5 ? { bySpot: true } : {}),
+    ...(!script && input.homes ? { bySpot: (input.settings.subSize ?? 2) < 5 } : {}),
     phase: "pregame",
     half: 1,
     clockSec: input.settings.halfMinutes * 60,
@@ -892,8 +894,7 @@ export function nextSubPairs(s: LiveState): { in: string; out: string }[] {
 export function setSubSize(s: LiveState, subSize: number): LiveState {
   const next = { ...s, settings: { ...s.settings, subSize: Math.max(1, Math.min(5, Math.floor(subSize))) } };
   // From the fives trading places to a few at a time: from here on, spot by spot.
-  const fives = !!s.homes && !s.script && s.groups.length === 1 && s.groups[0].label === CUSTOM_GROUP.label;
-  if (!fives || s.bySpot || next.settings.subSize === 5) return next;
+  if (s.bySpot !== false || !s.homes || s.script || next.settings.subSize === 5) return next;
   const on = onCourtIds(s);
   const queue = s.queues[0];
   const line = on.length < queue.length ? queue.map((_, j) => queue[(s.starts[0] + on.length + j) % queue.length]).slice(0, queue.length - on.length) : [];

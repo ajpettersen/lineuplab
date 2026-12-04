@@ -1,7 +1,6 @@
 // The coach's first and second five with 1–4 subs at a time: the plan and the court display.
 import assert from "node:assert/strict";
 import { fivesOrder, homeSpots, type Fives } from "../src/lib/basketball-fives.ts";
-import { fixFivesForRules } from "../src/lib/basketball-pairing-fix.ts";
 import { DEFAULT_REBALANCE_RULES } from "../src/lib/basketball-rebalance.ts";
 import { buildRotation, spotsByShift, type BasketballPlayer, type BasketballSettings, type CourtSpot, type RotationInput } from "../src/lib/basketball-rotation.ts";
 import { addFoul, courtSpots, currentShift, isFlexShift, makeSub, manualSub, moveOnCourt, nextSubPairs, nudgeClock, onCourtIds, planRebalance, applyRebalance, projectMinutes, putBack, setNextFive, setSubSize, settle, startClock, startState, swapPlayers, takeOut, trackStints, undoLast, type LiveState } from "../src/lib/basketball-live.ts";
@@ -188,14 +187,12 @@ for (const subs of [0, 1]) {
   assert.deepEqual([...onCourtIds(s)].sort(), ["A1", "A3", "A5", "B2", "B4"]);
 }
 
-// Fix for pairing rules: a rule the fives break is met by trading a few players.
+// A game that started before this existed keeps the way it started, also when subs at a time changes.
 {
-  const pairing = { neverTogether: [["A1", "A2"]], atLeastOne: [] };
-  const input = { ...inputOf(ten), pairing };
-  const fixed = fixFivesForRules(input, ten);
-  assert.ok(fixed.before > 0);
-  assert.equal(fixed.after, 0);
-  assert.deepEqual([...fivesOrder(fixed.fives)].sort(), [...fivesOrder(ten)].sort());
-  assert.deepEqual(fixFivesForRules(inputOf(ten), ten).fives, ten);
+  const { bySpot: _, ...old } = sub(tipped({ subSize: 5 }));
+  const s = setSubSize(reload(old as LiveState), 2);
+  assert.deepEqual(s.queues, old.queues);
+  assert.equal(s.bySpot, undefined);
+  assert.deepEqual(nextSubPairs(s), [{ in: "A1", out: "B1" }, { in: "A2", out: "B2" }]);
 }
 console.log("basketball-fives-subs: all checks passed");
