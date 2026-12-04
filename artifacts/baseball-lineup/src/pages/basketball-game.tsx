@@ -224,7 +224,7 @@ function SetLineupDialog({
 
   return (
     <Dialog open={open} onOpenChange={(o) => !o && onClose()}>
-      <DialogContent className="max-h-[90dvh] max-w-4xl overflow-y-auto">
+      <DialogContent className="max-h-[90dvh] max-w-4xl grid-cols-[minmax(0,1fr)] overflow-y-auto">
         <DialogHeader>
           <DialogTitle>{initial ? "Edit lineup" : "Set lineup"}</DialogTitle>
           <DialogDescription>
@@ -268,8 +268,8 @@ function SetLineupDialog({
                       })
                     }
                   />
-                  <span className="truncate font-medium">{p.name}</span>
-                  <span className="ml-auto text-[11px] text-muted-foreground">
+                  <span className="min-w-0 py-1 font-medium leading-tight [overflow-wrap:anywhere]">{p.name}</span>
+                  <span className="ml-auto shrink-0 text-[11px] text-muted-foreground">
                     {groupsFor(setup.settings).find((g) => g.key === roleIn(setup.settings.groupLayout, p))?.short ?? ""}
                     {p.big ? "·Big" : ""}
                   </span>
@@ -350,7 +350,7 @@ function SetLineupDialog({
               </>
             ) : (
               <>
-                <div className={`grid gap-4 ${queues.length >= 3 ? "md:grid-cols-3" : queues.length === 2 ? "sm:grid-cols-2" : ""}`}>
+                <div className={`grid grid-cols-[minmax(0,1fr)] gap-4 ${queues.length >= 3 ? "md:grid-cols-3" : queues.length === 2 ? "md:grid-cols-2" : ""}`}>
                   {queues.map((q, i) => (
                     <QueueList key={q.group.key} title={q.group.label} players={q.players} spots={starterSpots} onSpot={(pid, spot) => setSpotsPicked(moveToSpot(starterSpots, pid, spot))} onReorder={(ids) => setOrder(reorderGroup(queues, i, ids.map(String), order))} />
                   ))}
