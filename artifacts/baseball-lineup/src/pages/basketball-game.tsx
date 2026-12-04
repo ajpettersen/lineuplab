@@ -47,8 +47,8 @@ import { toastError } from "@/lib/toast-error";
 import { QuickScoreDialog } from "@/components/quick-score-dialog";
 import { SeasonPriorityButton, SeasonPriorityNotes, useSeasonPriority } from "@/components/basketball/season-priority";
 import { FlexFiveDialog, FlexLengthField, type FlexChoice } from "@/components/basketball/flex-controls";
-import { FixOrderForRules } from "@/components/basketball/fix-order-button";
-import { fivesFromOrder, fivesOrder, fivesToShifts, flipFives, homeSpots, moveToSpot, settleFives, type Fives } from "@/lib/basketball-fives";
+import { FixFivesForRules, FixOrderForRules } from "@/components/basketball/fix-order-button";
+import { fivesFromOrder, fivesOrder, flipFives, settleFives, type Fives } from "@/lib/basketball-fives";
 import { effectiveStatus } from "@/lib/game-status";
 import {
   buildRotation,
@@ -75,8 +75,11 @@ import {
   normalizeLineup,
   gameFives,
   gameLineupKey,
+  gamePlan,
   gameRotationInput,
   gameStarterSpots,
+  savedAsFives,
+  withSubSize,
   hasOwnPlan,
   rotationPlayers,
   saveGameLineup,
@@ -130,9 +133,6 @@ function flexSettings(choice: FlexChoice, setup: BasketballSetup): { flexShifts:
 
 interface GameStatsRow { playerId: number; name: string; number: number | null; started: boolean; seconds: number }
 
-/** A game's lineup saved as these two fives. */
-const withFives = (f: Fives) => ({ order: fivesOrder(f).map(Number), customShifts: fivesToShifts(f).map((shift) => shift.map(Number)) });
-
 /** Set Lineup / Edit Available: who's here, subs at a time, who starts. */
 function SetLineupDialog({
   open,
@@ -174,11 +174,11 @@ function SetLineupDialog({
     () => ({ ...setup.settings, subSize: subSize || 2, shiftMinutes: validShift ? shiftMinutes : setup.settings.shiftMinutes, ...flexSettings(flex, setup) }),
     [setup, subSize, shiftMinutes, validShift, flex],
   );
-  const priority = useSeasonPriority(players, prioritySettings, order, absentList);
-  // Five at a time: the coach sets the two fives. Until they change something,
-  // they follow the starting order; whoever is out leaves and comes back on their own.
-  const byFives = subSize === 5 && !keepPlan && present.length >= 5;
-  // 1–4 at a time: where each starter plays (theirs until the coach changes one).
+  // The coach sets the starters and bench, whatever the number of subs at a time.
+  // Until they change something, they follow the starting order; whoever is out
+  // leaves and comes back on their own. The number of subs never moves anyone.
+  const byFives = !keepPlan && present.length >= 5;
+  // Games saved before the bench had spots: the starters keep theirs.
   const [spotsPicked, setSpotsPicked] = useState<Record<string, CourtSpot> | null>(() => gameStarterSpots(initial));
   const [fivesSet, setFives] = useState<Fives | null>(savedFives);
   const fives = useMemo(() => {
@@ -186,40 +186,32 @@ function SetLineupDialog({
     return fivesSet ? settleFives(fivesSet, present.map((p) => p.id)) : fivesFromOrder(players, setup.settings, order, absentList, spotsPicked);
     // eslint-disable-next-line react-hooks/exhaustive-deps -- `present` is players minus absentList
   }, [byFives, fivesSet, players, setup, order, absentList, spotsPicked]);
-  const preview = useMemo(
-    () =>
-      fives && validShift
-        ? buildRotation({
-            players,
-            settings: prioritySettings,
-            order: fivesOrder(fives),
-            homes: homeSpots(fives),
-            absentIds: absentList,
-            pairing: { neverTogether: setup.rules.neverTogether ?? [], atLeastOne: setup.rules.atLeastOne ?? [] },
-          })
-        : null,
-    [fives, validShift, players, prioritySettings, absentList, setup],
+  const boardInput = useMemo(
+    () => ({ players, settings: prioritySettings, order, absentIds: absentList, pairing: { neverTogether: setup.rules.neverTogether ?? [], atLeastOne: setup.rules.atLeastOne ?? [] } }),
+    [players, prioritySettings, order, absentList, setup],
   );
-  const starterSpots = useMemo((): Record<string, CourtSpot> => {
-    if (keepPlan || byFives) return {};
-    const result = buildRotation({ players, settings: { ...setup.settings, subSize: subSize || 2, flexShifts: 0, flexMinutes: null }, order, absentIds: absentList, starterSpots: spotsPicked });
-    return Object.fromEntries([...(shiftSpots(result, withLayoutRoles(players, setup.settings)).get(0) ?? [])].map(([spot, id]) => [id, spot]));
-  }, [keepPlan, byFives, players, setup, subSize, order, absentList, spotsPicked]);
-  const starterShifts = () => {
-    const ids = Object.keys(starterSpots).sort((a, b) => starterSpots[a] - starterSpots[b]).map(Number);
-    return spotsPicked && ids.length === 5 ? [ids] : null;
-  };
+  /** The lineup as it would be saved now. */
+  const draft = (): GameLineup => ({
+    absentIds: [...absent].map(Number),
+    order: [...(fives ? fivesOrder(fives) : queues.flatMap((q) => q.players.map((p) => p.id))), ...order].filter((id, i, all) => all.indexOf(id) === i).map(Number),
+    subSize,
+    shiftMinutes: shiftMinutes === setup.settings.shiftMinutes ? null : shiftMinutes,
+    flexShifts: flexSettings(flex, setup).flexShifts,
+    flex: { minutes: flexSettings(flex, setup).flexMinutes, ids: (initial?.flex?.ids ?? []).filter((id) => !absent.has(String(id))) },
+    customShifts: keepPlan ? initial?.customShifts ?? null : fives ? savedAsFives(fives).customShifts : null,
+  });
+  // Planned minutes and warnings, worked out from the same thing that gets saved.
+  const preview = useMemo(
+    () => (fives && validShift ? gamePlan(setup, { ...draft(), subSize: subSize || 2 }) : null),
+    // eslint-disable-next-line react-hooks/exhaustive-deps -- everything `draft` reads
+    [fives, validShift, setup, initial, absent, order, subSize, shiftMinutes, flex, keepPlan],
+  );
+  const priority = useSeasonPriority(players, prioritySettings, order, absentList, preview);
   const plannedMin = new Map(preview?.minutes.map((m) => [m.id, m.minutes]));
   const changeOrder = (next: string[]) => {
     setOrder(next);
+    setSpotsPicked(null);
     if (byFives) setFives(fivesFromOrder(players, setup.settings, next, absentList));
-    else setSpotsPicked(null);
-  };
-  const pickSubSize = (n: number) => {
-    // Leaving the fives: the same players still start where the groups allow it.
-    if (fives && n !== 5) setOrder([...fivesOrder(fives), ...order.filter((id) => !fivesOrder(fives).includes(id))]);
-    if (fives && n !== 5) setSpotsPicked(null);
-    setSubSize(n);
   };
 
   return (
@@ -287,7 +279,7 @@ function SetLineupDialog({
                   type="button"
                   role="radio"
                   aria-checked={subSize === n}
-                  onClick={() => pickSubSize(n)}
+                  onClick={() => setSubSize(n)}
                   className={`min-h-11 rounded-md border-2 text-lg font-bold transition-colors ${subSize === n ? "border-primary bg-primary text-primary-foreground" : "border-border hover:bg-muted"}`}
                 >
                   {n}
@@ -296,9 +288,9 @@ function SetLineupDialog({
             </div>
             <p className="mt-1.5 text-xs text-muted-foreground">
               {subSize === 5
-                ? "Five in, five out: you set the two fives below."
+                ? "All five change at each sub. Changing this number doesn't move anyone below."
                 : subSize > 0
-                  ? `Split evenly across ${groupsFor(setup.settings).map((g) => g.label.toLowerCase()).join(" / ")}; any extra rotates between groups. Players only swap within their group.`
+                  ? `${subSize} ${subSize === 1 ? "player changes" : "players change"} at each sub. Changing this number doesn't move anyone below.`
                   : "Choose how many players change each sub."}
               {setup.defaultSubSize !== null ? ` Your default is ${setup.defaultSubSize} (Settings → Rotation).` : ""}
             </p>
@@ -306,10 +298,10 @@ function SetLineupDialog({
 
           <div>
             <div className="mb-2 flex flex-wrap items-center gap-2">
-              <Label className="mr-auto">{byFives ? "Your two fives" : "Who starts"}</Label>
+              <Label className="mr-auto">{byFives ? "Starters and bench" : "Who starts"}</Label>
               {fives && fives.second.some((id) => id !== null) && (
                 <Button type="button" variant="outline" size="sm" className="gap-1" onClick={() => setFives(flipFives(fives))}>
-                  <ArrowLeftRight className="h-4 w-4" /> Second five starts
+                  <ArrowLeftRight className="h-4 w-4" /> Swap starters and bench
                 </Button>
               )}
               <Button
@@ -322,9 +314,10 @@ function SetLineupDialog({
                 <Shuffle className="h-4 w-4" /> Reshuffle
               </Button>
               <SeasonPriorityButton ready={priority.ready} onClick={() => { const next = priority.prioritize(); if (next) changeOrder(next); }} />
+              {fives && subSize !== 5 && <FixFivesForRules input={boardInput} fives={fives} onFives={setFives} />}
               {!keepPlan && !byFives && (
                 <FixOrderForRules
-                  input={{ players, settings: prioritySettings, order, absentIds: absentList, pairing: { neverTogether: setup.rules.neverTogether ?? [], atLeastOne: setup.rules.atLeastOne ?? [] } }}
+                  input={boardInput}
                   onOrder={setOrder}
                 />
               )}
@@ -333,6 +326,7 @@ function SetLineupDialog({
               <>
                 <FivesBoard
                   fives={fives}
+                  subSize={subSize}
                   onChange={setFives}
                   nameOf={(id) => players.find((p) => p.id === id)?.name ?? id}
                   detailOf={(id) => (plannedMin.has(id) ? `${formatClock(plannedMin.get(id)!)} planned` : undefined)}
@@ -342,7 +336,11 @@ function SetLineupDialog({
                     {preview.warnings.filter((w) => w.startsWith("Pairing")).map((w) => <li key={w}>{w}</li>)}
                   </ul>
                 )}
-                {present.length < 10 && (
+                <SeasonPriorityNotes notes={priority.notes} />
+                {present.length === 10 && subSize > 0 && subSize < 5 && (
+                  <p className="mt-2 text-xs text-muted-foreground">The bench player at each spot goes in for the starter at that spot.</p>
+                )}
+                {(present.length === 5 || present.length - 5 < subSize) && (
                   <p className="mt-2 text-xs text-muted-foreground">
                     {present.length === 5 ? "Only 5 here, so nobody subs." : `Only ${present.length} here, so ${present.length - 5} go in at a time and the rest stay on. Who stays changes each sub, so everyone plays about the same.`}
                   </p>
@@ -352,13 +350,12 @@ function SetLineupDialog({
               <>
                 <div className={`grid grid-cols-[minmax(0,1fr)] gap-4 ${queues.length >= 3 ? "md:grid-cols-3" : queues.length === 2 ? "md:grid-cols-2" : ""}`}>
                   {queues.map((q, i) => (
-                    <QueueList key={q.group.key} title={q.group.label} players={q.players} spots={starterSpots} onSpot={(pid, spot) => setSpotsPicked(moveToSpot(starterSpots, pid, spot))} onReorder={(ids) => setOrder(reorderGroup(queues, i, ids.map(String), order))} />
+                    <QueueList key={q.group.key} title={q.group.label} players={q.players} onReorder={(ids) => setOrder(reorderGroup(queues, i, ids.map(String), order))} />
                   ))}
                 </div>
                 <p className="mt-2 text-xs text-muted-foreground">
-                  The starters show where they play. Pick another spot and whoever has it trades with them. Use the arrows (or drag) to change who starts. Everyone below the starters comes in, in this order, for a player in the same group.
+                  Use the arrows (or drag) to change who starts. Everyone below the starters comes in, in this order, for a player in the same group.
                 </p>
-                {!keepPlan && <SeasonPriorityNotes notes={priority.notes} />}
               </>
             )}
           </div>
@@ -398,17 +395,7 @@ function SetLineupDialog({
           <Button variant="outline" onClick={onClose}>Cancel</Button>
           <Button
             disabled={saving || (!keepPlan && subSize < MIN_SUB_SIZE) || present.length === 0 || !validShift}
-            onClick={() =>
-              onSave({
-                absentIds: [...absent].map(Number),
-                order: [...(fives ? fivesOrder(fives) : queues.flatMap((q) => q.players.map((p) => p.id))), ...order].filter((id, i, all) => all.indexOf(id) === i).map(Number),
-                subSize,
-                shiftMinutes: shiftMinutes === setup.settings.shiftMinutes ? null : shiftMinutes,
-                flexShifts: flexSettings(flex, setup).flexShifts,
-                flex: { minutes: flexSettings(flex, setup).flexMinutes, ids: (initial?.flex?.ids ?? []).filter((id) => !absent.has(String(id))) },
-                customShifts: keepPlan ? initial?.customShifts ?? null : fives ? withFives(fives).customShifts : starterShifts(),
-              })
-            }
+            onClick={() => onSave(draft())}
             className="gap-2"
           >
             {saving ? <Loader2 className="h-4 w-4 animate-spin" /> : <Wand2 className="h-4 w-4" />}
@@ -752,15 +739,7 @@ export default function BasketballGame() {
                           disabled={quickSave.isPending}
                           onClick={() => {
                             if (n === lineup.subSize) return;
-                            const here = setup.players.length - lineup.absentIds.length;
-                            quickSave.mutate({
-                              subSize: n,
-                              ...(n === 5 && here >= 5
-                                ? withFives(fivesFromOrder(rotationPlayers(setup), setup.settings, lineup.order.map(String), lineup.absentIds.map(String), gameStarterSpots(lineup)))
-                                : gameStarterSpots(lineup) && n !== 5
-                                  ? {}
-                                  : { customShifts: null }),
-                            });
+                            quickSave.mutate(withSubSize(setup, lineup, n));
                           }}
                           className={`h-9 w-9 rounded-md border-2 text-sm font-bold ${lineup.subSize === n ? "border-primary bg-primary text-primary-foreground" : "border-border bg-background hover:bg-muted"}`}
                         >
