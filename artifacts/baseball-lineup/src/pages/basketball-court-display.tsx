@@ -263,7 +263,7 @@ function RebalanceDialog({
         )}
         <div>
           <div className="mb-1 text-xs font-semibold uppercase tracking-wider text-muted-foreground">Minutes at the end</div>
-          <div className="grid grid-cols-2 gap-x-6 gap-y-1 text-sm sm:grid-cols-3 pad:landscape:grid-cols-1">
+          <div className="grid gap-x-6 gap-y-1 text-sm min-[480px]:grid-cols-2 sm:grid-cols-3 pad:landscape:grid-cols-1">
             {players
               .slice()
               .sort((a, b) => (plan.projectedSec.get(b.id) ?? 0) - (plan.projectedSec.get(a.id) ?? 0))
@@ -272,8 +272,8 @@ function RebalanceDialog({
                 const target = targets.get(p.id)?.targetSec ?? 0;
                 return (
                   <div key={p.id} className="flex justify-between gap-2">
-                    <span className="truncate">{p.name}</span>
-                    <span className="font-mono tabular-nums">
+                    <span className="min-w-0 break-words">{nameOf(p.id)}</span>
+                    <span className="shrink-0 whitespace-nowrap font-mono tabular-nums">
                       {fmt(end)} <span className="text-muted-foreground">/ {fmt(target)}</span>
                     </span>
                   </div>
