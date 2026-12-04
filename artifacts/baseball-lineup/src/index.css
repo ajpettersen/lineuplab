@@ -1049,3 +1049,12 @@
   size: letter landscape;
   margin: 0.35in;
 }
+
+/* Court display, sub due: the background pulses and the words stay sharp. */
+@keyframes sub-due {
+  50% { background-color: #fde68a; }
+}
+.sub-due { animation: sub-due 2s ease-in-out infinite; }
+@media (prefers-reduced-motion: reduce) {
+  .sub-due { animation: none; }
+}
