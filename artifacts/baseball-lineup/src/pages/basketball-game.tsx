@@ -49,6 +49,7 @@ import { QuickScoreDialog } from "@/components/quick-score-dialog";
 import { SeasonPriorityButton, SeasonPriorityNotes, useSeasonPriority } from "@/components/basketball/season-priority";
 import { FlexFiveDialog, FlexLengthField, type FlexChoice } from "@/components/basketball/flex-controls";
 import { ResetGame } from "@/components/basketball/reset-game";
+import { LiveSubs } from "@/components/basketball/live-subs";
 import { ShareGameDialog } from "@/components/basketball/share-game-dialog";
 import { FixOrderForRules } from "@/components/basketball/fix-order-button";
 import { fivesFromOrder, fivesOrder, fivesToShifts, flipFives, homeSpots, moveToSpot, settleFives, type Fives } from "@/lib/basketball-fives";
@@ -698,6 +699,8 @@ export default function BasketballGame() {
           </AlertDescription>
         </Alert>
       )}
+
+      {canEdit && setup && game.status !== "completed" && <LiveSubs gameId={id} setup={setup} />}
 
       <Tabs defaultValue="rotation">
         <TabsList className="grid w-full grid-cols-3">

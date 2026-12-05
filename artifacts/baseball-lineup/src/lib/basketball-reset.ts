@@ -23,10 +23,11 @@ export interface SharedLive {
   clockDevice: string | null;
   updatedBy: string | null;
   updatedByName: string | null;
+  lastChange?: string | null;
   updatedAt: string;
 }
 
-async function request<T>(path: string, method = "GET", body?: unknown): Promise<T> {
+export async function request<T>(path: string, method = "GET", body?: unknown): Promise<T> {
   const abort = new AbortController();
   const timer = setTimeout(() => abort.abort(), TIMEOUT_MS);
   try {
