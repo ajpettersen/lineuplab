@@ -159,7 +159,9 @@ router.get("/games/:id", async (req, res): Promise<void> => {
       }
     }
   }
-  res.json({ ...game, effectiveTimeLimits });
+  // Whether the watch link asks for a code, never the code's hash.
+  const { watchCodeHash, ...rest } = game;
+  res.json({ ...rest, watchHasCode: watchCodeHash !== null, effectiveTimeLimits });
 });
 
 router.patch("/games/:id", async (req, res): Promise<void> => {
