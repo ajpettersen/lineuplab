@@ -120,6 +120,7 @@ import {
   addPoints,
   baskets,
   lastBasket,
+  playerPlusMinus,
   playerPoints,
   setScorer,
   undoLastBasket,
@@ -1187,6 +1188,7 @@ export default function BasketballCourtDisplay({ framed = false }: { /** Already
     setFoulNote({ id, by, at: t, cameIn: cameIn(before, after) });
   };
   const points = playerPoints(view);
+  const plusMinus = playerPlusMinus(view);
   /** "Who scored?" under the bench, then who got it. It goes away by itself. */
   const scorerBar = () => {
     const e = scoreNote && view.scoreLog?.[scoreNote.id];
@@ -1314,7 +1316,8 @@ export default function BasketballCourtDisplay({ framed = false }: { /** Already
           <div className="flex flex-wrap items-center gap-x-2 whitespace-nowrap text-sm leading-tight pad:shrink-0 pad:flex-nowrap">
             <span className="font-mono tabular-nums">{fmt(view.playedSec[p.id] ?? 0)}</span>
             {target && <span className="hidden text-muted-foreground landscape:inline">of {fmt(target.targetSec)}</span>}
-            {points[p.id] > 0 && <span className="font-bold tabular-nums">{points[p.id]} pts</span>}
+            <span className="font-bold tabular-nums">{points[p.id] ?? 0} pts</span>
+            {canWrite && <span className={`tabular-nums ${(plusMinus[p.id] ?? 0) < 0 ? "text-red-600 dark:text-red-400" : "text-muted-foreground"}`} aria-label={`plus/minus ${plusMinus[p.id] ?? 0}`}>{(plusMinus[p.id] ?? 0) > 0 ? "+" : (plusMinus[p.id] ?? 0) < 0 ? "−" : "±"}{Math.abs(plusMinus[p.id] ?? 0)}</span>}
             {pace.get(p.id) && <PaceChip pace={pace.get(p.id)!} />}
           </div>
         </div>
@@ -1706,8 +1709,8 @@ export default function BasketballCourtDisplay({ framed = false }: { /** Already
               </>
             ) : upcoming.in.length > 0 && toNext !== null ? (
               <>
-                <span className="font-semibold">{flexNext ? "Closing five" : mine ? "Your sub" : "Next sub"} in {fmt(toNext)}</span>
-                <span className="text-muted-foreground"> (at {fmt(view.clockSec - toNext)})</span>
+                <span className="font-semibold">{flexNext ? "Closing five" : mine ? "Your sub" : "Next sub"} at {fmt(view.clockSec - toNext)}</span>
+                <span className="text-muted-foreground"> (in {fmt(toNext)})</span>
                 <span className="mx-2">·</span>
                 {subWhat()}
               </>
@@ -1786,8 +1789,8 @@ export default function BasketballCourtDisplay({ framed = false }: { /** Already
           clock={fmt(view.clockSec)}
           onPick={(team) => {
             act((s, t) => callTimeout(s, t, team));
+            // Stay on this page; Plays is one tap away in the bottom bar.
             setTimeoutOpen(null);
-            setPage("plays");
           }}
           onNone={() => setTimeoutOpen(null)}
         />
