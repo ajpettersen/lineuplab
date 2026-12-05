@@ -118,6 +118,11 @@ import {
   foulsOf,
   FOUL_OUT,
   addPoints,
+  baskets,
+  lastBasket,
+  playerPoints,
+  setScorer,
+  undoLastBasket,
   addOppFoul,
   addTimeout,
   callTimeout,
@@ -609,6 +614,14 @@ export default function BasketballCourtDisplay({ framed = false }: { /** Already
   const [dragging, setDragging] = useState<string | null>(null);
   // The foul just given (or taken back) on Court, shown until the next tap.
   const [foulNote, setFoulNote] = useState<{ id: string; by: 1 | -1; at: number; cameIn: string[] } | null>(null);
+  // Our basket just scored: ask who made it, for a little while. `at` and `half` make sure it's still that basket.
+  const [scoreNote, setScoreNote] = useState<{ id: number; at: number; half: number; shownAt: number; picked: boolean } | null>(null);
+  // With the clock stopped nothing else redraws, so wake up to clear it.
+  useEffect(() => {
+    if (!scoreNote) return;
+    const t = setTimeout(() => setNow(Date.now()), (scoreNote.picked ? 8_000 : 20_000) + 100);
+    return () => clearTimeout(t);
+  }, [scoreNote]);
   // The bottom bar: which page is open under the score, clock and sub alert.
   const [page, setPageRaw] = useState<CourtPage>("court");
   const setPage = (next: CourtPage) => {
@@ -1007,6 +1020,62 @@ export default function BasketballCourtDisplay({ framed = false }: { /** Already
   );
   const timeoutRule = timeoutRuleFor(setup?.rules, gameId);
   const teamNames = { us: teamShortName || teamName || "Us", them: game?.opponent || "Them" };
+  /** The points count right away. Who made one of our baskets can be said after, or never. */
+  const score = (team: "us" | "them", pts: number) => {
+    const t = Date.now();
+    const before = state ?? view;
+    const after = addPoints(before, team, pts, t);
+    setState(after);
+    const id = (after.scoreLog?.length ?? 0) - 1;
+    if (team !== "us" || pts < 1 || id < (before.scoreLog?.length ?? 0) || after.phase === "pregame") return;
+    setScoreNote({ id, at: after.scoreLog![id].at, half: after.scoreLog![id].half, shownAt: t, picked: false });
+    setFoulNote(null);
+  };
+  const credit = (playerId: string | null) => {
+    if (!scoreNote) return;
+    const s = stateRef.current ?? view;
+    const same = s.scoreLog?.[scoreNote.id];
+    if (!same || same.at !== scoreNote.at || same.half !== scoreNote.half) return setScoreNote(null); // another coach changed it
+    const after = setScorer(s, scoreNote.id, playerId);
+    if (after !== s) setState(after);
+    setScoreNote({ ...scoreNote, shownAt: Date.now(), picked: playerId !== null });
+  };
+  /** Under the scoreboard, all game: take back the last basket, or say who made our last one. */
+  const basketRow = () => {
+    const last = lastBasket(view);
+    if (view.phase === "pregame" && !last) return null;
+    const ours = baskets(view).filter((b) => b.team === "us").at(-1);
+    const button = `h-11 min-w-0 gap-1.5 border px-3 text-base font-bold low:h-9 ${onBoard}`;
+    return (
+      <div className="mt-2 flex items-center justify-center gap-3 low:mt-1" role="group" aria-label="Last basket">
+        <Button
+          className={`${button} flex-1 pad:w-80 pad:flex-none`}
+          disabled={!last}
+          onClick={() => {
+            if (!last) return;
+            setState(undoLastBasket(state ?? view, last));
+            setScoreNote(null);
+          }}
+        >
+          <Undo2 className="h-5 w-5 shrink-0" />
+          <span className="truncate">{last ? `Undo +${last.pts} ${last.by ? nameOf(last.by) : teamNames[last.team]}` : "No baskets yet"}</span>
+        </Button>
+        {/* Both stay the same size and place whatever they say. */}
+        <Button
+          className={`${button} w-[38%] shrink-0 pad:w-48`}
+          disabled={!ours}
+          aria-label={ours?.by ? `Change who scored our last basket (${nameOf(ours.by)})` : "Who scored our last basket?"}
+          onClick={() => {
+            if (!ours) return;
+            setPage("court");
+            setScoreNote({ id: ours.id, at: ours.at, half: ours.half, shownAt: Date.now(), picked: false });
+          }}
+        >
+          <span className="truncate">{ours?.by ? `Change ${nameOf(ours.by)}` : "Who scored?"}</span>
+        </Button>
+      </div>
+    );
+  };
   /** One team's half of the scoreboard: name and buttons outside, the big score next to the clock. */
   const scoreSide = (team: "us" | "them") => {
     const pts = view.score?.[team] ?? 0;
@@ -1020,23 +1089,23 @@ export default function BasketballCourtDisplay({ framed = false }: { /** Already
           <div className={`order-1 max-w-full truncate text-center font-display text-sm font-bold uppercase tracking-wide pad:text-xl ${team === "us" ? "text-[var(--board-highlight,#fcd34d)]" : "text-white/80"}`}>{label}</div>
           <div className="relative order-3 hidden gap-1 pad:flex">
             {[1, 2, 3].map((n) => (
-              <Button key={n} variant="outline" className={`h-12 w-10 px-0 text-lg font-bold landscape:w-12 low:h-10 ${onBoard}`} onClick={() => setState(addPoints(state ?? view, team, n, Date.now()))} aria-label={`${label} plus ${n}`}>+{n}</Button>
+              <Button key={n} variant="outline" className={`h-12 w-10 px-0 text-lg font-bold landscape:w-12 low:h-10 ${onBoard}`} onClick={() => score(team, n)} aria-label={`${label} plus ${n}`}>+{n}</Button>
             ))}
             <span className="absolute left-full ml-1">
-              <Button variant="ghost" className="h-12 w-8 px-0 low:h-10 text-white/60 hover:bg-white/10 hover:text-white" aria-label={`Take a point off ${label}`} disabled={pts === 0} onClick={() => setState(addPoints(state ?? view, team, -1, Date.now()))}>−1</Button>
+              <Button variant="ghost" className="h-12 w-8 px-0 low:h-10 text-white/60 hover:bg-white/10 hover:text-white" aria-label={`Take a point off ${label}`} disabled={pts === 0} onClick={() => score(team, -1)}>−1</Button>
             </span>
           </div>
           <div className="order-4 hidden w-[13.5rem] max-w-full pad:block">{timeoutBar}</div>
         </div>
         <div className="relative order-2 flex items-center justify-center pad:min-w-[6.5rem]">
           <span className={`min-w-12 text-center font-display font-bold leading-none tabular-nums low:text-7xl ${pts > 99 ? "text-4xl min-[380px]:text-5xl pad:text-7xl" : "text-6xl pad:text-8xl"}`} aria-label={`${label} ${pts}`}>{pts}</span>
-          <button type="button" className="absolute left-full flex h-11 w-7 items-center justify-center disabled:opacity-40 pad:hidden" aria-label={`Take a point off ${label}`} disabled={pts === 0} onClick={() => setState(addPoints(state ?? view, team, -1, Date.now()))}>
+          <button type="button" className="absolute left-full flex h-11 w-7 items-center justify-center disabled:opacity-40 pad:hidden" aria-label={`Take a point off ${label}`} disabled={pts === 0} onClick={() => score(team, -1)}>
             <span className="flex h-7 w-6 items-center justify-center rounded border border-white/40 bg-white/10 text-xs font-bold text-white">−1</span>
           </button>
         </div>
         <div className="order-3 grid w-full grid-cols-3 gap-1 pad:hidden">
           {[1, 2, 3].map((n) => (
-            <Button key={n} variant="outline" className={`h-11 min-w-0 px-0 text-base font-bold ${onBoard}`} onClick={() => setState(addPoints(state ?? view, team, n, Date.now()))} aria-label={`${label} plus ${n}`}>+{n}</Button>
+            <Button key={n} variant="outline" className={`h-11 min-w-0 px-0 text-base font-bold ${onBoard}`} onClick={() => score(team, n)} aria-label={`${label} plus ${n}`}>+{n}</Button>
           ))}
         </div>
         <div className="order-4 w-full pad:hidden">{timeoutBar}</div>
@@ -1094,6 +1163,41 @@ export default function BasketballCourtDisplay({ framed = false }: { /** Already
     setState(after);
     setFoulNote({ id, by, at: t, cameIn: cameIn(before, after) });
   };
+  const points = playerPoints(view);
+  /** "Who scored?" under the bench, then who got it. It goes away by itself. */
+  const scorerBar = () => {
+    const e = scoreNote && view.scoreLog?.[scoreNote.id];
+    const basket = scoreNote && baskets(view).find((b) => b.id === scoreNote.id);
+    if (!scoreNote || !e || !basket || e.at !== scoreNote.at || e.half !== scoreNote.half) return null;
+    if (now - scoreNote.shownAt > (scoreNote.picked ? 8_000 : 20_000)) return null;
+    if (scoreNote.picked && basket.by) {
+      return (
+        <div className="flex min-h-11 w-full items-center gap-2 rounded-md bg-muted px-3 text-left text-foreground low:min-h-9" role="status">
+          <span className="min-w-0 flex-1 truncate text-base font-bold">+{basket.pts} {nameOf(basket.by)} ({points[basket.by]} pts)</span>
+          <Button variant="outline" size="sm" className="h-9 shrink-0 bg-background text-foreground" onClick={() => credit(null)}>Change</Button>
+        </div>
+      );
+    }
+    // Whoever was on the floor for it, even if they've just been subbed out.
+    const spotOf = (id: string) => spots.find((x) => x.id === id)?.spot ?? 9;
+    const five = [...e.on].sort((a, b) => spotOf(a) - spotOf(b));
+    return (
+      <div className="flex w-full items-center gap-1" role="group" aria-label={`Who scored the ${basket.pts}?`}>
+        <span className="w-12 shrink-0 text-left text-xs font-bold leading-tight text-foreground pad:w-auto pad:pr-1 pad:text-base">Who scored?</span>
+        {five.map((id) => (
+          <button
+            key={id}
+            type="button"
+            onClick={() => credit(id)}
+            className="flex h-11 min-w-0 flex-1 items-center justify-center rounded-md border-2 border-primary/50 bg-background px-0.5 text-foreground hover:bg-muted low:h-9"
+          >
+            <span className={`line-clamp-2 font-bold leading-tight [overflow-wrap:anywhere] ${nameOf(id).length > 9 ? "text-[11px] pad:text-sm low:text-xs" : "text-xs pad:text-base low:text-sm"}`}>{nameOf(id)}</span>
+          </button>
+        ))}
+        <button type="button" aria-label="Skip: don't say who scored" onClick={() => setScoreNote(null)} className="h-11 w-9 shrink-0 rounded-md text-sm font-semibold text-foreground hover:bg-muted pad:w-14 low:h-9"><span className="pad:hidden">✕</span><span className="hidden pad:inline">Skip</span></button>
+      </div>
+    );
+  };
   const courtBar = () => {
     if (selected && onIds.has(selected)) {
       const fouls = foulsOf(view, selected);
@@ -1128,7 +1232,12 @@ export default function BasketballCourtDisplay({ framed = false }: { /** Already
         </>
       );
     }
-    if (!foulNote || selected) return null;
+    if (selected) return null;
+    if (scoreNote && (!foulNote || foulNote.at < scoreNote.shownAt)) {
+      const bar = scorerBar();
+      if (bar) return bar;
+    }
+    if (!foulNote) return null;
     const fouls = foulsOf(view, foulNote.id);
     const name = nameOf(foulNote.id);
     const fouledOut = foulNote.by === 1 && fouls >= FOUL_OUT;
@@ -1168,6 +1277,7 @@ export default function BasketballCourtDisplay({ framed = false }: { /** Already
           <div className="flex flex-wrap items-center gap-x-2 whitespace-nowrap text-sm leading-tight pad:shrink-0 pad:flex-nowrap">
             <span className="font-mono tabular-nums">{fmt(view.playedSec[p.id] ?? 0)}</span>
             {target && <span className="hidden text-muted-foreground landscape:inline">of {fmt(target.targetSec)}</span>}
+            {points[p.id] > 0 && <span className="font-bold tabular-nums">{points[p.id]} pts</span>}
             {pace.get(p.id) && <PaceChip pace={pace.get(p.id)!} />}
           </div>
         </div>
@@ -1429,6 +1539,7 @@ export default function BasketballCourtDisplay({ framed = false }: { /** Already
           {stepPicker(true, "h-10")}
           {nudge(1, `h-10 flex-1 ${onBoard}`)}
         </div>
+        {basketRow()}
       </header>
 
       {/* Second-coach mode: offline, or both coaches changed something at once. */}

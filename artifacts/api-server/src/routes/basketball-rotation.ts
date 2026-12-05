@@ -15,6 +15,7 @@ import {
 } from "@workspace/db";
 import { assertPermission, gateWrites, getUserPermission } from "../lib/permissions";
 import { filterOwnedPlayerIds, getOwnedGame } from "../lib/ownership";
+import { basketsFrom } from "@workspace/scoring/basketball";
 import { keepStoredStats } from "../lib/basketballStats";
 import { basketballSeason } from "../lib/basketball-season";
 
@@ -311,6 +312,8 @@ const LogEventZ = z.union([
     half: z.number().int().min(1).max(8).optional(),
     at: z.number().min(0).max(4 * 60 * 60),
     on: z.array(z.string().regex(/^\d+$/)).max(5),
+    /** Our player who scored, when the scorer said. */
+    by: z.string().regex(/^\d+$/).optional(),
   }),
 ]);
 const GameStatsZ = z.object({
@@ -362,7 +365,8 @@ router.put("/basketball-games/:gameId/stats", async (req, res): Promise<void> =>
     res.json({ ok: false, kept });
     return;
   }
-  const mentioned = [...new Set([...parsed.data.starterIds, ...Object.keys(parsed.data.playedSec).map(Number)])];
+  const scorers = (parsed.data.log ?? []).flatMap((e) => ("by" in e && e.by ? [Number(e.by)] : []));
+  const mentioned = [...new Set([...parsed.data.starterIds, ...Object.keys(parsed.data.playedSec).map(Number), ...scorers])];
   const owned = new Set(await filterOwnedPlayerIds(userId, mentioned));
   const values = {
     userId,
@@ -374,7 +378,12 @@ router.put("/basketball-games/:gameId/stats", async (req, res): Promise<void> =>
     ),
     ...(parsed.data.log
       ? {
-          scoreLog: parsed.data.log.map((e) => ({ ...e, on: e.on.filter((id) => owned.has(Number(id))) })) as unknown as (typeof basketballGameStatsTable.$inferInsert)["scoreLog"],
+          scoreLog: parsed.data.log.map((e) => {
+            const on = e.on.filter((id) => owned.has(Number(id)));
+            if (!("by" in e)) return { ...e, on };
+            const { by, ...rest } = e;
+            return { ...rest, on, ...(by && owned.has(Number(by)) ? { by } : {}) };
+          }) as unknown as (typeof basketballGameStatsTable.$inferInsert)["scoreLog"],
         }
       : {}),
     updatedAt: new Date(),
@@ -404,6 +413,9 @@ router.get("/basketball-games/:gameId/stats", async (req, res): Promise<void> =>
     res.json({ tracked: false, players: [] });
     return;
   }
+  // The log also holds lineup changes, which have no points.
+  const points = new Map<string, number>();
+  for (const b of basketsFrom((row.scoreLog ?? []).map((e) => (e.pts ? e : { ...e, pts: 0 })))) if (b.by) points.set(b.by, (points.get(b.by) ?? 0) + b.pts);
   const players = roster
     .map((p) => ({
       playerId: p.id,
@@ -411,8 +423,9 @@ router.get("/basketball-games/:gameId/stats", async (req, res): Promise<void> =>
       number: p.number,
       started: row.starterIds.includes(p.id),
       seconds: row.playedSec[String(p.id)] ?? 0,
+      points: points.get(String(p.id)) ?? 0,
     }))
-    .filter((p) => p.started || p.seconds > 0);
+    .filter((p) => p.started || p.seconds > 0 || p.points > 0);
   res.json({ tracked: true, players });
 });
 

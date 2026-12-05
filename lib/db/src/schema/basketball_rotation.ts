@@ -170,6 +170,8 @@ export interface BasketballScoreEvent {
   half: number;
   at: number;
   on: string[];
+  /** Our player who scored, when the scorer said. */
+  by?: string;
 }
 
 /**
