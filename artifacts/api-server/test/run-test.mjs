@@ -7,6 +7,8 @@ import { build } from "esbuild";
 const [testFile] = process.argv.slice(2);
 const allowedTests = new Set([
   "basketball-stats.test.ts",
+  "basketball-watch.test.ts",
+  "watch-route.test.ts",
   "passwords.test.ts",
   "pool-play-cap.test.ts",
   "scoring.test.ts",

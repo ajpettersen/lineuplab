@@ -9,6 +9,8 @@
     "start": "node --enable-source-maps ./dist/index.mjs",
     "typecheck": "tsc -p tsconfig.json --noEmit",
     "test:basketball-stats": "node ./test/run-test.mjs basketball-stats.test.ts",
+    "test:basketball-watch": "node ./test/run-test.mjs basketball-watch.test.ts",
+    "test:watch-route": "node ./test/run-test.mjs watch-route.test.ts",
     "test:passwords": "node ./test/run-test.mjs passwords.test.ts",
     "test:pool-play-cap": "DATABASE_URL=${DATABASE_URL:-postgres://unused@localhost/none} node ./test/run-test.mjs pool-play-cap.test.ts",
     "test:scoring": "node ./test/run-test.mjs scoring.test.ts",
