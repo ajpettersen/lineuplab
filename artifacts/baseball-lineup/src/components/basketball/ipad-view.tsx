@@ -7,6 +7,8 @@ const BASE = import.meta.env.BASE_URL.replace(/\/$/, "");
 const LONG = 1180;
 const SHORT = 820;
 const BAR = 52;
+/** Safari's status, address and tab strip on an iPad: the room a real iPad leaves the page. */
+const SAFARI = 74;
 const EDGE = 14;
 
 /**
@@ -23,7 +25,7 @@ export function IpadView({ gameId }: { gameId: string }) {
     return () => window.removeEventListener("resize", onResize);
   }, []);
   const w = upright ? SHORT : LONG;
-  const h = upright ? LONG : SHORT;
+  const h = (upright ? LONG : SHORT) - SAFARI;
   const scale = Math.min(1, (win.w - EDGE * 2) / w, (win.h - BAR - EDGE * 2) / h);
   return (
     <div className="flex h-[100dvh] flex-col overflow-hidden bg-neutral-800 text-white">
