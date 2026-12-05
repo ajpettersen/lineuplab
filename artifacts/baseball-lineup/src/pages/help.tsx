@@ -210,7 +210,7 @@ const BASKETBALL_FAQ: FaqEntry[] = [
       <>
         The court display records who was on the floor when you tapped Start game and counts each player's minutes from the game clock. Each game page shows that game's starters and minutes, and the{" "}
         <Link href="/stats" className="text-primary underline underline-offset-2">
-          Rotation Report
+          Season Stats
         </Link>{" "}
         totals games, starts and minutes for the season.
       </>
