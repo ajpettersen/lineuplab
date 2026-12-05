@@ -18,6 +18,8 @@ import { BasketballWatch, type BasketballWatchSnapshot } from "@/components/bask
  * before the video gets there.
  */
 const POLL_MS = 3000;
+/** Basketball only: give up on one update and ask again. */
+const GIVE_UP_MS = 8000;
 
 type Snapshot = {
   teamShortName: string;
@@ -83,15 +85,20 @@ export default function Watch() {
     if (!token) return;
     let stopped = false;
     let timer: ReturnType<typeof setTimeout>;
+    let hoops = false;
     const tick = async () => {
+      // A request that hangs in a dead spot would hold up every one after it.
+      const request = new AbortController();
+      const giveUp = hoops ? setTimeout(() => request.abort(), GIVE_UP_MS) : undefined;
       try {
-        const r = await fetch(`/api/watch/${token}`);
+        const r = await fetch(`/api/watch/${token}`, { signal: request.signal });
         if (r.status === 401) setNeedsCode(true);
         else if (r.status === 404) setMissing(true);
         else if (r.ok) {
           setNeedsCode(false);
           const raw = (await r.json()) as Snapshot | BasketballWatchSnapshot;
           if ("sport" in raw && raw.sport === "basketball") {
+            hoops = true;
             setBasketball({ snapshot: raw, receivedAt: Date.now() });
             if (!stopped) timer = setTimeout(tick, POLL_MS);
             return;
@@ -109,6 +116,8 @@ export default function Watch() {
         }
       } catch {
         // Keep showing the last scoreboard; try again on the next tick.
+      } finally {
+        clearTimeout(giveUp);
       }
       if (!stopped) timer = setTimeout(tick, POLL_MS);
     };
