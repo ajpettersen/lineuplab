@@ -1421,7 +1421,7 @@ export function rotationKey(s: LiveState): string {
 
 /** Who's on and the plan, without the "changed from the plan" flag: for telling whether the lineup changed. */
 export function lineupKey(l: Lineup): string {
-  return JSON.stringify([l.queues, l.starts, l.subsMade, l.groups ?? null, l.script ?? null, l.nextFive ?? null, l.homes ?? null, l.spotsSet ?? null, l.outIds ?? []]);
+  return JSON.stringify([l.queues, l.starts, l.subsMade, l.groups ?? null, l.script ?? null, l.nextFive ?? null, l.homes ?? null, l.spotsSet ?? null, l.outIds ?? [], l.planned ?? null]);
 }
 
 /**
@@ -1441,6 +1441,8 @@ export function withLineupFrom(s: LiveState, other: LiveState, now: number): Liv
     spotsSet: other.spotsSet ?? null,
     outIds: other.outIds,
     offPlan: other.offPlan ?? false,
+    // A coach's own five for the rest of a shift keeps its plan (see coachFive).
+    planned: other.planned ?? null,
   }));
 }
 

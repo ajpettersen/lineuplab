@@ -670,10 +670,17 @@ export default function BasketballCourtDisplay({ framed = false }: { /** Already
     return () => clearInterval(retry);
   }, [gameId]);
   // When the clock hits zero (halftime / final), store the settled state.
+  const endSavedFor = useRef<LiveState | null>(null);
   useEffect(() => {
+    if (!state || !view || view.phase === state.phase) return;
     // Only the clock device records the end of a period (the other follows it).
-    if (state && view && view.phase !== state.phase && sync.clockOwner) setState(view);
-  }, [state, view, setState, sync.clockOwner]);
+    if (sync.clockOwner) return setState(view);
+    // Another display: at the final, save the minutes now (once), not at the next 30-second save, or never if the clock device has gone.
+    if (view.phase === "final" && endSavedFor.current !== state && (canWrite || hasPendingStats(gameId))) {
+      endSavedFor.current = state;
+      syncGameStats(gameId, view);
+    }
+  }, [state, view, setState, sync.clockOwner, canWrite, gameId]);
 
   // Players who stay on keep their spot on the court drawing.
   const previousSpots = useRef<Map<string, CourtSpot> | null>(null);
