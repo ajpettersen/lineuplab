@@ -1,5 +1,6 @@
 import { useEffect, useState } from "react";
 import { format } from "date-fns";
+import { GameSound } from "@/components/basketball/watch-sound";
 import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/components/ui/tabs";
 
 interface BoxLine { by: (number | null)[]; total: number }
@@ -15,6 +16,7 @@ export interface BasketballWatchSnapshot {
   status: "upcoming" | "live" | "break" | "final" | "cancelled";
   statusLabel: string;
   score: { us: number; them: number } | null;
+  period: { number: number; label: string; overtime: boolean } | null;
   /** Left on the clock when this was sent. */
   clock: { seconds: number; running: boolean } | null;
   timeout: "us" | "them" | null;
@@ -80,7 +82,12 @@ export function BasketballWatch({ snapshot: s, receivedAt, overlay }: { snapshot
             {clock(left)}
           </p>
         )}
-        {live && !s.clock?.running && left > 0 && <p className="text-sm text-white/70">{s.timeout ? `Timeout, ${name[s.timeout]}` : "Clock stopped"}</p>}
+        {live && !s.clock?.running && left > 0 && (s.timeout ? (
+          <p className="mx-auto mt-1 w-fit max-w-full rounded-lg bg-amber-300 px-4 py-1.5 leading-tight text-black">
+            <span className="block text-2xl font-extrabold tracking-wide">TIMEOUT</span>
+            <span className="line-clamp-2 text-base font-semibold [overflow-wrap:anywhere]">{name[s.timeout]}</span>
+          </p>
+        ) : <p className="text-sm text-white/70">Clock stopped</p>)}
       </div>
       <div className="mt-3 grid grid-cols-2 gap-3">
         <Side name={name.us} score={s.score?.us} />
@@ -98,6 +105,7 @@ export function BasketballWatch({ snapshot: s, receivedAt, overlay }: { snapshot
     >
       <div className="mx-auto w-full max-w-xl space-y-3">
         {board}
+        <GameSound snapshot={s} receivedAt={receivedAt} />
         <div role="status">
           {sinceSec > LOST_SEC ? (
             <Notice>Can't reach the game right now. Trying again…</Notice>
