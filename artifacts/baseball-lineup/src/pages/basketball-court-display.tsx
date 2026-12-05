@@ -119,8 +119,10 @@ import {
   FOUL_OUT,
   addPoints,
   baskets,
+  lastBasket,
   playerPoints,
   setScorer,
+  undoLastBasket,
   addOppFoul,
   addTimeout,
   callTimeout,
@@ -1038,6 +1040,42 @@ export default function BasketballCourtDisplay({ framed = false }: { /** Already
     if (after !== s) setState(after);
     setScoreNote({ ...scoreNote, shownAt: Date.now(), picked: playerId !== null });
   };
+  /** Under the scoreboard, all game: take back the last basket, or say who made our last one. */
+  const basketRow = () => {
+    const last = lastBasket(view);
+    if (view.phase === "pregame" && !last) return null;
+    const ours = baskets(view).filter((b) => b.team === "us").at(-1);
+    const button = `h-11 min-w-0 gap-1.5 border px-3 text-base font-bold low:h-9 ${onBoard}`;
+    return (
+      <div className="mt-2 flex items-center justify-center gap-3 low:mt-1" role="group" aria-label="Last basket">
+        <Button
+          className={`${button} flex-1 pad:w-80 pad:flex-none`}
+          disabled={!last}
+          onClick={() => {
+            if (!last) return;
+            setState(undoLastBasket(state ?? view, last));
+            setScoreNote(null);
+          }}
+        >
+          <Undo2 className="h-5 w-5 shrink-0" />
+          <span className="truncate">{last ? `Undo +${last.pts} ${last.by ? nameOf(last.by) : teamNames[last.team]}` : "No baskets yet"}</span>
+        </Button>
+        {/* Both stay the same size and place whatever they say. */}
+        <Button
+          className={`${button} w-[38%] shrink-0 pad:w-48`}
+          disabled={!ours}
+          aria-label={ours?.by ? `Change who scored our last basket (${nameOf(ours.by)})` : "Who scored our last basket?"}
+          onClick={() => {
+            if (!ours) return;
+            setPage("court");
+            setScoreNote({ id: ours.id, at: ours.at, half: ours.half, shownAt: Date.now(), picked: false });
+          }}
+        >
+          <span className="truncate">{ours?.by ? `Change ${nameOf(ours.by)}` : "Who scored?"}</span>
+        </Button>
+      </div>
+    );
+  };
   /** One team's half of the scoreboard: name and buttons outside, the big score next to the clock. */
   const scoreSide = (team: "us" | "them") => {
     const pts = view.score?.[team] ?? 0;
@@ -1501,6 +1539,7 @@ export default function BasketballCourtDisplay({ framed = false }: { /** Already
           {stepPicker(true, "h-10")}
           {nudge(1, `h-10 flex-1 ${onBoard}`)}
         </div>
+        {basketRow()}
       </header>
 
       {/* Second-coach mode: offline, or both coaches changed something at once. */}

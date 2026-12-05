@@ -78,7 +78,7 @@ export function ShareGameDialog({ gameId, title, initial, onClose, onChanged }: 
       <Checkbox checked={showNames} disabled={busy} onCheckedChange={(v) => (token ? void save({ enabled: true, showNames: v === true }, v === true ? "Names are showing" : "Names are hidden") : setShowNames(v === true))} />
       <span>
         <span className="block text-sm font-medium">Show player names</span>
-        <span className="block text-sm text-muted-foreground">When off, the page shows jersey numbers.</span>
+        <span className="block text-sm text-muted-foreground">Anyone with the link sees their full names. When off, the page shows jersey numbers.</span>
       </span>
     </label>
   );
