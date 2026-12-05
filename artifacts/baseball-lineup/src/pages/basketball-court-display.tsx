@@ -619,6 +619,18 @@ export default function BasketballCourtDisplay({ framed = false }: { /** Already
   // When Undo was last tapped, and a scorer last picked: a second tap that soon is the same tap (see `soon`).
   const lastUndo = useRef(0);
   const lastPick = useRef(0);
+  // Shows the Undo tap counted while further taps are ignored.
+  const [undoFlash, setUndoFlash] = useState(false);
+  // The pop-up starts below the scoreboard, so the score, clock and Undo stay usable.
+  const headerRef = useRef<HTMLElement | null>(null);
+  const [popupTop, setPopupTop] = useState(0);
+  useEffect(() => {
+    if (!scoreNote || scoreNote.picked) return;
+    const measure = () => setPopupTop(headerRef.current?.getBoundingClientRect().bottom ?? 0);
+    measure();
+    window.addEventListener("resize", measure);
+    return () => window.removeEventListener("resize", measure);
+  }, [scoreNote]);
   // With the clock stopped nothing else redraws, so wake up to clear it.
   useEffect(() => {
     if (!scoreNote) return;
@@ -1030,7 +1042,7 @@ export default function BasketballCourtDisplay({ framed = false }: { /** Already
     const after = addPoints(before, team, pts, t);
     setState(after);
     const id = (after.scoreLog?.length ?? 0) - 1;
-    if (team !== "us" || pts < 1 || id < (before.scoreLog?.length ?? 0) || after.phase === "pregame") return;
+    if (team !== "us" || pts < 1 || id < (before.scoreLog?.length ?? 0)) return;
     setScoreNote({ id, at: after.scoreLog![id].at, half: after.scoreLog![id].half, shownAt: t, picked: false });
     setFoulNote(null);
   };
@@ -1039,6 +1051,8 @@ export default function BasketballCourtDisplay({ framed = false }: { /** Already
   const credit = (playerId: string | null) => {
     // A double tap on a name would land its second tap on Change, which takes the credit back.
     if (!scoreNote || (playerId === null && soon(lastPick))) return;
+    // A double tap on +2 mustn't pick someone the moment the question opens.
+    if (playerId !== null && !scoreNote.picked && Date.now() - scoreNote.shownAt < 300) return;
     if (playerId) lastPick.current = Date.now();
     const s = stateRef.current ?? view;
     const same = s.scoreLog?.[scoreNote.id];
@@ -1056,11 +1070,13 @@ export default function BasketballCourtDisplay({ framed = false }: { /** Already
     return (
       <div className="mt-2 flex items-center justify-center gap-3 low:mt-1" role="group" aria-label="Last basket">
         <Button
-          className={`${button} flex-1 pad:w-80 pad:flex-none`}
+          className={`${button} flex-1 pad:w-80 pad:flex-none ${undoFlash ? "ring-2 ring-[var(--board-highlight,#fcd34d)]" : ""}`}
           disabled={!last}
           onClick={() => {
             if (!last || soon(lastUndo)) return;
             lastUndo.current = Date.now();
+            setUndoFlash(true);
+            setTimeout(() => setUndoFlash(false), 700);
             setState(undoLastBasket(state ?? view, last));
             setScoreNote(null);
           }}
@@ -1075,7 +1091,6 @@ export default function BasketballCourtDisplay({ framed = false }: { /** Already
           aria-label={ours?.by ? `Change who scored our last basket (${nameOf(ours.by)})` : "Who scored our last basket?"}
           onClick={() => {
             if (!ours) return;
-            setPage("court");
             setScoreNote({ id: ours.id, at: ours.at, half: ours.half, shownAt: Date.now(), picked: false });
           }}
         >
@@ -1186,23 +1201,37 @@ export default function BasketballCourtDisplay({ framed = false }: { /** Already
         </div>
       );
     }
+    return null;
+  };
+  /** "Who scored the +2?" in front of the court, on every page. The scoreboard above it still works. */
+  const scorerPopup = () => {
+    const e = scoreNote && !scoreNote.picked && view.scoreLog?.[scoreNote.id];
+    const basket = scoreNote && baskets(view).find((b) => b.id === scoreNote.id);
+    if (!scoreNote || !e || !basket || e.at !== scoreNote.at || e.half !== scoreNote.half || now - scoreNote.shownAt > 20_000) return null;
     // Whoever was on the floor for it, even if they've just been subbed out.
     const spotOf = (id: string) => spots.find((x) => x.id === id)?.spot ?? 9;
     const five = [...e.on].sort((a, b) => spotOf(a) - spotOf(b));
+    const numberOf = (id: string) => setup?.players.find((x) => String(x.id) === id)?.number ?? null;
     return (
-      <div className="flex w-full items-center gap-1" role="group" aria-label={`Who scored the ${basket.pts}?`}>
-        <span className="w-12 shrink-0 text-left text-xs font-bold leading-tight text-foreground pad:w-auto pad:pr-1 pad:text-base">Who scored?</span>
-        {five.map((id) => (
-          <button
-            key={id}
-            type="button"
-            onClick={() => credit(id)}
-            className="flex h-11 min-w-0 flex-1 items-center justify-center rounded-md border-2 border-primary/50 bg-background px-0.5 text-foreground hover:bg-muted low:h-9"
-          >
-            <span className={`line-clamp-2 font-bold leading-tight [overflow-wrap:anywhere] ${nameOf(id).length > 9 ? "text-[11px] pad:text-sm low:text-xs" : "text-xs pad:text-base low:text-sm"}`}>{nameOf(id)}</span>
-          </button>
-        ))}
-        <button type="button" aria-label="Skip: don't say who scored" onClick={() => setScoreNote(null)} className="h-11 w-9 shrink-0 rounded-md text-sm font-semibold text-foreground hover:bg-muted pad:w-14 low:h-9"><span className="pad:hidden">✕</span><span className="hidden pad:inline">Skip</span></button>
+      // The dimmed area catches every tap, so nothing behind it can be hit by accident.
+      <div className="fixed inset-x-0 bottom-0 z-50 flex items-center justify-center bg-black/60 p-3" style={{ top: popupTop }}>
+        <div role="dialog" aria-label={`Who scored the +${basket.pts}?`} className="w-full max-w-md rounded-2xl border-4 border-primary bg-background p-4 text-foreground shadow-2xl pad:max-w-2xl pad:p-6">
+          <h2 className="pb-3 text-center font-display text-3xl font-bold uppercase pad:text-4xl">Who scored the +{basket.pts}?</h2>
+          <div className="grid grid-cols-2 gap-2 pad:grid-cols-3 pad:gap-3">
+            {five.map((id) => (
+              <button
+                key={id}
+                type="button"
+                onClick={() => credit(id)}
+                className={`flex min-h-16 min-w-0 flex-col items-center justify-center rounded-xl border-2 px-2 py-1 hover:bg-muted pad:min-h-24 ${basket.by === id ? "border-amber-500 bg-amber-100 dark:bg-amber-900/40" : "border-primary/60"}`}
+              >
+                <span className="max-w-full text-xl font-bold leading-tight [overflow-wrap:anywhere] pad:text-3xl">{nameOf(id)}</span>
+                {numberOf(id) !== null && <span className="text-base font-semibold text-muted-foreground pad:text-xl">#{numberOf(id)}</span>}
+              </button>
+            ))}
+            <button type="button" onClick={() => setScoreNote(null)} className="min-h-16 rounded-xl border-2 border-dashed text-xl font-semibold text-muted-foreground hover:bg-muted pad:min-h-24 pad:text-2xl">Skip</button>
+          </div>
+        </div>
       </div>
     );
   };
@@ -1448,6 +1477,7 @@ export default function BasketballCourtDisplay({ framed = false }: { /** Already
     <div className="flex min-h-[100dvh] flex-col bg-background pb-[calc(4rem+env(safe-area-inset-bottom))] text-foreground pad:fixed pad:inset-0 pad:min-h-0 pad:overflow-hidden pad:overscroll-none pad:pb-0">
       {/* Scoreboard: the score on either side of the clock. Team colors, dark in both modes. */}
       <header
+        ref={headerRef}
         className="relative shrink-0 border-b-4 border-[var(--board-stripe,hsl(var(--accent)))] bg-[var(--board,#0b1220)] pb-2 text-white pad:pb-3 low:pb-1.5"
         style={{
           // The app runs full-screen on iPad/iPhone with a see-through status bar.
@@ -1935,6 +1965,7 @@ export default function BasketballCourtDisplay({ framed = false }: { /** Already
           <span className="max-w-[90%] truncate rounded-full bg-foreground px-3 py-1 text-sm text-background shadow-lg"><span className="font-bold">{sync.activity.name}</span>: {sync.activity.change}</span>
         </div>
       )}
+      {scorerPopup()}
       <CourtNav page={page} onPage={setPage} />
     </div>
   );
