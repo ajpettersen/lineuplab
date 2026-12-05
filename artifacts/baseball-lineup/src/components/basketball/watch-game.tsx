@@ -1,5 +1,6 @@
 import { useEffect, useState } from "react";
 import { format } from "date-fns";
+import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/components/ui/tabs";
 
 /** What GET /api/watch/:token sends for a basketball team (api-server lib/basketballWatch.ts). Nothing coach-only is in it. */
 export interface BasketballWatchSnapshot {
@@ -27,6 +28,16 @@ export interface BasketballWatchSnapshot {
 const STALE_SEC = 120;
 const LOST_SEC = 20;
 
+const TAB_KEY = "lineuplab:watch-tab";
+/** The tab this person picked, kept through a reload. */
+function savedTab(): string {
+  try {
+    return sessionStorage.getItem(TAB_KEY) === "points" ? "points" : "scoring";
+  } catch {
+    return "scoring";
+  }
+}
+
 function clock(sec: number): string {
   const s = Math.max(0, Math.ceil(sec));
   return `${Math.floor(s / 60)}:${String(s % 60).padStart(2, "0")}`;
@@ -39,6 +50,11 @@ export function BasketballWatch({ snapshot: s, receivedAt, overlay }: { snapshot
     const t = setInterval(() => setNow(Date.now()), 250);
     return () => clearInterval(t);
   }, []);
+  const [tab, setTab] = useState(savedTab);
+  const pickTab = (t: string) => {
+    setTab(t);
+    try { sessionStorage.setItem(TAB_KEY, t); } catch { /* private mode: it just starts on Scoring next time */ }
+  };
   const sinceSec = Math.max(0, (now - receivedAt) / 1000);
   const left = Math.max(0, (s.clock?.seconds ?? 0) - (s.clock?.running ? sinceSec : 0));
   const live = s.status === "live" && !!s.clock;
@@ -86,39 +102,53 @@ export function BasketballWatch({ snapshot: s, receivedAt, overlay }: { snapshot
             <span className="mt-2 block text-sm text-white/70">The score shows here when the game starts. You can leave this page open.</span>
           </p>
         )}
-        {s.scorers.length > 0 && (
-          <section aria-labelledby="points">
-            <h2 id="points" className="px-1 pb-1.5 text-base font-semibold">{name.us} points</h2>
-            <ul className="grid grid-cols-2 gap-x-6 gap-y-1 rounded-xl bg-white/5 px-3 py-2.5">
-              {s.scorers.map((x, i) => (
-                <li key={i} className="flex min-w-0 items-baseline justify-between gap-2"><span className="min-w-0 [overflow-wrap:anywhere]">{x.name}</span><span className="font-bold tabular-nums">{x.points}</span></li>
+        {(s.recent.length > 0 || s.scorers.length > 0) && (
+          <Tabs value={tab} onValueChange={pickTab}>
+            <TabsList className="grid h-auto w-full grid-cols-2 rounded-xl bg-white/10 p-1 text-white/80">
+              {[["scoring", "Scoring"], ["points", "Points"]].map(([value, label]) => (
+                <TabsTrigger key={value} value={value} className="min-h-12 rounded-lg text-base font-semibold data-[state=active]:bg-white data-[state=active]:text-[hsl(220,85%,16%)]">{label}</TabsTrigger>
               ))}
-            </ul>
-          </section>
-        )}
-        {s.recent.length > 0 && (
-          <section aria-labelledby="scoring">
-            <h2 id="scoring" className="px-1 pb-1.5 text-base font-semibold">Scoring</h2>
-            <ol className="divide-y divide-white/10 overflow-hidden rounded-xl bg-white/5">
-              {s.recent.map((x) => (
-                <li key={x.id} className="flex items-center gap-3 px-3 py-2.5">
-                  <span className="w-16 shrink-0 text-sm leading-tight text-white/70">
-                    {x.period}
-                    <span className="block tabular-nums">{clock(x.clock)}</span>
-                  </span>
-                  <span className={`w-9 shrink-0 text-lg font-bold tabular-nums ${x.team === "us" ? "text-white" : "text-white/70"}`}>+{x.points}</span>
-                  <span className={`min-w-0 flex-1 leading-tight [overflow-wrap:anywhere] ${x.team === "us" ? "font-semibold" : "text-white/80"}`}>
-                    {x.by ?? name[x.team]}
-                    {x.by && <span className="block text-sm font-normal text-white/70">{name[x.team]}</span>}
-                  </span>
-                  <span className="shrink-0 text-base font-semibold tabular-nums">{x.us}–{x.them}</span>
-                </li>
-              ))}
-            </ol>
-          </section>
+            </TabsList>
+            <TabsContent value="scoring">
+              <ol className="divide-y divide-white/10 overflow-hidden rounded-xl bg-white/5">
+                {s.recent.map((x) => (
+                  <li key={x.id} className="flex items-center gap-3 px-3 py-2.5">
+                    <span className="w-16 shrink-0 text-sm leading-tight text-white/70">
+                      {x.period}
+                      <span className="block tabular-nums">{clock(x.clock)}</span>
+                    </span>
+                    <span className={`w-9 shrink-0 text-lg font-bold tabular-nums ${x.team === "us" ? "text-white" : "text-white/70"}`}>+{x.points}</span>
+                    <span className={`min-w-0 flex-1 leading-tight [overflow-wrap:anywhere] ${x.team === "us" ? "font-semibold" : "text-white/80"}`}>
+                      {x.by ?? name[x.team]}
+                      {x.by && <span className="block text-sm font-normal text-white/70">{name[x.team]}</span>}
+                    </span>
+                    <span className="shrink-0 text-base font-semibold tabular-nums">{x.us}–{x.them}</span>
+                  </li>
+                ))}
+              </ol>
+            </TabsContent>
+            <TabsContent value="points"><Points snapshot={s} team={name.us} /></TabsContent>
+          </Tabs>
         )}
       </div>
     </main>
+  );
+}
+
+/** Our points by player. Only players who have scored: the rest would show who's at the game. */
+function Points({ snapshot: s, team }: { snapshot: BasketballWatchSnapshot; team: string }) {
+  const total = s.score?.us ?? 0;
+  const credited = s.scorers.reduce((sum, x) => sum + x.points, 0);
+  const row = "flex min-h-12 items-center justify-between gap-3 px-4 py-2";
+  return (
+    <ul aria-label={`${team} points`} className="divide-y divide-white/10 overflow-hidden rounded-xl bg-white/5 text-lg">
+      {s.scorers.map((x, i) => (
+        <li key={i} className={`${row} font-semibold`}><span className="min-w-0 [overflow-wrap:anywhere]">{x.name}</span><span className="tabular-nums">{x.points}</span></li>
+      ))}
+      {total > credited && <li className={`${row} text-white/80`}><span>Not credited</span><span className="tabular-nums">{total - credited}</span></li>}
+      {/* A saved result can be lower than what was credited; then there's nothing to add up to. */}
+      {total >= credited && <li className={`${row} bg-white/10 font-bold`}><span className="min-w-0 [overflow-wrap:anywhere]">{team} total</span><span className="tabular-nums">{total}</span></li>}
+    </ul>
   );
 }
 

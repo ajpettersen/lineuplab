@@ -4,7 +4,7 @@ import { and, asc, eq, isNull, sql } from "drizzle-orm";
 import { basketballLiveGamesTable, db, gameEventsTable, gamesTable, lineupEntriesTable, playersTable, teamSettingsTable } from "@workspace/db";
 import { replay, type GameEvent } from "@workspace/scoring";
 import { getSportProfile } from "@workspace/sport-profiles";
-import { basketballScoreboard } from "../lib/basketballWatch";
+import { basketballScoreboard, familyLabels } from "../lib/basketballWatch";
 import { verifyPassword } from "../lib/passwords";
 
 /**
@@ -142,18 +142,14 @@ router.get("/watch/:token", async (req, res): Promise<void> => {
       })
       .from(basketballLiveGamesTable)
       .where(and(eq(basketballLiveGamesTable.gameId, game.id), eq(basketballLiveGamesTable.userId, game.userId)));
-    // Who scored, when the scorer said: by number unless the coach allowed names.
+    // Who scored, when the scorer said: by number, or first name once the coach allowed names.
     const players = live
       ? await db
-          .select({ id: playersTable.id, name: playersTable.name, number: playersTable.number })
+          .select({ id: playersTable.id, name: playersTable.name, firstName: playersTable.firstName, lastName: playersTable.lastName, number: playersTable.number })
           .from(playersTable)
           .where(and(eq(playersTable.userId, game.userId), isNull(playersTable.deletedAt)))
       : [];
-    const playerLabel = (id: string): string => {
-      const player = players.find((p) => String(p.id) === id);
-      if (!player) return "A player";
-      return game.showNames ? player.name : player.number != null ? `#${player.number}` : "A player";
-    };
+    const playerLabel = familyLabels(players, game.showNames);
     res.set("Cache-Control", "no-store");
     res.json({
       teamName: settings?.teamName ?? "Our team",
