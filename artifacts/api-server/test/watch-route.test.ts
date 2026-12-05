@@ -71,16 +71,17 @@ try {
   const [kid] = await db.insert(playersTable).values({ userId: users[1], name: "Hoops Kid", number: 12 } as typeof playersTable.$inferInsert).returning({ id: playersTable.id });
   const by = (id: number) => ({ team: "us", pts: 2, half: 1, at: 40, on: [], by: String(id) });
   await db.update(basketballLiveGamesTable).set({ state: { ...state, scoreLog: [by(kid.id), by(roster[0].id)] } }).where(eq(basketballLiveGamesTable.gameId, hoops));
-  assert.deepEqual((await get("hoops")).body.scorers, [{ name: "#12", points: 2 }, { name: "A player", points: 2 }]);
-  await db.update(gamesTable).set({ watchShowNames: true }).where(eq(gamesTable.id, hoops));
-  assert.deepEqual((await get("hoops")).body.recent.map((r: { by: string }) => r.by), ["A player", "Hoops"]);
-  assert.ok(!JSON.stringify((await get("hoops")).body).includes("Kid"), "no last names");
+  assert.deepEqual((await get("hoops")).body.scorers, [{ name: "A player", points: 2 }, { name: "Hoops", points: 2 }], "first names without any setting");
+  for (const watchShowNames of [true, false]) {
+    await db.update(gamesTable).set({ watchShowNames }).where(eq(gamesTable.id, hoops));
+    assert.deepEqual((await get("hoops")).body.recent.map((r: { by: string }) => r.by), ["A player", "Hoops"]);
+    assert.ok(!JSON.stringify((await get("hoops")).body).includes("Kid"), "no last names");
+  }
   // Changing who scored changes the page; taking the basket back takes it off.
   await db.update(basketballLiveGamesTable).set({ state: { ...state, score: { us: 4, them: 0 }, scoreLog: [by(kid.id), by(kid.id)] } }).where(eq(basketballLiveGamesTable.gameId, hoops));
   assert.deepEqual((await get("hoops")).body.scorers, [{ name: "Hoops", points: 4 }]);
   await db.update(basketballLiveGamesTable).set({ state: { ...state, scoreLog: [by(kid.id), { ...by(kid.id), pts: 0, by: undefined }] } }).where(eq(basketballLiveGamesTable.gameId, hoops));
   assert.deepEqual((await get("hoops")).body.scorers, [{ name: "Hoops", points: 2 }]);
-  await db.update(gamesTable).set({ watchShowNames: false }).where(eq(gamesTable.id, hoops));
   // Another team's live game under this game's number is never shown.
   await db.update(basketballLiveGamesTable).set({ userId: users[0] }).where(eq(basketballLiveGamesTable.gameId, hoops));
   assert.equal((await get("hoops")).body.status, "upcoming");

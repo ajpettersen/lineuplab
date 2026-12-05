@@ -66,11 +66,32 @@ const team = [
   kid(1, "Luke", "Petersen"), kid(2, "luke", "Adams", 4), kid(3, "Mary Jane", "Olson", 5), kid(4, "Sam", "Berg", 6), kid(5, "Sam", "Boyd", 7),
   kid(6, "", "", null, "Henry Quist"), kid(7, "", "", 9, "Quist, Walter"), kid(8, "Vinny Zeller", ""), kid(9, "", "Ivers", 10, "Ivers"),
 ];
-const labels = (on: boolean, roster = team) => roster.map((p) => familyLabels(roster, on)(String(p.id)));
-assert.deepEqual(labels(true), ["Luke P", "luke A", "Mary Jane", "Sam B #6", "Sam B #7", "Henry", "Walter", "Vinny", "#10"]);
-assert.deepEqual(labels(false), ["A player", "#4", "#5", "#6", "#7", "A player", "#9", "A player", "#10"]);
-assert.deepEqual(labels(true, [kid(1, "Luke", "Petersen")]), ["Luke"]);
-assert.equal(familyLabels(team, true)("99"), "A player");
+const labels = (roster = team) => roster.map((p) => familyLabels(roster)(String(p.id)));
+assert.deepEqual(labels(), ["Luke P", "luke A", "Mary Jane", "Sam B #6", "Sam B #7", "Henry", "Walter", "Vinny", "#10"]);
+assert.deepEqual(labels([kid(1, "Luke", "Petersen")]), ["Luke"]);
+assert.equal(familyLabels(team)("99"), "A player");
+// Box score: by period, from the whole log, with corrections and Undo taken off.
+const by = (id: string, pts: number, half: number) => ({ ...tap("us", pts, half, half * 60), by: id });
+const boxOf = (log: unknown[], us: number, them: number, over: Record<string, unknown> = {}, g: Parameters<typeof basketballScoreboard>[0] = game) =>
+  basketballScoreboard(g, live({ scoreLog: log, score: { us, them }, ...over }), now, (id) => `P${id}`).box!;
+const log = [by("7", 2, 1), tap("them", 3, 1, 70), by("8", 3, 1), tap("us", -1, 1, 80), tap("us", 1, 2, 90), by("7", 2, 2), { ...tap("us", 0, 2, 95) }];
+assert.deepEqual(boxOf(log, 7, 3, { half: 2 }), {
+  periods: ["1st", "2nd"],
+  us: { by: [4, 3], total: 7 },
+  them: { by: [3, 0], total: 3 },
+  scorers: [{ name: "P7", by: [2, 2], total: 4 }, { name: "P8", by: [2, 0], total: 2 }],
+  uncredited: { by: [0, 1], total: 1 },
+});
+assert.deepEqual(boxOf(log.slice(0, 2), 2, 3).us, { by: [2, null], total: 2 }, "the 2nd half hasn't been played");
+assert.equal(boxOf(log.slice(0, 2), 2, 3).uncredited, null);
+const long = boxOf([...Array.from({ length: 80 }, () => by("7", 1, 1)), by("8", 2, 5), tap("them", 1, 6, 9)], 82, 1, { periods: 4, half: 6, overtimes: [3, 2] });
+assert.deepEqual([long.periods, long.us, long.them.by, long.scorers[0].total], [["Q1", "Q2", "Q3", "Q4", "OT", "OT2"], { by: [80, 0, 0, 0, 2, 0], total: 82 }, [0, 0, 0, 0, 0, 1], 80], "more baskets than the recent list holds");
+// The final: the same when it matches the log; totals only when the coach saved another score.
+const at = { phase: "final", half: 2 };
+assert.deepEqual(boxOf(log, 7, 3, at, { status: "completed", us: 7, them: 3 }), boxOf(log, 7, 3, { half: 2 }));
+const fixed = boxOf(log, 7, 3, at, { status: "completed", us: 9, them: 3 });
+assert.deepEqual(fixed, { periods: [], us: { by: [], total: 9 }, them: { by: [], total: 3 }, scorers: [{ name: "P7", by: [], total: 4 }, { name: "P8", by: [], total: 2 }], uncredited: { by: [], total: 3 } });
+assert.deepEqual([boxOf(log, 7, 3, at, { status: "completed", us: 5, them: 3 }).uncredited, boxOf(log, 7, 3, at, { status: "completed", us: 7, them: 4 }).periods], [null, []]);
 // A basket taken back with Undo stays in the log worth 0: gone from the page, and the rest keep their ids.
 const undone = basketballScoreboard(game, live({ scoreLog: [credited.scoreLog[0], { ...tap("us", 0, 1, 90) }, ...credited.scoreLog.slice(2)] }), now, (id) => `#${id}`);
 assert.deepEqual([undone.scorers, undone.recent.map((r) => r.id)], [[{ name: "#7", points: 4 }], [3, 2, 0]]);
@@ -95,7 +116,7 @@ assert.deepEqual([board({}, done).status, board({}, done).score, board({}, done)
 const secret = { ...live(), playedSec: { "1": 5 }, outIds: ["2"], queues: [["1"]], players: [{ id: "1", name: "Luke" }], lineupLog: [], starterIds: ["1"] };
 const text = JSON.stringify(basketballScoreboard(game, secret, now));
 for (const word of ["Luke", "playedSec", "outIds", "queues", "players", '"on"', "starterIds", "lineupLog"]) assert.ok(!text.includes(word), word);
-assert.deepEqual(Object.keys(board()).sort(), ["bonus", "clock", "fouls", "period", "recent", "score", "scorers", "serverTime", "sport", "status", "statusLabel", "timeout", "updatedAt"]);
+assert.deepEqual(Object.keys(board()).sort(), ["bonus", "box", "clock", "fouls", "period", "recent", "score", "scorers", "serverTime", "sport", "status", "statusLabel", "timeout", "updatedAt"]);
 const broken = basketballScoreboard(game, { updatedAt: now, phase: 7, half: "x", score: null, scoreLog: [null, { team: "us" }, tap("us", 2, 1, 5)], teamFouls: "no" }, now);
 assert.equal(broken.status, "upcoming");
 assert.deepEqual(broken.recent.map((r) => r.id), [2]);

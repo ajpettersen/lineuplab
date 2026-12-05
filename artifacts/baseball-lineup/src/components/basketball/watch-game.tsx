@@ -2,6 +2,8 @@ import { useEffect, useState } from "react";
 import { format } from "date-fns";
 import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/components/ui/tabs";
 
+interface BoxLine { by: (number | null)[]; total: number }
+
 /** What GET /api/watch/:token sends for a basketball team (api-server lib/basketballWatch.ts). Nothing coach-only is in it. */
 export interface BasketballWatchSnapshot {
   sport: "basketball";
@@ -20,6 +22,14 @@ export interface BasketballWatchSnapshot {
   recent: { id: number; team: "us" | "them"; points: number; period: string; clock: number; us: number; them: number; by: string | null }[];
   /** Our points by player, most first; only baskets the coach said who made. */
   scorers: { name: string; points: number }[];
+  /** Points by period. No periods (and every `by` empty) when the score was fixed by hand; null in `by`: not played yet. */
+  box: {
+    periods: string[];
+    us: BoxLine;
+    them: BoxLine;
+    scorers: (BoxLine & { name: string })[];
+    uncredited: BoxLine | null;
+  } | null;
   /** When the court display last sent a change. */
   updatedAt: string | null;
   serverTime: string;
@@ -105,7 +115,7 @@ export function BasketballWatch({ snapshot: s, receivedAt, overlay }: { snapshot
         {(s.recent.length > 0 || s.scorers.length > 0) && (
           <Tabs value={tab} onValueChange={pickTab}>
             <TabsList className="grid h-auto w-full grid-cols-2 rounded-xl bg-white/10 p-1 text-white/80">
-              {[["scoring", "Scoring"], ["points", "Points"]].map(([value, label]) => (
+              {[["scoring", "Scoring"], ["points", "Box score"]].map(([value, label]) => (
                 <TabsTrigger key={value} value={value} className="min-h-12 rounded-lg text-base font-semibold data-[state=active]:bg-white data-[state=active]:text-[hsl(220,85%,16%)]">{label}</TabsTrigger>
               ))}
             </TabsList>
@@ -127,7 +137,7 @@ export function BasketballWatch({ snapshot: s, receivedAt, overlay }: { snapshot
                 ))}
               </ol>
             </TabsContent>
-            <TabsContent value="points"><Points snapshot={s} team={name.us} /></TabsContent>
+            <TabsContent value="points">{s.box && <BoxScore box={s.box} name={name} />}</TabsContent>
           </Tabs>
         )}
       </div>
@@ -135,20 +145,56 @@ export function BasketballWatch({ snapshot: s, receivedAt, overlay }: { snapshot
   );
 }
 
-/** Our points by player. Only players who have scored: the rest would show who's at the game. */
-function Points({ snapshot: s, team }: { snapshot: BasketballWatchSnapshot; team: string }) {
-  const total = s.score?.us ?? 0;
-  const credited = s.scorers.reduce((sum, x) => sum + x.points, 0);
-  const row = "flex min-h-12 items-center justify-between gap-3 px-4 py-2";
+/** Points by half or quarter. Only players who have scored: the rest would show who's at the game. */
+function BoxScore({ box, name }: { box: NonNullable<BasketballWatchSnapshot["box"]>; name: { us: string; them: string } }) {
+  // Quarters with overtime still fit a small phone.
+  const many = box.periods.length > 3;
+  const col = many ? "w-7" : "w-10";
+  const end = many ? "w-11 pr-1" : "w-14 pr-2";
+  const num = "py-3 text-center tabular-nums";
+  const line = (key: string, label: string, x: BoxLine, style = "") => (
+    <tr key={key} className={`border-t border-white/10 ${style}`}>
+      <th scope="row" className="py-3 pl-3 pr-1 text-left font-[inherit] leading-tight [overflow-wrap:anywhere]">{label}</th>
+      {x.by.map((n, i) => <td key={i} className={`${num} ${col} font-normal ${n ? "" : "text-white/60"}`}>{n ?? "–"}</td>)}
+      <td className={`${num} ${end} font-bold`}>{x.total}</td>
+    </tr>
+  );
+  const head = (label: string) => (
+    <thead className={`${many ? "text-xs" : "text-sm"} text-white/70`}>
+      <tr>
+        <th scope="col" className="py-2 pl-3 pr-1 text-left font-medium">{label}</th>
+        {box.periods.map((p) => <th key={p} scope="col" className={`${col} py-2 text-center font-medium`}>{p}</th>)}
+        <th scope="col" className={`${end} py-2 text-center font-medium`}>Total</th>
+      </tr>
+    </thead>
+  );
+  const table = `w-full table-fixed ${box.periods.length > 4 ? "text-sm" : "text-base"}`;
+  // Beyond two overtimes it scrolls sideways instead of squeezing the names.
+  const minWidth = { minWidth: `${box.periods.length * (many ? 1.75 : 2.5) + 7.75}rem` };
+  const credited = box.scorers.reduce((sum, p) => sum + p.total, 0);
   return (
-    <ul aria-label={`${team} points`} className="divide-y divide-white/10 overflow-hidden rounded-xl bg-white/5 text-lg">
-      {s.scorers.map((x, i) => (
-        <li key={i} className={`${row} font-semibold`}><span className="min-w-0 [overflow-wrap:anywhere]">{x.name}</span><span className="tabular-nums">{x.points}</span></li>
-      ))}
-      {total > credited && <li className={`${row} text-white/80`}><span>Not credited</span><span className="tabular-nums">{total - credited}</span></li>}
-      {/* A saved result can be lower than what was credited; then there's nothing to add up to. */}
-      {total >= credited && <li className={`${row} bg-white/10 font-bold`}><span className="min-w-0 [overflow-wrap:anywhere]">{team} total</span><span className="tabular-nums">{total}</span></li>}
-    </ul>
+    <div className="space-y-3">
+      <div className="overflow-x-auto rounded-xl bg-white/5">
+        <table className={table} style={minWidth}>
+          {head("Team")}
+          <tbody>
+            {line("us", name.us, box.us, "font-semibold")}
+            {line("them", name.them, box.them)}
+          </tbody>
+        </table>
+      </div>
+      <div className="overflow-x-auto rounded-xl bg-white/5">
+        <table className={table} style={minWidth}>
+          {head(`${name.us} points`)}
+          <tbody>
+            {box.scorers.map((p, i) => line(String(i), p.name, p, "font-semibold"))}
+            {box.uncredited && line("uncredited", "Not credited", box.uncredited, "text-white/80")}
+            {/* A saved result can be lower than what was credited; then there's nothing to add up to. */}
+            {box.us.total >= credited && line("total", "Total", box.us, "bg-white/10 font-bold")}
+          </tbody>
+        </table>
+      </div>
+    </div>
   );
 }
 

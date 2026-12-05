@@ -17,7 +17,8 @@ import { verifyPassword } from "../lib/passwords";
  *     revoke it by clearing the column;
  *   - we replay server-side and return a scoreboard, never the raw event
  *     log, so a shared link can't be mined for a team's whole history;
- *   - player names are withheld unless the coach turned them on. These
+ *   - player names are withheld unless the coach turned them on (basketball
+ *     shows the first names of players who score, never a last name). These
  *     are children and links get forwarded.
  */
 const router: IRouter = Router();
@@ -142,14 +143,14 @@ router.get("/watch/:token", async (req, res): Promise<void> => {
       })
       .from(basketballLiveGamesTable)
       .where(and(eq(basketballLiveGamesTable.gameId, game.id), eq(basketballLiveGamesTable.userId, game.userId)));
-    // Who scored, when the scorer said: by number, or first name once the coach allowed names.
+    // Who scored, when the scorer said: first names, always; `watchShowNames` is baseball's.
     const players = live
       ? await db
           .select({ id: playersTable.id, name: playersTable.name, firstName: playersTable.firstName, lastName: playersTable.lastName, number: playersTable.number })
           .from(playersTable)
           .where(and(eq(playersTable.userId, game.userId), isNull(playersTable.deletedAt)))
       : [];
-    const playerLabel = familyLabels(players, game.showNames);
+    const playerLabel = familyLabels(players);
     res.set("Cache-Control", "no-store");
     res.json({
       teamName: settings?.teamName ?? "Our team",
