@@ -357,6 +357,21 @@ export function playerPoints(s: Pick<LiveState, "scoreLog">): Record<string, num
   return points;
 }
 
+/**
+ * Plus/minus by player so far this game: our points minus theirs while each
+ * player was on court. Worked out from the score log the same way as
+ * Statistics → Lineups (the first five on court, corrections and Undo included).
+ */
+export function playerPlusMinus(s: Pick<LiveState, "scoreLog">): Record<string, number> {
+  const pm: Record<string, number> = {};
+  for (const e of s.scoreLog ?? []) {
+    if (e.pts === 0) continue;
+    const d = e.team === "us" ? e.pts : -e.pts;
+    for (const id of e.on.slice(0, 5)) pm[id] = (pm[id] ?? 0) + d;
+  }
+  return pm;
+}
+
 export function foulsOf(s: LiveState, id: string): number {
   return s.fouls?.[id] ?? 0;
 }
