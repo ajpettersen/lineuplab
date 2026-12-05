@@ -11,6 +11,7 @@
     "test:basketball-rotation": "node ./test/basketball-rotation.test.ts",
     "test:basketball-live": "node ./test/basketball-live.test.ts",
     "test:basketball-targets": "node test/basketball-targets.test.ts",
+    "test:basketball-reset": "node test/basketball-reset.test.ts",
     "test:basketball-rebalance": "node test/basketball-rebalance.test.ts",
     "test:basketball-priority": "node test/basketball-priority.test.ts",
     "test:basketball-pairing": "node test/basketball-pairing.test.ts",
