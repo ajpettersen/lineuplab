@@ -262,9 +262,13 @@ export function PlaysViewer({
     >
       <div className="flex flex-wrap items-center justify-between gap-2 border-b px-3 py-2 md:px-5">
         <div className="flex min-w-0 max-w-full items-center gap-1 sm:gap-2">
+          {/* Always here, drawing too: the drawing is kept (see keepDrawing). */}
+          <Button variant="outline" className="h-11 shrink-0 gap-1 border-2 px-3 font-bold" onClick={onClose}>
+            <ArrowLeft className="h-4 w-4" /> Back to court
+          </Button>
           {!editing && (
             <Link href={exitHref} className="shrink-0">
-              <Button variant="ghost" className="h-11 gap-1 px-2"><ArrowLeft className="h-4 w-4" /> Exit</Button>
+              <Button variant="ghost" className="h-11 px-2 text-muted-foreground">Exit</Button>
             </Link>
           )}
           {play && !editing && (
@@ -290,7 +294,7 @@ export function PlaysViewer({
             </Button>
           )}
           {editing && (
-            <Button variant="ghost" onClick={() => { keepDrawing(); setEditing(null); }}>Back</Button>
+            <Button variant="ghost" className="gap-1" onClick={() => { keepDrawing(); setEditing(null); }}><ChevronLeft className="h-4 w-4" /> All plays</Button>
           )}
           {canEdit && !play && !editing && (
             <Button className="gap-1" onClick={() => openEditor("new")}>
