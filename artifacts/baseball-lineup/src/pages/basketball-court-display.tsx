@@ -616,6 +616,9 @@ export default function BasketballCourtDisplay({ framed = false }: { /** Already
   const [foulNote, setFoulNote] = useState<{ id: string; by: 1 | -1; at: number; cameIn: string[] } | null>(null);
   // Our basket just scored: ask who made it, for a little while. `at` and `half` make sure it's still that basket.
   const [scoreNote, setScoreNote] = useState<{ id: number; at: number; half: number; shownAt: number; picked: boolean } | null>(null);
+  // When Undo was last tapped, and a scorer last picked: a second tap that soon is the same tap (see `soon`).
+  const lastUndo = useRef(0);
+  const lastPick = useRef(0);
   // With the clock stopped nothing else redraws, so wake up to clear it.
   useEffect(() => {
     if (!scoreNote) return;
@@ -1031,8 +1034,12 @@ export default function BasketballCourtDisplay({ framed = false }: { /** Already
     setScoreNote({ id, at: after.scoreLog![id].at, half: after.scoreLog![id].half, shownAt: t, picked: false });
     setFoulNote(null);
   };
+  // A double tap is one tap: a second Undo, or a tap on Change right after a name, does nothing.
+  const soon = (ref: { current: number }) => Date.now() - ref.current < 700;
   const credit = (playerId: string | null) => {
-    if (!scoreNote) return;
+    // A double tap on a name would land its second tap on Change, which takes the credit back.
+    if (!scoreNote || (playerId === null && soon(lastPick))) return;
+    if (playerId) lastPick.current = Date.now();
     const s = stateRef.current ?? view;
     const same = s.scoreLog?.[scoreNote.id];
     if (!same || same.at !== scoreNote.at || same.half !== scoreNote.half) return setScoreNote(null); // another coach changed it
@@ -1052,7 +1059,8 @@ export default function BasketballCourtDisplay({ framed = false }: { /** Already
           className={`${button} flex-1 pad:w-80 pad:flex-none`}
           disabled={!last}
           onClick={() => {
-            if (!last) return;
+            if (!last || soon(lastUndo)) return;
+            lastUndo.current = Date.now();
             setState(undoLastBasket(state ?? view, last));
             setScoreNote(null);
           }}
