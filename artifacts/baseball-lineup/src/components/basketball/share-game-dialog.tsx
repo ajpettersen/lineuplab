@@ -1,5 +1,6 @@
 import { useState } from "react";
 import { Copy, Loader2, Share2 } from "lucide-react";
+import { useListPlayers } from "@workspace/api-client-react";
 import { Button } from "@/components/ui/button";
 import { Checkbox } from "@/components/ui/checkbox";
 import { Dialog, DialogContent, DialogDescription, DialogHeader, DialogTitle } from "@/components/ui/dialog";
@@ -20,6 +21,8 @@ export function ShareGameDialog({ gameId, title, initial, onClose, onChanged }: 
   onChanged: () => void;
 }) {
   const { toast } = useToast();
+  const { data: players = [] } = useListPlayers();
+  const noNumber = players.filter((p) => p.active && p.number == null).length;
   const [token, setToken] = useState(initial.token);
   const [hasCode, setHasCode] = useState(initial.hasCode);
   const [showNames, setShowNames] = useState(initial.showNames);
@@ -78,7 +81,8 @@ export function ShareGameDialog({ gameId, title, initial, onClose, onChanged }: 
       <Checkbox checked={showNames} disabled={busy} onCheckedChange={(v) => (token ? void save({ enabled: true, showNames: v === true }, v === true ? "Names are showing" : "Names are hidden") : setShowNames(v === true))} />
       <span>
         <span className="block text-sm font-medium">Show player names</span>
-        <span className="block text-sm text-muted-foreground">Anyone with the link sees their full names. When off, the page shows jersey numbers.</span>
+        <span className="block text-sm text-muted-foreground">First names only, with a last initial if two players share a name. When off, the page shows jersey numbers.</span>
+        {!showNames && noNumber > 0 && <span className="mt-1 block text-sm font-medium">{noNumber === 1 ? "1 player has no jersey number and" : `${noNumber} players have no jersey number and`} will show as "A player".</span>}
       </span>
     </label>
   );

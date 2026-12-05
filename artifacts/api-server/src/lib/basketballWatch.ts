@@ -78,6 +78,49 @@ function bonusFrom(otherTeamsFouls: number, periods: number): string | null {
   return otherTeamsFouls >= 10 ? "Double bonus" : otherTeamsFouls >= 7 ? "Bonus" : null;
 }
 
+interface FamilyPlayer {
+  id: number;
+  name: string;
+  firstName: string;
+  lastName: string;
+  number: number | null;
+}
+
+/**
+ * How families see each player: by jersey number, or with names on by first
+ * name, plus a last initial when two share one. A last name never goes out.
+ */
+export function familyLabels(players: FamilyPlayer[], showNames: boolean): (id: string) => string {
+  const people = players.map((p) => {
+    let first = p.firstName.trim();
+    let last = p.lastName.trim();
+    // Older or quickly typed names are all in one field ("Luke Smith", "Smith, Luke").
+    if (!last) {
+      const typed = first || p.name.trim();
+      const [before, after] = typed.split(",").map((x) => x.trim());
+      const words = (after ? `${after} ${before}` : before).split(/\s+/);
+      first = words[0];
+      last = words.length > 1 ? words[words.length - 1] : "";
+    }
+    const number = p.number != null ? `#${p.number}` : "";
+    return { id: String(p.id), number, first, initial: last ? `${first} ${[...last][0].toUpperCase()}` : first };
+  });
+  const same = (a: string, b: string) => a.toLowerCase() === b.toLowerCase();
+  const labels = new Map(
+    people.map((p) => {
+      const others = people.filter((o) => o !== p);
+      let label = p.number;
+      if (showNames && p.first) {
+        label = p.first;
+        if (others.some((o) => same(o.first, p.first))) label = p.initial;
+        if (others.some((o) => same(o.initial, p.initial)) && p.number) label = `${p.initial} ${p.number}`;
+      }
+      return [p.id, label || "A player"];
+    }),
+  );
+  return (id) => labels.get(id) ?? "A player";
+}
+
 export function basketballScoreboard(
   game: { status: string; us: number | null; them: number | null },
   raw: ({ updatedAt: Date } & Record<string, unknown>) | null,

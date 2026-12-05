@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import { basketsFrom } from "@workspace/scoring/basketball";
-import { basketballScoreboard } from "../src/lib/basketballWatch";
+import { basketballScoreboard, familyLabels } from "../src/lib/basketballWatch";
 
 const now = new Date("2026-12-05T15:30:00Z");
 const game = { status: "upcoming", us: null, them: null };
@@ -60,6 +60,17 @@ const shown = basketballScoreboard(game, live(credited), now, (id) => `#${id}`);
 assert.deepEqual(shown.scorers, [{ name: "#7", points: 4 }, { name: "#8", points: 3 }]);
 assert.deepEqual(shown.recent.map((r) => [r.by, r.points]), [["#7", 2], [null, 2], ["#8", 3], ["#7", 2]]);
 assert.deepEqual(basketballScoreboard(done, live(credited), now, (id) => `#${id}`).scorers, shown.scorers, "kept after the final");
+// What families call each player: never a last name.
+const kid = (id: number, firstName: string, lastName: string, number: number | null = null, name = `${firstName} ${lastName}`.trim()) => ({ id, name, firstName, lastName, number });
+const team = [
+  kid(1, "Luke", "Petersen"), kid(2, "luke", "Adams", 4), kid(3, "Mary Jane", "Olson", 5), kid(4, "Sam", "Berg", 6), kid(5, "Sam", "Boyd", 7),
+  kid(6, "", "", null, "Henry Quist"), kid(7, "", "", 9, "Quist, Walter"), kid(8, "Vinny Zeller", ""), kid(9, "", "Ivers", 10, "Ivers"),
+];
+const labels = (on: boolean, roster = team) => roster.map((p) => familyLabels(roster, on)(String(p.id)));
+assert.deepEqual(labels(true), ["Luke P", "luke A", "Mary Jane", "Sam B #6", "Sam B #7", "Henry", "Walter", "Vinny", "#10"]);
+assert.deepEqual(labels(false), ["A player", "#4", "#5", "#6", "#7", "A player", "#9", "A player", "#10"]);
+assert.deepEqual(labels(true, [kid(1, "Luke", "Petersen")]), ["Luke"]);
+assert.equal(familyLabels(team, true)("99"), "A player");
 // A basket taken back with Undo stays in the log worth 0: gone from the page, and the rest keep their ids.
 const undone = basketballScoreboard(game, live({ scoreLog: [credited.scoreLog[0], { ...tap("us", 0, 1, 90) }, ...credited.scoreLog.slice(2)] }), now, (id) => `#${id}`);
 assert.deepEqual([undone.scorers, undone.recent.map((r) => r.id)], [[{ name: "#7", points: 4 }], [3, 2, 0]]);
