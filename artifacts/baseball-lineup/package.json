@@ -23,6 +23,7 @@
     "test:basketball-fives": "node test/basketball-fives.test.ts",
     "test:basketball-points": "node test/basketball-points.test.ts",
     "test:basketball-undo-basket": "node test/basketball-undo-basket.test.ts",
+    "test:basketball-announcer": "node test/basketball-announcer.test.ts",
     "test:short-names": "node test/short-names.test.ts",
     "test:basketball-sub-board": "node test/basketball-sub-board.test.ts",
     "test:basketball-manual-sub": "node test/basketball-manual-sub.test.ts",
