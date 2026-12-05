@@ -98,10 +98,16 @@ export function useLiveSync({
     (state: LiveState, change: string, opts: { takeClock?: boolean } = {}) => {
       if (!canWrite) return; // view-only coaches follow along but don't change the game
       pending.current = { state, change, takeClock: opts.takeClock || pending.current?.takeClock };
+      // The server always says yes, so don't wait for it: with no signal the
+      // clock just started here would be locked until there was some.
+      if (opts.takeClock) {
+        setClockDevice(me);
+        setClockName(myName);
+      }
       try { localStorage.setItem(pendingKey(gameId), "1"); } catch { /* storage unavailable */ }
       void flush();
     },
-    [flush, gameId, canWrite],
+    [flush, gameId, canWrite, me, myName],
   );
 
   // Poll for the other device's changes.
