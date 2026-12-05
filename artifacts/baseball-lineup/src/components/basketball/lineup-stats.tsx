@@ -22,14 +22,16 @@ const COLS: { key: SortKey; label: string }[] = [
   { key: "pointsAgainst", label: "PA" },
   { key: "games", label: "Games" },
 ];
-type PlayerKey = "plusMinus" | "pointsFor" | "pointsAgainst" | "seconds" | "points" | "games";
+type PlayerKey = "plusMinus" | "pointsFor" | "pointsAgainst" | "seconds" | "points" | "ppg" | "pointsGames" | "games";
 const PLAYER_COLS: { key: PlayerKey; label: string; title: string }[] = [
   { key: "plusMinus", label: "+/-", title: "Our points minus theirs while on the floor" },
   { key: "pointsFor", label: "PF", title: "Our points while on the floor" },
   { key: "pointsAgainst", label: "PA", title: "Their points while on the floor" },
   { key: "seconds", label: "Minutes", title: "Minutes on the floor" },
-  { key: "points", label: "Pts", title: "Points scored (when the scorer said who)" },
   { key: "games", label: "Games", title: "Games played" },
+  { key: "points", label: "Pts", title: "Points scored (when the scorer said who)" },
+  { key: "pointsGames", label: "Pts GP", title: "Games played where you said who scored" },
+  { key: "ppg", label: "PPG", title: "Points per game, over the games where you said who scored" },
 ];
 const signed = (n: number) => (n > 0 ? `+${n}` : String(n));
 const tone = (n: number) => (n > 0 ? "text-green-700 dark:text-green-400" : n < 0 ? "text-red-700 dark:text-red-400" : "");
@@ -73,9 +75,11 @@ export function LineupStats() {
     .sort((a, b) => (sort.desc ? -1 : 1) * ((a[sort.key] as number) - (b[sort.key] as number)) || b.seconds - a.seconds);
   const [playerSort, setPlayerSort] = useState<{ key: PlayerKey; desc: boolean }>({ key: "plusMinus", desc: true });
   const fullName = (id: string) => data?.players.find((x) => x.id === id)?.name ?? "?";
+  const ppg = (p: PlayerPlusMinus) => (p.pointsGames ? p.points / p.pointsGames : -1);
+  const val = (p: PlayerPlusMinus, k: PlayerKey) => (k === "ppg" ? ppg(p) : p[k]);
   const players = [...stats.players]
     .filter((p) => p.seconds > 0 || p.pointsFor + p.pointsAgainst > 0 || p.points > 0)
-    .sort((a, b) => (playerSort.desc ? -1 : 1) * (a[playerSort.key] - b[playerSort.key]) || b.seconds - a.seconds || fullName(a.id).localeCompare(fullName(b.id)));
+    .sort((a, b) => (playerSort.desc ? -1 : 1) * (val(a, playerSort.key) - val(b, playerSort.key)) || b.seconds - a.seconds || fullName(a.id).localeCompare(fullName(b.id)));
 
   return (
     <Card>
@@ -121,7 +125,7 @@ export function LineupStats() {
             <section aria-label="Players">
               <h3 className="mb-1 text-xs font-semibold uppercase tracking-wider text-muted-foreground">Players</h3>
               <div className="overflow-x-auto">
-                <table className="w-full min-w-[30rem] text-sm">
+                <table className="w-full min-w-[36rem] text-sm">
                   <thead>
                     <tr className="border-b text-xs uppercase tracking-wider text-muted-foreground">
                       {/* The name stays put when a phone scrolls the numbers sideways. */}
@@ -139,14 +143,16 @@ export function LineupStats() {
                         <td className="px-2 py-1.5 text-right tabular-nums">{p.pointsFor}</td>
                         <td className="px-2 py-1.5 text-right tabular-nums">{p.pointsAgainst}</td>
                         <td className="px-2 py-1.5 text-right font-mono tabular-nums">{fmtMinutes(p.seconds)}</td>
-                        <td className="px-2 py-1.5 text-right tabular-nums">{p.points}</td>
                         <td className="px-2 py-1.5 text-right tabular-nums">{p.games}</td>
+                        <td className="px-2 py-1.5 text-right tabular-nums">{p.points}</td>
+                        <td className="px-2 py-1.5 text-right tabular-nums">{p.pointsGames}</td>
+                        <td className="px-2 py-1.5 text-right font-semibold tabular-nums">{p.pointsGames ? (p.points / p.pointsGames).toFixed(1) : "–"}</td>
                       </tr>
                     ))}
                   </tbody>
                 </table>
               </div>
-              <p className="mt-1 text-xs text-muted-foreground">Pts counts only baskets where the scorer said who scored.</p>
+              <p className="mt-1 text-xs text-muted-foreground">Pts counts only baskets where you said who scored. PPG divides by Pts GP: the games they played where you did that.</p>
             </section>
             <section aria-label="Fives" className="overflow-x-auto">
               <h3 className="mb-1 text-xs font-semibold uppercase tracking-wider text-muted-foreground">Fives</h3>

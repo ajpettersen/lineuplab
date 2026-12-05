@@ -52,17 +52,23 @@ export interface PlayerPlusMinus {
   games: number;
   /** Points they scored (baskets credited to them, minus-button corrections taken off). */
   points: number;
+  /**
+   * Games they played in where points were kept (at least one of our baskets
+   * credited to someone): what points per game divides by.
+   */
+  pointsGames: number;
 }
 
 const keyOf = (ids: string[]) => [...ids].sort().join(",");
 
 export function lineupStats(games: GameLog[]): { fives: FiveLine[]; players: PlayerPlusMinus[] } {
   const fives = new Map<string, FiveLine & { gameIds: Set<number> }>();
-  const players = new Map<string, PlayerPlusMinus & { gameIds: Set<number> }>();
+  const players = new Map<string, Omit<PlayerPlusMinus, "games" | "pointsGames"> & { gameIds: Set<number> }>();
+  const keptGames = new Set<number>();
   const player = (id: string) => {
     let p = players.get(id);
     if (!p) {
-      p = { id, plusMinus: 0, pointsFor: 0, pointsAgainst: 0, seconds: 0, games: 0, points: 0, gameIds: new Set() };
+      p = { id, plusMinus: 0, pointsFor: 0, pointsAgainst: 0, seconds: 0, points: 0, gameIds: new Set() };
       players.set(id, p);
     }
     return p;
@@ -91,7 +97,11 @@ export function lineupStats(games: GameLog[]): { fives: FiveLine[]; players: Pla
       five(l.on, game.gameId).seconds += sec;
     });
     const scores = game.events.filter((e): e is LogScore => e.kind !== "lineup");
-    for (const b of basketsFrom(scores.map((e) => ({ ...e, half: e.half ?? 1 })))) if (b.by) player(b.by).points += b.pts;
+    for (const b of basketsFrom(scores.map((e) => ({ ...e, half: e.half ?? 1 })))) {
+      if (!b.by) continue;
+      player(b.by).points += b.pts;
+      keptGames.add(game.gameId);
+    }
     for (const e of game.events) {
       if (e.kind === "lineup" || e.pts === 0) continue; // 0: a basket taken back
       const forUs = e.team === "us" ? e.pts : 0;
@@ -112,6 +122,10 @@ export function lineupStats(games: GameLog[]): { fives: FiveLine[]; players: Pla
   }
   return {
     fives: [...fives.values()].map(({ gameIds, ...line }) => ({ ...line, games: gameIds.size, plusMinus: line.pointsFor - line.pointsAgainst })),
-    players: [...players.values()].map(({ gameIds, ...p }) => ({ ...p, games: gameIds.size })),
+    players: [...players.values()].map(({ gameIds, ...p }) => ({
+      ...p,
+      games: gameIds.size,
+      pointsGames: [...gameIds].filter((id) => keptGames.has(id)).length,
+    })),
   };
 }

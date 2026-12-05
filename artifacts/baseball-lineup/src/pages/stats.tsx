@@ -574,8 +574,8 @@ export default function Stats() {
       <div className="flex flex-col gap-6">
         <div>
           <div className="eyebrow text-primary/70">Season Analytics</div>
-          <h1 className="page-title text-foreground mt-1">Rotation Report</h1>
-          <p className="text-muted-foreground mt-2 text-sm">Starts and playing time across the season</p>
+          <h1 className="page-title text-foreground mt-1">Season Stats</h1>
+          <p className="text-muted-foreground mt-2 text-sm">Playing time, points and plus/minus across the season</p>
         </div>
         <SeasonCourtTime />
         {/* Coaches only: never on view-only (parent) or upload-only accounts. */}

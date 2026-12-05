@@ -35,6 +35,7 @@ const B = ["a", "b", "c", "d", "f"];
   assert.deepEqual([by.get("e")!.seconds, by.get("e")!.games], [480, 2]);
   assert.deepEqual([by.get("f")!.seconds, by.get("f")!.games], [720, 2]);
   assert.equal(by.get("a")!.points, 0, "nobody credited");
+  assert.equal(by.get("a")!.pointsGames, 0, "points weren't kept in either game");
 }
 
 // Points scored come from who was credited, with the minus button and Undo taken off.
@@ -63,6 +64,13 @@ const B = ["a", "b", "c", "d", "f"];
   assert.equal(players.filter((p) => p.games !== 1).length, 0);
   // One game picked: another game's players don't show up.
   assert.equal(lineupStats([]).players.length, 0);
+  // Points per game only counts games where points were kept, and only for who played.
+  const uncredited: GameLog = { gameId: 8, gameSec: 300, events: [{ kind: "lineup", at: 0, on: A }, { team: "us", pts: 2, at: 10, on: A }] };
+  const undone: GameLog = { gameId: 9, gameSec: 300, events: [{ kind: "lineup", at: 0, on: A }, { team: "us", pts: 0, at: 10, on: A, by: "a" }] };
+  const three = new Map(lineupStats([game, uncredited, undone]).players.map((p) => [p.id, p]));
+  assert.deepEqual([three.get("a")!.points, three.get("a")!.games, three.get("a")!.pointsGames], [2, 3, 1], "a basket taken back with Undo doesn't make points kept");
+  assert.deepEqual([three.get("f")!.games, three.get("f")!.pointsGames], [1, 1]);
+  assert.equal(three.get("c")!.pointsGames, 1, "played in the kept game with no points of their own: still a game");
 }
 
 // The live engine logs the five as it changes, and points with who was on.
