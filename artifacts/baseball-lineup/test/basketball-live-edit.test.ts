@@ -148,3 +148,16 @@ server.fail = true;
 assert.deepEqual(await edit(started, at(10), (s) => s), { result: "nothing" });
 
 console.log("basketball-live-edit: ok");
+
+// Tap-to-swap on the plan: inside a five they trade spots; with the bench, the bench player plays that shift.
+{
+  const { swapInPlan } = await import("../src/lib/basketball-live-edit.ts");
+  const plan = [["1", "2", "3", "4", "5"], ["6", "7", "3", "4", "5"]];
+  assert.deepEqual(swapInPlan(plan, 0, "1", "3"), [["3", "2", "1", "4", "5"], plan[1]]);
+  assert.deepEqual(swapInPlan(plan, 0, "9", "2"), [["1", "9", "3", "4", "5"], plan[1]], "bench player in at that spot");
+  assert.deepEqual(swapInPlan(plan, 1, "6", "1"), [plan[0], ["1", "7", "3", "4", "5"]], "only that sub time changes");
+  assert.equal(swapInPlan(plan, 0, "8", "9"), plan, "two bench players: nothing");
+  assert.equal(swapInPlan(plan, 0, "1", "1"), plan);
+  assert.equal(swapInPlan(plan, 5, "1", "2"), plan);
+  console.log("basketball-live-edit swap: ok");
+}

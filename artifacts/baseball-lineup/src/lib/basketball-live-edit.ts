@@ -76,3 +76,19 @@ export async function editLiveGame({ gameId, seenKey, change, describe, name, no
     return { result: "nothing" };
   }
 }
+
+/**
+ * Tap-to-swap at one sub time still to come: two players in that five trade
+ * spots; one in it and one on the bench trade places (the bench player plays
+ * that shift instead). Two bench players: nothing changes.
+ */
+export function swapInPlan(shifts: string[][], row: number, a: string, b: string): string[][] {
+  const five = shifts[row];
+  if (!five || a === b) return shifts;
+  const [i, j] = [five.indexOf(a), five.indexOf(b)];
+  if (i < 0 && j < 0) return shifts;
+  const next = [...five];
+  if (i >= 0) next[i] = b;
+  if (j >= 0) next[j] = a;
+  return shifts.map((x, k) => (k === row ? next : x));
+}

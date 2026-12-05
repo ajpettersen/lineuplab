@@ -1,6 +1,6 @@
 import { useEffect, useMemo, useState } from "react";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
-import { ArrowLeftRight, ListOrdered, Loader2, Scale, Undo2 } from "lucide-react";
+import { ArrowLeftRight, ListOrdered, Loader2, Scale, Undo2, X } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
 import { Dialog, DialogContent, DialogDescription, DialogFooter, DialogHeader, DialogTitle } from "@/components/ui/dialog";
@@ -29,7 +29,7 @@ import {
   upcomingPlan,
   type LiveState,
 } from "@/lib/basketball-live";
-import { canEditSubs, editLiveGame } from "@/lib/basketball-live-edit";
+import { canEditSubs, editLiveGame, swapInPlan } from "@/lib/basketball-live-edit";
 import { fetchSharedLive, type SharedLive } from "@/lib/basketball-reset";
 import { formatClock, gameLength, periodName, periodShort, periodsOf, shiftSlots } from "@/lib/basketball-rotation";
 import { BASKETBALL_SEASON_KEY, fetchBasketballSeason, normalizeSeason } from "@/lib/basketball-season";
@@ -73,6 +73,10 @@ export function LiveSubs({ gameId, setup }: { gameId: number; setup: BasketballS
   }, [running]);
   const [open, setOpen] = useState<Open | null>(null);
   const [saving, setSaving] = useState(false);
+  // Tap-to-swap on the plan below: swaps not saved yet (and the game they were made on), and the player tapped first.
+  const [draft, setDraft] = useState<{ key: string; shifts: string[][] } | null>(null);
+  const [picked, setPicked] = useState<{ row: number; id: string; key: string } | null>(null);
+  const [gridNote, setGridNote] = useState<string | null>(null);
 
   const view = useMemo(() => (canEditSubs(live) ? settle(live.state, Date.now()) : null), [live, now]); // eslint-disable-line react-hooks/exhaustive-deps
   const nameMap = useMemo(() => shortNames(view?.players ?? []), [view?.players]);
@@ -83,6 +87,15 @@ export function LiveSubs({ gameId, setup }: { gameId: number; setup: BasketballS
     if (liveKeyNow === null) setOpen(null);
     else if (liveKeyNow !== open.key) setOpen({ ...open, key: liveKeyNow, notice: MOVED });
   }, [liveKeyNow, open, saving]);
+  // Same for swaps not saved yet: they were made on a game that has moved on.
+  useEffect(() => {
+    if (saving) return;
+    if (picked && liveKeyNow !== (draft?.key ?? picked.key)) setPicked(null);
+    if (draft && liveKeyNow !== draft.key) {
+      setDraft(null);
+      setGridNote("The game changed on another device, so your swaps weren't saved. This is the plan from where the game is now.");
+    }
+  }, [liveKeyNow, draft, picked, saving]);
   if (!view) return null;
   const nameOf = (id: string) => nameMap.get(id) ?? id;
 
@@ -103,6 +116,63 @@ export function LiveSubs({ gameId, setup }: { gameId: number; setup: BasketballS
   const pairs = nextSubPairs(view);
   const toNext = secondsToNextSub(view);
   const flexNext = flexIsNext(view);
+  // The rest of the game, with any swaps not saved yet.
+  const base = canPlan ? upcomingPlan(view) : { shifts: [], firstShift: 0 };
+  const shown = draft?.shifts ?? base.shifts;
+  const planSlots = shiftSlots(view.settings).filter((x, i) => i >= base.firstShift && !x.flex);
+  const at = (k: number) => (planSlots[k] ? `${periodShort(planSlots[k].period, periods)} ${fmt((view.settings.halfMinutes - planSlots[k].startMin) * 60)}` : "");
+  const tapPill = (row: number, id: string) => {
+    setGridNote(null);
+    if (!picked || picked.row !== row) return setPicked({ row, id, key: rotationKey(view) });
+    if (picked.id === id) return setPicked(null);
+    const next = swapInPlan(shown, row, picked.id, id);
+    setPicked(null);
+    if (next === shown) return;
+    if (JSON.stringify(next) === JSON.stringify(base.shifts)) return setDraft(null);
+    setDraft({ key: draft?.key ?? picked.key, shifts: next });
+  };
+  const saveSwaps = async () => {
+    if (!draft) return;
+    setSaving(true);
+    const plan = { shifts: draft.shifts, firstShift: base.firstShift };
+    try {
+      const r = await editLiveGame({ gameId, seenKey: draft.key, change: (s, t) => applyRebalance(s, t, plan), describe: "changed the planned subs", name: team?.currentUser?.displayName ?? null });
+      if (r.result === "done") {
+        qc.setQueryData(liveKey, r.live);
+        setDraft(null);
+        toast({ title: "Saved", description: "Court Display shows it within a second. Undo puts the old plan back." });
+      } else if (r.result === "nothing") {
+        toast({ title: "Nothing changed", description: "Couldn't reach the server. Try again.", variant: "destructive" });
+      } else {
+        setDraft(null);
+        setGridNote(r.result === "none" ? "The game isn't under way right now, so nothing was saved." : "The game changed on another device, so your swaps weren't saved. This is the plan from where the game is now.");
+        if (r.result === "moved") qc.setQueryData(liveKey, r.latest);
+        else void qc.invalidateQueries({ queryKey: liveKey });
+      }
+    } finally {
+      setSaving(false);
+    }
+  };
+  const projected = draft ? projectMinutes(applyRebalance(view, now, { shifts: draft.shifts, firstShift: base.firstShift })).sec : null;
+  const pill = (row: number, id: string, tone: "on" | "new" | "bench", spot?: number) => {
+    const on = picked?.row === row && picked.id === id;
+    return (
+      <button
+        key={id}
+        type="button"
+        onClick={() => tapPill(row, id)}
+        aria-pressed={on}
+        aria-label={`${at(row)}: ${nameOf(id)}${spot ? `, spot ${spot}` : ", bench"}`}
+        className={`inline-flex min-h-10 touch-manipulation select-none items-center justify-center gap-1 whitespace-nowrap rounded-full border px-3 py-1 text-sm font-semibold shadow-sm ${
+          tone === "new" ? "border-primary/50 bg-primary/10 text-primary" : tone === "bench" ? "border-dashed border-border bg-background text-muted-foreground shadow-none" : "border-border bg-muted/60 text-foreground"
+        } ${on ? "ring-2 ring-primary ring-offset-1" : ""}`}
+      >
+        {spot && <span className="text-xs font-normal opacity-60">{spot}</span>}
+        {nameOf(id)}
+      </button>
+    );
+  };
+
   const openIt = (kind: Open["kind"]) => setOpen({ kind, key: rotationKey(view), notice: null });
 
   const save = async (describe: string, change: (s: LiveState, t: number) => LiveState) => {
@@ -188,6 +258,51 @@ export function LiveSubs({ gameId, setup }: { gameId: number; setup: BasketballS
         </div>
         {live?.updatedByName && live.lastChange && (
           <p className="text-xs text-muted-foreground">Last change: {live.updatedByName} {live.lastChange}.</p>
+        )}
+        {canPlan && shown.length > 0 && (
+          <div className="space-y-2 border-t pt-3">
+            <div className="flex flex-wrap items-center justify-between gap-2">
+              <div className="text-sm font-semibold">Rest of the game</div>
+              {picked ? (
+                <span className="text-xs text-muted-foreground">
+                  Moving <span className="font-medium text-foreground">{nameOf(picked.id)}</span>: tap a player at {at(picked.row)}
+                  <button type="button" className="ml-2 inline-flex h-6 w-6 items-center justify-center align-middle text-muted-foreground hover:text-foreground" onClick={() => setPicked(null)} aria-label="Cancel swap">
+                    <X className="h-3.5 w-3.5" />
+                  </button>
+                </span>
+              ) : (
+                <span className="text-xs text-muted-foreground">Tap a player, then another at the same sub time, to swap them.</span>
+              )}
+            </div>
+            {gridNote && <p className="rounded-md border border-primary/40 bg-primary/5 px-3 py-2 text-sm font-semibold">{gridNote}</p>}
+            <div className="divide-y rounded-md border">
+              {shown.map((five, k) => {
+                const prev = k === 0 ? courtSpots(view).map((x) => x.id) : shown[k - 1];
+                const changed = draft && JSON.stringify(five) !== JSON.stringify(base.shifts[k]);
+                return (
+                  <div key={k} className={`grid gap-2 p-2 sm:grid-cols-[5rem_1fr] sm:items-center ${changed ? "bg-primary/5" : ""}`}>
+                    <div className="font-mono text-sm font-semibold tabular-nums">{at(k)}</div>
+                    <div className="space-y-1.5">
+                      <div className="flex flex-wrap gap-1.5">{five.map((id, col) => pill(k, id, !prev.includes(id) ? "new" : "on", col + 1))}</div>
+                      <div className="flex flex-wrap items-center gap-1.5">
+                        <span className="mr-1 text-xs font-semibold uppercase tracking-wider text-muted-foreground">Bench</span>
+                        {availableIds.filter((id) => !five.includes(id)).map((id) => pill(k, id, "bench"))}
+                      </div>
+                    </div>
+                  </div>
+                );
+              })}
+            </div>
+            {draft && projected && (
+              <>
+                <MinutesAtEnd players={availableIds} projected={projected} targets={targets} nameOf={nameOf} title="Minutes at the end with these swaps" />
+                <div className="flex flex-wrap gap-2">
+                  <Button disabled={saving} onClick={() => void saveSwaps()}>{saving ? <Loader2 className="mr-1 h-4 w-4 animate-spin" /> : null}Save swaps</Button>
+                  <Button variant="outline" disabled={saving} onClick={() => { setDraft(null); setPicked(null); }}>Cancel</Button>
+                </div>
+              </>
+            )}
+          </div>
         )}
       </CardContent>
 
@@ -332,27 +447,40 @@ function PlanDialog({
             </table>
           </div>
         )}
-        <div>
-          <div className="mb-1 text-xs font-semibold uppercase tracking-wider text-muted-foreground">Minutes at the end</div>
-          <div className="grid grid-cols-2 gap-x-6 gap-y-1 text-sm sm:grid-cols-3">
-            {players
-              .slice()
-              .sort((a, b) => (projected[b.id] ?? 0) - (projected[a.id] ?? 0))
-              .map((p) => (
-                <div key={p.id} className="flex justify-between gap-2">
-                  <span className="truncate">{nameOf(p.id)}</span>
-                  <span className="font-mono tabular-nums">
-                    {fmt(projected[p.id] ?? 0)} <span className="text-muted-foreground">/ {fmt(targets.get(p.id)?.targetSec ?? 0)}</span>
-                  </span>
-                </div>
-              ))}
-          </div>
-        </div>
+        <MinutesAtEnd players={players.map((p) => p.id)} projected={projected} targets={targets} nameOf={nameOf} />
         <DialogFooter className="gap-2">
           <Button variant="outline" onClick={onClose}>Cancel</Button>
           <Button disabled={!changed || saving} onClick={() => onSave(plan)}>Save these subs</Button>
         </DialogFooter>
       </DialogContent>
     </Dialog>
+  );
+}
+
+/** Each player's minutes at the end of the game against their target, most first. */
+function MinutesAtEnd({ players, projected, targets, nameOf, title = "Minutes at the end" }: {
+  players: string[];
+  projected: Record<string, number>;
+  targets: Map<string, { targetSec: number }>;
+  nameOf: (id: string) => string;
+  title?: string;
+}) {
+  return (
+    <div>
+      <div className="mb-1 text-xs font-semibold uppercase tracking-wider text-muted-foreground">{title}</div>
+      <div className="grid grid-cols-2 gap-x-6 gap-y-1 text-sm sm:grid-cols-3">
+        {players
+          .slice()
+          .sort((a, b) => (projected[b] ?? 0) - (projected[a] ?? 0))
+          .map((id) => (
+            <div key={id} className="flex justify-between gap-2">
+              <span className="truncate">{nameOf(id)}</span>
+              <span className="font-mono tabular-nums">
+                {fmt(projected[id] ?? 0)} <span className="text-muted-foreground">/ {fmt(targets.get(id)?.targetSec ?? 0)}</span>
+              </span>
+            </div>
+          ))}
+      </div>
+    </div>
   );
 }
