@@ -7,7 +7,7 @@ import { useToast } from "@/hooks/use-toast";
 import { useTeamContext } from "@/hooks/use-team-context";
 import { startState } from "@/lib/basketball-live";
 import { deviceId } from "@/lib/basketball-live-sync";
-import { fetchGameStatus, fetchSharedLive, hasPlay, inUse, playOnThisDevice, resetGame, type ResetResult, type SharedLive } from "@/lib/basketball-reset";
+import { fetchGameStatus, fetchSharedLive, hasPlay, liveQueryFn, liveQueryKey, inUse, playOnThisDevice, resetGame, type ResetResult, type SharedLive } from "@/lib/basketball-reset";
 import { BASKETBALL_SEASON_KEY } from "@/lib/basketball-season";
 import { gameRotationInput, type BasketballSetup, type GameLineup } from "@/lib/basketball-setup";
 import { useConfirm } from "@/lib/confirm";
@@ -32,8 +32,8 @@ export function ResetGame({ gameId, opponent, setup, lineup, tracked }: {
   const { toast } = useToast();
   const { data: team } = useTeamContext();
   const [busy, setBusy] = useState(false);
-  const liveKey = ["basketball-live", gameId];
-  const { data: live } = useQuery({ queryKey: liveKey, queryFn: () => fetchSharedLive(gameId), refetchOnMount: "always" });
+  const liveKey = liveQueryKey(gameId);
+  const { data: live } = useQuery({ queryKey: liveKey, queryFn: liveQueryFn(qc, gameId), refetchOnMount: "always" });
   if (!busy && !tracked && !hasPlay(live?.state) && !playOnThisDevice(gameId)) return null;
 
   const refresh = () =>

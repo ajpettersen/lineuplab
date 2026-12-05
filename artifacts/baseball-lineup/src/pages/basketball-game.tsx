@@ -49,6 +49,10 @@ import { QuickScoreDialog } from "@/components/quick-score-dialog";
 import { SeasonPriorityButton, SeasonPriorityNotes, useSeasonPriority } from "@/components/basketball/season-priority";
 import { FlexFiveDialog, FlexLengthField, type FlexChoice } from "@/components/basketball/flex-controls";
 import { ResetGame } from "@/components/basketball/reset-game";
+import { LiveSubs } from "@/components/basketball/live-subs";
+import { DeleteGameButton } from "@/components/delete-game-button";
+import { hasPlay, liveQueryFn, liveQueryKey } from "@/lib/basketball-reset";
+import { BASKETBALL_SEASON_KEY } from "@/lib/basketball-season";
 import { ShareGameDialog } from "@/components/basketball/share-game-dialog";
 import { FixOrderForRules } from "@/components/basketball/fix-order-button";
 import { fivesFromOrder, fivesOrder, fivesToShifts, flipFives, homeSpots, moveToSpot, settleFives, type Fives } from "@/lib/basketball-fives";
@@ -445,6 +449,8 @@ export default function BasketballGame() {
     queryFn: () => fetchGameLineup(id),
     select: normalizeLineup,
   });
+  // The shared live game (the same copy Reset and Subs during the game use), to say in the delete confirm if it's being played.
+  const { data: live } = useQuery({ queryKey: liveQueryKey(id), enabled: !!id && canEdit, queryFn: liveQueryFn(qc, id) });
   const { data: stats } = useQuery({
     queryKey: ["basketball-game-stats", id],
     enabled: !!id,
@@ -698,6 +704,8 @@ export default function BasketballGame() {
           </AlertDescription>
         </Alert>
       )}
+
+      {canEdit && setup && game.status !== "completed" && <LiveSubs gameId={id} setup={setup} />}
 
       <Tabs defaultValue="rotation">
         <TabsList className="grid w-full grid-cols-3">
@@ -965,6 +973,14 @@ export default function BasketballGame() {
 
       {canEdit && setup && lineup !== undefined && game.status !== "completed" && (
         <ResetGame gameId={id} opponent={game.opponent} setup={setup} lineup={lineup} tracked={!!stats?.tracked} />
+      )}
+
+      {canEdit && (
+        <DeleteGameButton
+          game={game}
+          inProgress={game.status !== "completed" && hasPlay(live?.state) && live?.state.phase !== "final"}
+          alsoRefresh={[BASKETBALL_SEASON_KEY, ["basketball-lineups"], ["basketball-game-stats", id]]}
+        />
       )}
 
       {lineupOpen && setup && (

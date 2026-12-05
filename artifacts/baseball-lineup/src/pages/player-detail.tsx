@@ -55,7 +55,7 @@ const POSITION_LABELS: Record<string, string> = {
 };
 
 /**
- * Basketball: the same numbers as the Rotation Report (/stats), from the
+ * Basketball: the same numbers as Season Stats (/stats), from the
  * season playing-time data, in minutes.
  */
 function BasketballRotationReport({ playerId }: { playerId: number }) {
@@ -64,7 +64,7 @@ function BasketballRotationReport({ playerId }: { playerId: number }) {
   return (
     <Card>
       <CardHeader>
-        <CardTitle className="text-base">Rotation Report</CardTitle>
+        <CardTitle className="text-base">Season Stats</CardTitle>
       </CardHeader>
       <CardContent className="flex flex-col gap-3">
         {isLoading ? (

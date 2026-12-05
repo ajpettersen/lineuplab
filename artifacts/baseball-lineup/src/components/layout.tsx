@@ -411,7 +411,8 @@ export function Layout({ children }: { children: React.ReactNode }) {
       label: "Statistics",
       icon: BarChart2,
       children: [
-        { href: "/stats", label: "Rotation Report", icon: BarChart2 },
+        // Basketball has no box-score Season Stats page, so its report takes the name.
+        { href: "/stats", label: sportProfile.id === "basketball" ? "Season Stats" : "Rotation Report", icon: BarChart2 },
         // Season Stats surfaces batting/pitching box-score totals —
         // baseball-only for now.
         ...(sportProfile.features.boxScoreImport

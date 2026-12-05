@@ -96,7 +96,7 @@ const BASKETBALL_STEPS: TourStep[] = [
   {
     image: null,
     title: "Track starts & minutes",
-    body: "The Rotation Report shows each player's games, starts and minutes across the season.",
+    body: "Season Stats shows each player's games, starts, minutes, points and plus/minus across the season.",
     icon: BarChart3,
   },
 ];
