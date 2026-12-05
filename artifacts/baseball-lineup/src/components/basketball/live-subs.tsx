@@ -29,7 +29,7 @@ import {
   upcomingPlan,
   type LiveState,
 } from "@/lib/basketball-live";
-import { canEditSubs, editLiveGame, swapInPlan } from "@/lib/basketball-live-edit";
+import { canEditSubs, editLiveGame, suggestRebalance, swapInPlan, type EditResult } from "@/lib/basketball-live-edit";
 import { fetchSharedLive, type SharedLive } from "@/lib/basketball-reset";
 import { formatClock, gameLength, periodName, periodShort, periodsOf, shiftSlots } from "@/lib/basketball-rotation";
 import { BASKETBALL_SEASON_KEY, fetchBasketballSeason, normalizeSeason } from "@/lib/basketball-season";
@@ -77,6 +77,8 @@ export function LiveSubs({ gameId, setup }: { gameId: number; setup: BasketballS
   const [draft, setDraft] = useState<{ key: string; shifts: string[][] } | null>(null);
   const [picked, setPicked] = useState<{ row: number; id: string; key: string } | null>(null);
   const [gridNote, setGridNote] = useState<string | null>(null);
+  // Rebalance suggested after a change here left minutes uneven: for that game only, until dismissed.
+  const [suggestFor, setSuggestFor] = useState<string | null>(null);
 
   const view = useMemo(() => (canEditSubs(live) ? settle(live.state, Date.now()) : null), [live, now]); // eslint-disable-line react-hooks/exhaustive-deps
   const nameMap = useMemo(() => shortNames(view?.players ?? []), [view?.players]);
@@ -139,6 +141,7 @@ export function LiveSubs({ gameId, setup }: { gameId: number; setup: BasketballS
       const r = await editLiveGame({ gameId, seenKey: draft.key, change: (s, t) => applyRebalance(s, t, plan), describe: "changed the planned subs", name: team?.currentUser?.displayName ?? null });
       if (r.result === "done") {
         qc.setQueryData(liveKey, r.live);
+        checkEven(r);
         setDraft(null);
         toast({ title: "Saved", description: "Court Display shows it within a second. Undo puts the old plan back." });
       } else if (r.result === "nothing") {
@@ -173,6 +176,14 @@ export function LiveSubs({ gameId, setup }: { gameId: number; setup: BasketballS
     );
   };
 
+  // After a change saved here: suggest Rebalance if it left the rest of the game uneven (lib/basketball-live-edit.ts).
+  const checkEven = (r: Extract<EditResult, { result: "done" }>) => {
+    const t = Date.now();
+    const after = settle(r.live.state, t);
+    setSuggestFor(suggestRebalance(r.before, r.live.state, t, targets, rebalanceRules(setup.rules)) ? rotationKey(after) : null);
+  };
+  const suggesting = canPlan && suggestFor !== null && suggestFor === rotationKey(view) && !open;
+
   const openIt = (kind: Open["kind"]) => setOpen({ kind, key: rotationKey(view), notice: null });
 
   const save = async (describe: string, change: (s: LiveState, t: number) => LiveState) => {
@@ -182,6 +193,7 @@ export function LiveSubs({ gameId, setup }: { gameId: number; setup: BasketballS
       const r = await editLiveGame({ gameId, seenKey: open.key, change, describe, name: team?.currentUser?.displayName ?? null });
       if (r.result === "done") {
         qc.setQueryData(liveKey, r.live);
+        if (open.kind !== "rebalance") checkEven(r);
         setOpen(null);
         toast({ title: "Saved", description: "Court Display shows it within a second." });
       } else if (r.result === "moved") {
@@ -256,6 +268,15 @@ export function LiveSubs({ gameId, setup }: { gameId: number; setup: BasketballS
             {saving ? <Loader2 className="h-4 w-4 animate-spin" /> : <Undo2 className="h-4 w-4" />} Undo
           </Button>
         </div>
+        {suggesting && (
+          <div className="flex flex-wrap items-center justify-between gap-x-3 gap-y-2 rounded-md border border-amber-300 bg-amber-50 px-3 py-2 text-amber-950 dark:border-amber-800 dark:bg-amber-950/40 dark:text-amber-100">
+            <span className="text-sm font-semibold">That change leaves minutes uneven for the rest of the game.</span>
+            <span className="flex gap-2">
+              <Button size="sm" onClick={() => { setSuggestFor(null); openIt("rebalance"); }}>Rebalance rest of game</Button>
+              <Button size="sm" variant="ghost" onClick={() => setSuggestFor(null)}>Keep it</Button>
+            </span>
+          </div>
+        )}
         {live?.updatedByName && live.lastChange && (
           <p className="text-xs text-muted-foreground">Last change: {live.updatedByName} {live.lastChange}.</p>
         )}

@@ -3,7 +3,7 @@
 import assert from "node:assert/strict";
 import {
   addPoints, applyRebalance, currentShift, makeSub, manualSub, onCourtIds, rotationKey, settle, setNextFive, startClock, startState,
-  undoLast, upcomingPlan, type LiveState,
+  undoLast, upcomingPlan, projectMinutes, type LiveState,
 } from "../src/lib/basketball-live.ts";
 import { canEditSubs, editLiveGame } from "../src/lib/basketball-live-edit.ts";
 import type { SharedLive } from "../src/lib/basketball-reset.ts";
@@ -48,6 +48,7 @@ function display(id: string) {
 }
 const begin = (s: LiveState = started) => { Object.assign(server, { live: null, fail: false, between: null, puts: [] }); save(s, "d_ipad", "started the game", "Sam"); };
 const at = (sec: number) => T0 + sec * 1000;
+const projectMinutesOf = (s: LiveState) => projectMinutes(s).sec;
 const edit = (seen: LiveState, t: number, change: (s: LiveState, t: number) => LiveState, describe = "changed the planned subs") =>
   editLiveGame({ gameId: 7, seenKey: rotationKey(settle(seen, t)), change, describe, name: "AJ", now: () => t });
 
@@ -160,4 +161,31 @@ console.log("basketball-live-edit: ok");
   assert.equal(swapInPlan(plan, 0, "1", "1"), plan);
   assert.equal(swapInPlan(plan, 5, "1", "2"), plan);
   console.log("basketball-live-edit swap: ok");
+}
+
+// Suggest Rebalance after a change only when it made the rest of the game uneven and Rebalance would fix it.
+{
+  const { suggestRebalance, swapInPlan } = await import("../src/lib/basketball-live-edit.ts");
+  const { DEFAULT_REBALANCE_RULES: rules } = await import("../src/lib/basketball-rebalance.ts");
+  const { minuteTargets } = await import("../src/lib/basketball-targets.ts");
+  const ids = players.map((p) => p.id);
+  const targets = minuteTargets(ids, 40 * 60);
+  const t = at(60);
+  const s = settle(started, t);
+  const plan = upcomingPlan(s);
+  const same = applyRebalance(s, t, plan);
+  assert.equal(suggestRebalance(s, same, t, targets, rules), false, "no change in minutes: nothing to suggest, even if the rotation was already uneven");
+  const worst = (x: LiveState) => Math.max(...ids.map((id) => Math.abs((projectMinutesOf(x)[id] ?? 0) - targets.get(id)!.targetSec)));
+  // One swap at one sub time: only suggested if it makes the worst player more than a minute further off.
+  const bench = ids.find((id) => !plan.shifts[0].includes(id))!;
+  const small = applyRebalance(s, t, { shifts: swapInPlan(plan.shifts, 0, plan.shifts[0][0], bench), firstShift: plan.firstShift });
+  if (worst(small) <= worst(s) + 60) assert.equal(suggestRebalance(s, small, t, targets, rules), false, "a small swap doesn't nag");
+  // The same five for the rest of the game: very uneven, and Rebalance fixes it.
+  const lopsided = applyRebalance(s, t, { shifts: plan.shifts.map(() => [...plan.shifts[0]]), firstShift: plan.firstShift });
+  assert.ok(worst(lopsided) > worst(s) + 60);
+  assert.equal(suggestRebalance(s, lopsided, t, targets, rules), true);
+  // Never after the final or before tip-off.
+  assert.equal(suggestRebalance(s, { ...lopsided, phase: "final" }, t, targets, rules), false);
+  assert.equal(suggestRebalance(fresh, fresh, t, targets, rules), false);
+  console.log("basketball-live-edit suggest: ok");
 }

@@ -7,7 +7,9 @@
 // timeouts made meanwhile are kept, since the change is made on top of them.
 // Tested in test/basketball-live-edit.test.ts.
 
-import { rotationKey, settle, trackStints, type LiveState } from "./basketball-live.ts";
+import { applyRebalance, planRebalance, projectMinutes, rotationKey, settle, trackStints, type LiveState } from "./basketball-live.ts";
+import type { RebalanceRules } from "./basketball-rebalance.ts";
+import { PACE_SLACK_SEC } from "./basketball-targets.ts";
 import { fetchSharedLive, request, type SharedLive } from "./basketball-reset.ts";
 
 /** Not a court display's id, so a court display in another tab on this device takes the change too. */
@@ -20,7 +22,7 @@ const PAGE_DEVICE = `page_${Math.random().toString(36).slice(2, 12)}`;
  * theirs was kept and nothing changed.
  */
 export type EditResult =
-  | { result: "done"; live: SharedLive }
+  | { result: "done"; live: SharedLive; /** The game the change was made on. */ before: LiveState }
   | { result: "moved"; latest: SharedLive }
   | { result: "none" | "nothing" | "raced" };
 
@@ -50,7 +52,7 @@ export async function editLiveGame({ gameId, seenKey, change, describe, name, no
   const t = now();
   if (rotationKey(settle(latest.state, t)) !== seenKey) return { result: "moved", latest };
   const next = trackStints(change(latest.state, t));
-  if (next === latest.state) return { result: "done", live: latest };
+  if (next === latest.state) return { result: "done", live: latest, before: latest.state };
   try {
     const saved = await request<{ live: SharedLive; replaced: SharedLive | null }>(`/basketball-games/${gameId}/live`, "PUT", {
       baseVersion: latest.version,
@@ -71,7 +73,7 @@ export async function editLiveGame({ gameId, seenKey, change, describe, name, no
       });
       return { result: "raced" };
     }
-    return { result: "done", live: saved.live };
+    return { result: "done", live: saved.live, before: latest.state };
   } catch {
     return { result: "nothing" };
   }
@@ -91,4 +93,24 @@ export function swapInPlan(shifts: string[][], row: number, a: string, b: string
   if (i >= 0) next[i] = b;
   if (j >= 0) next[j] = a;
   return shifts.map((x, k) => (k === row ? next : x));
+}
+
+/**
+ * After a sub change: did it leave the rest of the game uneven enough to
+ * suggest Rebalance? Yes when, as planned now, the player furthest from their
+ * target ends more than the pace slack (a minute) further off than before the
+ * change, and Rebalance would bring them closer by more than that too. Small
+ * swaps that keep minutes about the same don't count, and neither does a
+ * rotation that was already uneven before.
+ */
+export function suggestRebalance(before: LiveState, after: LiveState, now: number, targets: Map<string, { targetSec: number }>, rules: RebalanceRules): boolean {
+  const x = settle(after, now);
+  if (x.phase === "final" || x.phase === "pregame") return false;
+  const ids = x.players.filter((p) => !x.outIds.includes(p.id)).map((p) => p.id);
+  const worst = (sec: Record<string, number>) => Math.max(0, ...ids.map((id) => Math.abs((sec[id] ?? 0) - (targets.get(id)?.targetSec ?? 0))));
+  const asPlanned = worst(projectMinutes(x).sec);
+  if (asPlanned <= worst(projectMinutes(settle(before, now)).sec) + PACE_SLACK_SEC) return false;
+  const plan = planRebalance(x, targets, rules);
+  if (plan.shifts.length === 0) return false;
+  return worst(projectMinutes(applyRebalance(x, now, plan)).sec) + PACE_SLACK_SEC < asPlanned;
 }
