@@ -80,12 +80,7 @@ export function BasketballWatch({ snapshot: s, receivedAt, overlay }: { snapshot
             {clock(left)}
           </p>
         )}
-        {live && !s.clock?.running && left > 0 && (s.timeout ? (
-          <div role="status" className="mt-2 flex flex-col items-center gap-1">
-            <span className="rounded-lg bg-amber-400 px-5 py-1 font-display text-3xl font-bold uppercase tracking-wider text-black">Timeout</span>
-            <span className="max-w-full truncate text-base font-semibold text-white">{name[s.timeout]}</span>
-          </div>
-        ) : <p className="text-sm text-white/70">Clock stopped</p>)}
+        {live && !s.clock?.running && left > 0 && <p className="text-sm text-white/70">{s.timeout ? `Timeout, ${name[s.timeout]}` : "Clock stopped"}</p>}
       </div>
       <div className="mt-3 grid grid-cols-2 gap-3">
         <Side name={name.us} score={s.score?.us} />
