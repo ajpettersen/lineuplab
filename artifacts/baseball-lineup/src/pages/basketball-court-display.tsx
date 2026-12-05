@@ -647,6 +647,9 @@ export default function BasketballCourtDisplay({ framed = false }: { /** Already
     window.scrollTo(0, 0);
   };
   const pad = useMedia(PAD);
+  // An iPad showing the phone layout: Safari zoomed in, or sharing the screen.
+  const [tooSmallHidden, setTooSmallHidden] = useState(false);
+  const squeezedPad = !pad && !tooSmallHidden && navigator.maxTouchPoints > 1 && Math.min(screen.width, screen.height) >= 700;
   useWakeLock();
   const [rebalanceOpen, setRebalanceOpen] = useState(false);
   // Picking who finishes the game (the flex at the end).
@@ -1478,6 +1481,12 @@ export default function BasketballCourtDisplay({ framed = false }: { /** Already
 
   return (
     <div className="flex min-h-[100dvh] flex-col bg-background pb-[calc(4rem+env(safe-area-inset-bottom))] text-foreground pad:fixed pad:inset-0 pad:min-h-0 pad:overflow-hidden pad:overscroll-none pad:pb-0">
+      {squeezedPad && (
+        <div role="status" className="flex shrink-0 items-center gap-2 bg-amber-300 px-3 text-sm font-semibold text-amber-950" style={{ paddingTop: "max(0.375rem, env(safe-area-inset-top))", paddingBottom: "0.375rem" }}>
+          <span className="min-w-0 flex-1">This screen is too small for the iPad layout. If Safari is zoomed in, tap <span className="font-bold">aA</span> in the address bar and choose 100%. If Safari shares the screen, make it full screen.</span>
+          <button type="button" className="h-9 shrink-0 rounded-md px-3 font-bold underline" onClick={() => setTooSmallHidden(true)}>OK</button>
+        </div>
+      )}
       {/* Scoreboard: the score on either side of the clock. Team colors, dark in both modes. */}
       <header
         ref={headerRef}
