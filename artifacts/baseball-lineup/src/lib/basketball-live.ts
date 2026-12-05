@@ -1269,3 +1269,40 @@ export function applyRebalance(s: LiveState, now: number, plan: { shifts: string
     };
   });
 }
+
+// ── Changing subs from the game page ─────────────────────────────────────
+
+/**
+ * The rest of the game as it's planned now: the five for each sub time still
+ * to come (the flex left out), in spot order, from the same shift Rebalance
+ * starts at. applyRebalance switches the game to an edited copy.
+ */
+export function upcomingPlan(s: LiveState): { shifts: string[][]; firstShift: number } {
+  const { first } = planStart(s);
+  if (s.phase === "final" || s.phase === "pregame") return { shifts: [], firstShift: first };
+  const slots = shiftSlots(s.settings);
+  const startOf = (i: number) => (minutesBefore(s.settings, slots[i].period) + slots[i].startMin) * 60;
+  const elapsed = elapsedGameSec(s);
+  const shifts: string[][] = [];
+  let x: LiveState = { ...s, runningSince: null, undo: [] };
+  for (let i = first; i < slots.length; i++) {
+    if (slots[i].flex) continue;
+    const at = Math.max(elapsed, startOf(i));
+    x = { ...x, phase: "live", half: slots[i].period, clockSec: minutesBefore(s.settings, slots[i].period + 1) * 60 - at, undo: [] };
+    for (let made = -1; x.subsMade < i && made !== x.subsMade; ) {
+      made = x.subsMade;
+      x = makeSub(x, 0);
+    }
+    shifts.push(fiveBySpot(x));
+  }
+  return { shifts, firstShift: first };
+}
+
+/**
+ * Everything a sub change depends on: who's here, who's on, the plan, and
+ * which shift the clock is in. If it differs from when a change was prepared,
+ * the change has to be looked at again. (Scoring, fouls and timeouts don't count.)
+ */
+export function rotationKey(s: LiveState): string {
+  return JSON.stringify([s.phase, s.half, currentShift(s), lineup(s), s.players.map((p) => p.id), s.flexIds ?? null]);
+}
