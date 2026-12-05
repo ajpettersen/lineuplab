@@ -3,6 +3,7 @@
 // "Coach Sam: Luke in for Henry" line every device shows.
 // Tested in test/basketball-live-sync.test.ts.
 
+import { basketsFrom } from "@workspace/scoring/basketball";
 import type { LiveState } from "./basketball-live.ts";
 
 const DEVICE_KEY = "lineuplab:device-id";
@@ -36,13 +37,20 @@ function onCourt(s: LiveState): string[] {
 export function describeChange(prev: LiveState | null, next: LiveState, nameOf: (id: string) => string, opponent = "them"): string {
   if (!prev) return next.phase === "pregame" ? "set up the game" : "started the game";
   const parts: string[] = [];
-  const us = (next.score?.us ?? 0) - (prev.score?.us ?? 0);
-  const them = (next.score?.them ?? 0) - (prev.score?.them ?? 0);
+  let us = (next.score?.us ?? 0) - (prev.score?.us ?? 0);
+  let them = (next.score?.them ?? 0) - (prev.score?.them ?? 0);
+  // Baskets taken back with Undo (their entry stays, worth 0).
+  for (const b of basketsFrom(prev.scoreLog ?? [])) {
+    if (next.scoreLog?.[b.id]?.pts !== 0) continue;
+    if (b.team === "us") us += b.pts;
+    else them += b.pts;
+    parts.push(`took back ${b.team === "them" ? `${opponent} +${b.pts}` : b.by ? `+${b.pts} ${nameOf(b.by)}` : `+${b.pts} us`}`);
+  }
   if (us) parts.push(`${us > 0 ? "+" : ""}${us} us`);
   if (them) parts.push(`${them > 0 ? "+" : ""}${them} ${opponent}`);
   (next.scoreLog ?? []).forEach((e, i) => {
     const was = prev.scoreLog?.[i];
-    if (was && was.by !== e.by) parts.push(e.by ? `${e.pts} for ${nameOf(e.by)}` : `took back who scored a ${e.pts}`);
+    if (was && e.pts !== 0 && was.by !== e.by) parts.push(e.by ? `${e.pts} for ${nameOf(e.by)}` : `took back who scored a ${e.pts}`);
   });
   for (const [id, n] of Object.entries(next.fouls ?? {})) {
     const before = prev.fouls?.[id] ?? 0;
