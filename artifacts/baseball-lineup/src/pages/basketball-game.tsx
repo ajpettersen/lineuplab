@@ -19,6 +19,7 @@ import {
   Loader2,
   MapPin,
   Printer,
+  Share2,
   Shuffle,
   Trophy,
   Tv,
@@ -47,6 +48,7 @@ import { toastError } from "@/lib/toast-error";
 import { QuickScoreDialog } from "@/components/quick-score-dialog";
 import { SeasonPriorityButton, SeasonPriorityNotes, useSeasonPriority } from "@/components/basketball/season-priority";
 import { FlexFiveDialog, FlexLengthField, type FlexChoice } from "@/components/basketball/flex-controls";
+import { ShareGameDialog } from "@/components/basketball/share-game-dialog";
 import { FixOrderForRules } from "@/components/basketball/fix-order-button";
 import { fivesFromOrder, fivesOrder, fivesToShifts, flipFives, homeSpots, moveToSpot, settleFives, type Fives } from "@/lib/basketball-fives";
 import { effectiveStatus } from "@/lib/game-status";
@@ -477,6 +479,10 @@ export default function BasketballGame() {
     onError: (err) => toastError(toast, "Couldn't save the lineup", err),
   });
   const [editOpen, setEditOpen] = useState(false);
+  const [shareOpen, setShareOpen] = useState(false);
+  // Only sent to coaches who can share the game.
+  const shared = game as { watchToken?: string | null; watchHasCode?: boolean } | undefined;
+  const watch = { token: shared?.watchToken ?? null, hasCode: !!shared?.watchHasCode };
   // "Score it" links arrive with ?complete=1: open the score pop-up right away.
   // The court display's running score, when it sent the coach here to log it.
   const [liveScore] = useState(() => {
@@ -635,6 +641,9 @@ export default function BasketballGame() {
               <Link href="/depth-chart">
                 <Button variant="outline" size="sm" className="gap-1"><ListOrdered className="h-4 w-4" /> Depth chart</Button>
               </Link>
+              {can("full") && (
+                <Button variant="outline" size="sm" onClick={() => setShareOpen(true)} className="gap-1"><Share2 className="h-4 w-4" /> {watch.token ? "Sharing is on" : "Share"}</Button>
+              )}
               {canEdit && (
                 <Button variant="outline" size="sm" onClick={() => setEditOpen(true)} className="gap-1"><Edit className="h-4 w-4" /> Edit</Button>
               )}
@@ -965,6 +974,15 @@ export default function BasketballGame() {
         onClose={() => setScoreOpen(false)}
       />
 
+      {shareOpen && (
+        <ShareGameDialog
+          gameId={id}
+          title={`${teamName || "Us"} vs. ${game.opponent}`}
+          initial={watch}
+          onClose={() => setShareOpen(false)}
+          onChanged={() => void qc.invalidateQueries({ queryKey: getGetGameQueryKey(id) })}
+        />
+      )}
       {editOpen && (
         <EditGameDialog
           game={{
