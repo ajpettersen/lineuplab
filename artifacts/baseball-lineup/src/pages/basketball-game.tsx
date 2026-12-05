@@ -130,7 +130,7 @@ function flexSettings(choice: FlexChoice, setup: BasketballSetup): { flexShifts:
   return { flexShifts: choice === null ? 0 : Math.max(1, setup.settings.flexShifts), flexMinutes: typeof choice === "number" ? choice : null };
 }
 
-interface GameStatsRow { playerId: number; name: string; number: number | null; started: boolean; seconds: number }
+interface GameStatsRow { playerId: number; name: string; number: number | null; started: boolean; seconds: number; points?: number }
 
 /** A game's lineup saved as these two fives. */
 const withFives = (f: Fives) => ({ order: fivesOrder(f).map(Number), customShifts: fivesToShifts(f).map((shift) => shift.map(Number)) });
@@ -481,8 +481,8 @@ export default function BasketballGame() {
   const [editOpen, setEditOpen] = useState(false);
   const [shareOpen, setShareOpen] = useState(false);
   // Only sent to coaches who can share the game.
-  const shared = game as { watchToken?: string | null; watchHasCode?: boolean } | undefined;
-  const watch = { token: shared?.watchToken ?? null, hasCode: !!shared?.watchHasCode };
+  const shared = game as { watchToken?: string | null; watchHasCode?: boolean; watchShowNames?: boolean } | undefined;
+  const watch = { token: shared?.watchToken ?? null, hasCode: !!shared?.watchHasCode, showNames: !!shared?.watchShowNames };
   // "Score it" links arrive with ?complete=1: open the score pop-up right away.
   // The court display's running score, when it sent the coach here to log it.
   const [liveScore] = useState(() => {
@@ -541,6 +541,8 @@ export default function BasketballGame() {
   const flexChoice = setup ? flexChoiceOf(lineup ?? null, setup) : null;
   const hasFlex = flexChoice !== null;
 
+  // Points by player, once someone has been credited with a basket.
+  const hasPoints = (stats?.players ?? []).some((p) => (p.points ?? 0) > 0);
   const recorded = [...(stats?.players ?? [])].sort(
     (a, b) => Number(b.started) - Number(a.started) || b.seconds - a.seconds || a.name.localeCompare(b.name),
   );
@@ -916,6 +918,7 @@ export default function BasketballGame() {
                     <tr className="border-b text-left text-xs uppercase tracking-wider text-muted-foreground">
                       <th className="py-2 pr-2">Player</th>
                       <th className="px-2 py-2">Started</th>
+                      {hasPoints && <th className="px-2 py-2 text-right">Points</th>}
                       <th className="py-2 pl-2 text-right">Minutes</th>
                     </tr>
                   </thead>
@@ -927,6 +930,7 @@ export default function BasketballGame() {
                           {p.name}
                         </td>
                         <td className="px-2 py-2">{p.started ? "Yes" : ""}</td>
+                        {hasPoints && <td className="px-2 py-2 text-right tabular-nums">{p.points ?? 0}</td>}
                         <td className="py-2 pl-2 text-right tabular-nums">{formatClock(p.seconds / 60)}</td>
                       </tr>
                     ))}

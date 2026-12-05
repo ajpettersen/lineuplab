@@ -17,6 +17,8 @@ export interface BasketballWatchSnapshot {
   timeout: "us" | "them" | null;
   /** Newest first. us/them is the score after the basket. */
   recent: { id: number; team: "us" | "them"; points: number; period: string; clock: number; us: number; them: number; by: string | null }[];
+  /** Our points by player, most first; only baskets the coach said who made. */
+  scorers: { name: string; points: number }[];
   /** When the court display last sent a change. */
   updatedAt: string | null;
   serverTime: string;
@@ -83,6 +85,16 @@ export function BasketballWatch({ snapshot: s, receivedAt, overlay }: { snapshot
             {s.location && <span className="block">{s.location}</span>}
             <span className="mt-2 block text-sm text-white/70">The score shows here when the game starts. You can leave this page open.</span>
           </p>
+        )}
+        {s.scorers.length > 0 && (
+          <section aria-labelledby="points">
+            <h2 id="points" className="px-1 pb-1.5 text-base font-semibold">{name.us} points</h2>
+            <ul className="grid grid-cols-2 gap-x-6 gap-y-1 rounded-xl bg-white/5 px-3 py-2.5">
+              {s.scorers.map((x, i) => (
+                <li key={i} className="flex min-w-0 items-baseline justify-between gap-2"><span className="min-w-0 [overflow-wrap:anywhere]">{x.name}</span><span className="font-bold tabular-nums">{x.points}</span></li>
+              ))}
+            </ul>
+          </section>
         )}
         {s.recent.length > 0 && (
           <section aria-labelledby="scoring">
