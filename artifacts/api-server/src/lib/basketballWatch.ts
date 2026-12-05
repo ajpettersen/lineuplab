@@ -23,7 +23,7 @@ const LiveZ = z.object({
   scoreLog: z
     .array(
       z
-        .object({ team: z.enum(["us", "them"]), pts: z.number().int(), half: z.number().int().min(1), at: z.number().min(0) })
+        .object({ team: z.enum(["us", "them"]), pts: z.number().int(), half: z.number().int().min(1), at: z.number().min(0), by: z.string().nullish().catch(null) })
         .nullable()
         .catch(null),
     )
@@ -82,6 +82,8 @@ export function basketballScoreboard(
   game: { status: string; us: number | null; them: number | null },
   raw: ({ updatedAt: Date } & Record<string, unknown>) | null,
   now: Date,
+  /** How a player is shown: by name only when the coach allowed names. */
+  playerLabel: (id: string) => string = () => "A player",
 ): BasketballScoreboard {
   const serverTime = now.toISOString();
   const saved = game.status === "completed" && game.us !== null && game.them !== null ? { us: game.us, them: game.them } : null;
@@ -112,11 +114,15 @@ export function basketballScoreboard(
 
   const total = { us: 0, them: 0 };
   // A dropped entry keeps its place, so the ids still match the court display's.
-  const recent = basketsFrom(live.scoreLog.map((e) => e ?? { team: "us", pts: 0, half: 1, at: 0 }))
+  const baskets = basketsFrom(live.scoreLog.map((e) => e ?? { team: "us", pts: 0, half: 1, at: 0 }));
+  const points = new Map<string, number>();
+  for (const b of baskets) if (b.by) points.set(b.by, (points.get(b.by) ?? 0) + b.pts);
+  const scorers = [...points].map(([id, n]) => ({ name: playerLabel(id), points: n })).sort((a, b) => b.points - a.points || a.name.localeCompare(b.name));
+  const recent = baskets
     .map((b) => {
       total[b.team] += b.pts;
       const clock = Math.max(0, Math.min(lengthOf(b.half), endOf(b.half) - b.at));
-      return { id: b.id, team: b.team, points: b.pts, period: periodLabel(b.half, periods), clock: Math.round(clock), ...total, by: null };
+      return { id: b.id, team: b.team, points: b.pts, period: periodLabel(b.half, periods), clock: Math.round(clock), ...total, by: b.by ? playerLabel(b.by) : null };
     })
     .slice(-RECENT)
     .reverse();
@@ -125,15 +131,15 @@ export function basketballScoreboard(
   // The coach's saved result is the final, whatever the court display was left at.
   if (game.status === "completed" || live.phase === "final") {
     const overtime = live.phase === "final" && live.half > periods;
-    return { ...empty, status: "final", statusLabel: overtime ? `Final (${periodLabel(live.half, periods)})` : "Final", score: saved ?? live.score, recent, updatedAt };
+    return { ...empty, status: "final", statusLabel: overtime ? `Final (${periodLabel(live.half, periods)})` : "Final", score: saved ?? live.score, recent, scorers, updatedAt };
   }
   if (live.phase === "pregame") {
-    return { ...empty, score: live.score.us || live.score.them ? live.score : null, recent, updatedAt };
+    return { ...empty, score: live.score.us || live.score.them ? live.score : null, recent, scorers, updatedAt };
   }
 
   const period = { number: live.half, label: periodLabel(live.half, periods), overtime: live.half > periods };
   if (live.phase === "halftime") {
-    return { ...empty, status: "break", statusLabel: breakLabel(live.half, periods), score: live.score, period, recent, updatedAt };
+    return { ...empty, status: "break", statusLabel: breakLabel(live.half, periods), score: live.score, period, recent, scorers, updatedAt };
   }
   // Count the clock down to now. At zero it waits for the court display to say
   // the period is over: if the gym lost its connection, the clock may have stopped.
@@ -153,6 +159,7 @@ export function basketballScoreboard(
     fouls,
     bonus: { us: bonusFrom(fouls.them, periods), them: bonusFrom(fouls.us, periods) },
     recent,
+    scorers,
     updatedAt,
   };
 }

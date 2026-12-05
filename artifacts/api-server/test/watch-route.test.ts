@@ -67,6 +67,14 @@ try {
   assert.ok(live.body.clock.seconds > 290 && live.body.clock.seconds <= 300);
   assert.equal(live.body.recent[0].clock, 18 * 60 - 30, "this game's own period length");
   for (const word of ["Secret", "playedSec", "undo", "outIds", "players"]) assert.ok(!JSON.stringify(live.body).includes(word), word);
+  // Who scored: by number, by name once the coach allows it, never another team's player.
+  const [kid] = await db.insert(playersTable).values({ userId: users[1], name: "Hoops Kid", number: 12 } as typeof playersTable.$inferInsert).returning({ id: playersTable.id });
+  const by = (id: number) => ({ team: "us", pts: 2, half: 1, at: 40, on: [], by: String(id) });
+  await db.update(basketballLiveGamesTable).set({ state: { ...state, scoreLog: [by(kid.id), by(roster[0].id)] } }).where(eq(basketballLiveGamesTable.gameId, hoops));
+  assert.deepEqual((await get("hoops")).body.scorers, [{ name: "#12", points: 2 }, { name: "A player", points: 2 }]);
+  await db.update(gamesTable).set({ watchShowNames: true }).where(eq(gamesTable.id, hoops));
+  assert.deepEqual((await get("hoops")).body.recent.map((r: { by: string }) => r.by), ["A player", "Hoops Kid"]);
+  await db.update(gamesTable).set({ watchShowNames: false }).where(eq(gamesTable.id, hoops));
   // Another team's live game under this game's number is never shown.
   await db.update(basketballLiveGamesTable).set({ userId: users[0] }).where(eq(basketballLiveGamesTable.gameId, hoops));
   assert.equal((await get("hoops")).body.status, "upcoming");
