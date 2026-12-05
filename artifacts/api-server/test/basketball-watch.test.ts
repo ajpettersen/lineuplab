@@ -60,6 +60,9 @@ const shown = basketballScoreboard(game, live(credited), now, (id) => `#${id}`);
 assert.deepEqual(shown.scorers, [{ name: "#7", points: 4 }, { name: "#8", points: 3 }]);
 assert.deepEqual(shown.recent.map((r) => [r.by, r.points]), [["#7", 2], [null, 2], ["#8", 3], ["#7", 2]]);
 assert.deepEqual(basketballScoreboard(done, live(credited), now, (id) => `#${id}`).scorers, shown.scorers, "kept after the final");
+// A basket taken back with Undo stays in the log worth 0: gone from the page, and the rest keep their ids.
+const undone = basketballScoreboard(game, live({ scoreLog: [credited.scoreLog[0], { ...tap("us", 0, 1, 90) }, ...credited.scoreLog.slice(2)] }), now, (id) => `#${id}`);
+assert.deepEqual([undone.scorers, undone.recent.map((r) => r.id)], [[{ name: "#7", points: 4 }], [3, 2, 0]]);
 assert.deepEqual(basketballScoreboard(game, live(credited), now).scorers.map((x) => x.name), ["A player", "A player"]);
 
 // Periods, breaks, overtime, final.

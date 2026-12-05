@@ -16,7 +16,7 @@
 // Pure functions over plain JSON, so the state can live in localStorage and be
 // tested with plain Node (test/basketball-live.test.ts).
 
-import { basketsFrom, type Basket } from "@workspace/scoring/basketball";
+import { basketsFrom, withoutBasket, type Basket } from "@workspace/scoring/basketball";
 import { placeInSpots, rebalance, type RebalanceResult, type RebalanceRules } from "./basketball-rebalance.ts";
 import {
   CUSTOM_GROUP,
@@ -329,6 +329,25 @@ export function setScorer(s: LiveState, id: number, playerId: string | null): Li
     return playerId === null ? rest : { ...rest, by: playerId };
   });
   return { ...s, scoreLog };
+}
+
+/** The newest basket still standing, either team's: what undoLastBasket takes back. */
+export function lastBasket(s: Pick<LiveState, "scoreLog">): Basket | null {
+  return baskets(s).at(-1) ?? null;
+}
+
+/**
+ * Take back a basket: the points, who scored it, plus/minus and the families'
+ * page. Nothing else changes (not subs, fouls, timeouts or the clock), so it
+ * works in any phase. Pass the basket the button showed: if another device has
+ * scored since, theirs stays, and if that basket has already changed or gone,
+ * nothing happens.
+ */
+export function undoLastBasket(s: LiveState, seen: Basket | null = lastBasket(s)): LiveState {
+  const b = seen && baskets(s).find((x) => x.id === seen.id);
+  if (!b || b.team !== seen.team || b.pts !== seen.pts || b.half !== seen.half || b.at !== seen.at) return s;
+  const score = { us: s.score?.us ?? 0, them: s.score?.them ?? 0 };
+  return { ...s, score: { ...score, [b.team]: Math.max(0, score[b.team] - b.pts) }, scoreLog: withoutBasket(s.scoreLog!, b.id) };
 }
 
 /** Points by player, for the baskets someone was credited with. */
