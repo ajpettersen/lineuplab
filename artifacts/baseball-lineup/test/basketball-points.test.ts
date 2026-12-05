@@ -54,7 +54,12 @@ assert.ok(Object.keys(playerPoints(credited)).length > 2);
 assert.deepEqual(without(credited), play(false));
 const plusMinus = (x: LiveState) => lineupStats([{ gameId: 1, date: "2026-01-01", opponent: "X", gameSec: 720, events: [...(x.lineupLog ?? []).map((l) => ({ kind: "lineup" as const, ...l })), ...x.scoreLog!] } as GameLog]);
 assert.ok(plusMinus(credited).players.length > 5);
-assert.deepEqual(plusMinus(credited), plusMinus(play(false)));
+// Who scored never changes plus/minus, minutes, games or the fives (points and pointsGames do change, by design).
+const onFloor = (x: LiveState) => {
+  const { fives, players } = plusMinus(x);
+  return { fives, players: players.map(({ id, plusMinus, pointsFor, pointsAgainst, seconds, games }) => ({ id, plusMinus, pointsFor, pointsAgainst, seconds, games })).sort((a, b) => a.id.localeCompare(b.id)) };
+};
+assert.deepEqual(onFloor(credited), onFloor(play(false)));
 // Survives a reload, and the points add up to the credited baskets.
 assert.deepEqual(playerPoints(JSON.parse(JSON.stringify(credited))), playerPoints(credited));
 // Older games have no log, or no scorers in it.
