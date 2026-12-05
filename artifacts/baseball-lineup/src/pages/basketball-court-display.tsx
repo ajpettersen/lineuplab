@@ -627,10 +627,22 @@ export default function BasketballCourtDisplay({ framed = false }: { /** Already
   const [popupTop, setPopupTop] = useState(0);
   useEffect(() => {
     if (!scoreNote || scoreNote.picked) return;
-    const measure = () => setPopupTop(headerRef.current?.getBoundingClientRect().bottom ?? 0);
+    // Again on any scroll or header change, so the dimmed area always starts right under it.
+    // A phone on its side has almost no room under the scoreboard: then it covers the whole screen.
+    const measure = () => {
+      const bottom = Math.max(0, headerRef.current?.getBoundingClientRect().bottom ?? 0);
+      setPopupTop(window.innerHeight - bottom < 200 ? 0 : bottom);
+    };
     measure();
+    const ro = new ResizeObserver(measure);
+    if (headerRef.current) ro.observe(headerRef.current);
     window.addEventListener("resize", measure);
-    return () => window.removeEventListener("resize", measure);
+    window.addEventListener("scroll", measure, { capture: true, passive: true });
+    return () => {
+      ro.disconnect();
+      window.removeEventListener("resize", measure);
+      window.removeEventListener("scroll", measure, { capture: true });
+    };
   }, [scoreNote]);
   // With the clock stopped nothing else redraws, so wake up to clear it.
   useEffect(() => {
@@ -1220,21 +1232,21 @@ export default function BasketballCourtDisplay({ framed = false }: { /** Already
     return (
       // The dimmed area catches every tap, so nothing behind it can be hit by accident.
       <div className="fixed inset-x-0 bottom-0 z-50 flex items-center justify-center bg-black/60 p-3" style={{ top: popupTop }}>
-        <div role="dialog" aria-label={`Who scored the +${basket.pts}?`} className="w-full max-w-md rounded-2xl border-4 border-primary bg-background p-4 text-foreground shadow-2xl pad:max-w-2xl pad:p-6">
-          <h2 className="pb-3 text-center font-display text-3xl font-bold uppercase pad:text-4xl">Who scored the +{basket.pts}?</h2>
-          <div className="grid grid-cols-2 gap-2 pad:grid-cols-3 pad:gap-3">
+        <div role="dialog" aria-label={`Who scored the +${basket.pts}?`} className="max-h-full w-full max-w-md overflow-y-auto overscroll-contain rounded-2xl border-4 border-primary bg-background p-4 text-foreground shadow-2xl pad:max-w-2xl pad:p-6 [@media(max-height:600px)]:max-w-2xl [@media(max-height:600px)]:p-2">
+          <h2 className="pb-3 text-center font-display text-3xl font-bold uppercase pad:text-4xl [@media(max-height:600px)]:pb-1 [@media(max-height:600px)]:text-xl">Who scored the +{basket.pts}?</h2>
+          <div className="grid grid-cols-2 gap-2 pad:grid-cols-3 pad:gap-3 [@media(max-height:600px)]:grid-cols-3 [@media(max-height:600px)]:gap-1.5">
             {five.map((id) => (
               <button
                 key={id}
                 type="button"
                 onClick={() => credit(id)}
-                className={`flex min-h-16 min-w-0 flex-col items-center justify-center rounded-xl border-2 px-2 py-1 hover:bg-muted pad:min-h-24 ${basket.by === id ? "border-amber-500 bg-amber-100 dark:bg-amber-900/40" : "border-primary/60"}`}
+                className={`flex min-h-16 min-w-0 flex-col items-center justify-center rounded-xl border-2 px-2 py-1 hover:bg-muted pad:min-h-24 [@media(max-height:600px)]:min-h-11 ${basket.by === id ? "border-amber-500 bg-amber-100 dark:bg-amber-900/40" : "border-primary/60"}`}
               >
-                <span className="max-w-full text-xl font-bold leading-tight [overflow-wrap:anywhere] pad:text-3xl">{nameOf(id)}</span>
-                {numberOf(id) !== null && <span className="text-base font-semibold text-muted-foreground pad:text-xl">#{numberOf(id)}</span>}
+                <span className="max-w-full text-xl font-bold leading-tight [overflow-wrap:anywhere] pad:text-3xl [@media(max-height:600px)]:text-base">{nameOf(id)}</span>
+                {numberOf(id) !== null && <span className="text-base font-semibold text-muted-foreground pad:text-xl [@media(max-height:600px)]:text-xs">#{numberOf(id)}</span>}
               </button>
             ))}
-            <button type="button" onClick={() => setScoreNote(null)} className="min-h-16 rounded-xl border-2 border-dashed text-xl font-semibold text-muted-foreground hover:bg-muted pad:min-h-24 pad:text-2xl">Skip</button>
+            <button type="button" onClick={() => setScoreNote(null)} className="min-h-16 rounded-xl border-2 border-dashed text-xl font-semibold text-muted-foreground hover:bg-muted pad:min-h-24 pad:text-2xl [@media(max-height:600px)]:min-h-11 [@media(max-height:600px)]:text-base">Skip</button>
           </div>
         </div>
       </div>
@@ -1483,7 +1495,12 @@ export default function BasketballCourtDisplay({ framed = false }: { /** Already
     <div className="flex min-h-[100dvh] flex-col bg-background pb-[calc(4rem+env(safe-area-inset-bottom))] text-foreground pad:fixed pad:inset-0 pad:min-h-0 pad:overflow-hidden pad:overscroll-none pad:pb-0">
       {squeezedPad && (
         <div role="status" className="flex shrink-0 items-center gap-2 bg-amber-300 px-3 text-sm font-semibold text-amber-950" style={{ paddingTop: "max(0.375rem, env(safe-area-inset-top))", paddingBottom: "0.375rem" }}>
-          <span className="min-w-0 flex-1">This screen is too small for the iPad layout. If Safari is zoomed in, tap <span className="font-bold">aA</span> in the address bar and choose 100%. If Safari shares the screen, make it full screen.</span>
+          <span className="min-w-0 flex-1">
+            {/* From the home screen there's no aA menu. */}
+            {window.matchMedia("(display-mode: standalone)").matches || (navigator as { standalone?: boolean }).standalone
+              ? "This screen is too small for the iPad layout. Make Lineup Lab full screen."
+              : <>This screen is too small for the iPad layout. If Safari is zoomed in, tap <span className="font-bold">aA</span> in the address bar and choose 100%. If Safari shares the screen, make it full screen.</>}
+          </span>
           <button type="button" className="h-9 shrink-0 rounded-md px-3 font-bold underline" onClick={() => setTooSmallHidden(true)}>OK</button>
         </div>
       )}
