@@ -481,8 +481,8 @@ export default function BasketballGame() {
   const [editOpen, setEditOpen] = useState(false);
   const [shareOpen, setShareOpen] = useState(false);
   // Only sent to coaches who can share the game.
-  const shared = game as { watchToken?: string | null; watchHasCode?: boolean; watchShowNames?: boolean } | undefined;
-  const watch = { token: shared?.watchToken ?? null, hasCode: !!shared?.watchHasCode, showNames: !!shared?.watchShowNames };
+  const shared = game as { watchToken?: string | null; watchHasCode?: boolean } | undefined;
+  const watch = { token: shared?.watchToken ?? null, hasCode: !!shared?.watchHasCode };
   // "Score it" links arrive with ?complete=1: open the score pop-up right away.
   // The court display's running score, when it sent the coach here to log it.
   const [liveScore] = useState(() => {

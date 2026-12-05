@@ -1,5 +1,5 @@
 import { z } from "zod";
-import { basketsFrom } from "@workspace/scoring/basketball";
+import { basketsFrom, type Basket } from "@workspace/scoring/basketball";
 
 /**
  * The basketball scoreboard families follow along on (routes/watch.ts), built
@@ -36,6 +36,19 @@ const LiveZ = z.object({
   overtimes: z.array(z.number().positive()).catch([]),
 });
 
+/** Points by period, from the whole scoring log. Only our players who have scored are in it. */
+export interface BoxScore {
+  /** "1st", "Q1", "OT", …; empty when the log doesn't add up to the score shown (a result fixed by hand), and then every `by` is too. */
+  periods: string[];
+  /** null: not played yet. */
+  us: { by: (number | null)[]; total: number };
+  them: { by: (number | null)[]; total: number };
+  /** Most points first. */
+  scorers: { name: string; by: number[]; total: number }[];
+  /** Our points with no scorer picked. */
+  uncredited: { by: number[]; total: number } | null;
+}
+
 export interface BasketballScoreboard {
   sport: "basketball";
   status: "upcoming" | "live" | "break" | "final" | "cancelled";
@@ -54,6 +67,7 @@ export interface BasketballScoreboard {
   recent: { id: number; team: "us" | "them"; points: number; period: string; clock: number; us: number; them: number; by: string | null }[];
   /** Our points by player, most first. */
   scorers: { name: string; points: number }[];
+  box: BoxScore | null;
   /** The last change from the court display. */
   updatedAt: string | null;
   serverTime: string;
@@ -87,10 +101,10 @@ interface FamilyPlayer {
 }
 
 /**
- * How families see each player: by jersey number, or with names on by first
- * name, plus a last initial when two share one. A last name never goes out.
+ * How families see each player: first name, plus a last initial when two share
+ * one (and the number if that matches too). A last name never goes out.
  */
-export function familyLabels(players: FamilyPlayer[], showNames: boolean): (id: string) => string {
+export function familyLabels(players: FamilyPlayer[]): (id: string) => string {
   const people = players.map((p) => {
     let first = p.firstName.trim();
     let last = p.lastName.trim();
@@ -110,7 +124,7 @@ export function familyLabels(players: FamilyPlayer[], showNames: boolean): (id: 
     people.map((p) => {
       const others = people.filter((o) => o !== p);
       let label = p.number;
-      if (showNames && p.first) {
+      if (p.first) {
         label = p.first;
         if (others.some((o) => same(o.first, p.first))) label = p.initial;
         if (others.some((o) => same(o.initial, p.initial)) && p.number) label = `${p.initial} ${p.number}`;
@@ -121,11 +135,36 @@ export function familyLabels(players: FamilyPlayer[], showNames: boolean): (id: 
   return (id) => labels.get(id) ?? "A player";
 }
 
+function boxScore(score: { us: number; them: number }, baskets: Basket[], reached: number, periods: number, playerLabel: (id: string) => string): BoxScore {
+  const played = Math.max(reached, ...baskets.map((b) => b.half));
+  const columns = Array.from({ length: Math.max(periods, played) }, (_, i) => i + 1);
+  const row = (of: Basket[]) => ({ by: columns.map((p) => sum(of.filter((b) => b.half === p))), total: sum(of) });
+  const ours = baskets.filter((b) => b.team === "us");
+  const theirs = baskets.filter((b) => b.team === "them");
+  const addsUp = sum(ours) === score.us && sum(theirs) === score.them;
+  const team = (of: Basket[], total: number) => ({ by: row(of).by.map((n, i) => (i < played ? n : null)), total });
+  const box: BoxScore = {
+    periods: columns.map((p) => (p > periods || periods === 4 ? periodLabel(p, periods) : p === 1 ? "1st" : "2nd")),
+    us: team(ours, score.us),
+    them: team(theirs, score.them),
+    scorers: [...new Set(ours.flatMap((b) => b.by ?? []))]
+      .map((id) => ({ name: playerLabel(id), ...row(ours.filter((b) => b.by === id)) }))
+      .sort((a, b) => b.total - a.total || a.name.localeCompare(b.name)),
+    uncredited: null,
+  };
+  const credited = box.scorers.reduce((n, p) => n + p.total, 0);
+  if (score.us > credited) box.uncredited = { by: row(ours.filter((b) => !b.by)).by, total: score.us - credited };
+  if (addsUp) return box;
+  const none = <T extends { by: unknown[] }>(x: T) => ({ ...x, by: [] });
+  return { periods: [], us: none(box.us), them: none(box.them), scorers: box.scorers.map(none), uncredited: box.uncredited && none(box.uncredited) };
+}
+
+const sum = (baskets: Basket[]) => baskets.reduce((n, b) => n + b.pts, 0);
+
 export function basketballScoreboard(
   game: { status: string; us: number | null; them: number | null },
   raw: ({ updatedAt: Date } & Record<string, unknown>) | null,
   now: Date,
-  /** How a player is shown: by name only when the coach allowed names. */
   playerLabel: (id: string) => string = () => "A player",
 ): BasketballScoreboard {
   const serverTime = now.toISOString();
@@ -142,6 +181,7 @@ export function basketballScoreboard(
     bonus: null,
     recent: [],
     scorers: [],
+    box: null,
     updatedAt: null,
     serverTime,
   };
@@ -158,9 +198,8 @@ export function basketballScoreboard(
   const total = { us: 0, them: 0 };
   // A dropped entry keeps its place, so the ids still match the court display's.
   const baskets = basketsFrom(live.scoreLog.map((e) => e ?? { team: "us", pts: 0, half: 1, at: 0 }));
-  const points = new Map<string, number>();
-  for (const b of baskets) if (b.by) points.set(b.by, (points.get(b.by) ?? 0) + b.pts);
-  const scorers = [...points].map(([id, n]) => ({ name: playerLabel(id), points: n })).sort((a, b) => b.points - a.points || a.name.localeCompare(b.name));
+  const box = boxScore(saved ?? live.score, baskets, live.phase === "pregame" ? 0 : live.half, periods, playerLabel);
+  const scorers = box.scorers.map((p) => ({ name: p.name, points: p.total }));
   const recent = baskets
     .map((b) => {
       total[b.team] += b.pts;
@@ -174,15 +213,15 @@ export function basketballScoreboard(
   // The coach's saved result is the final, whatever the court display was left at.
   if (game.status === "completed" || live.phase === "final") {
     const overtime = live.phase === "final" && live.half > periods;
-    return { ...empty, status: "final", statusLabel: overtime ? `Final (${periodLabel(live.half, periods)})` : "Final", score: saved ?? live.score, recent, scorers, updatedAt };
+    return { ...empty, status: "final", statusLabel: overtime ? `Final (${periodLabel(live.half, periods)})` : "Final", score: saved ?? live.score, recent, scorers, box, updatedAt };
   }
   if (live.phase === "pregame") {
-    return { ...empty, score: live.score.us || live.score.them ? live.score : null, recent, scorers, updatedAt };
+    return { ...empty, score: live.score.us || live.score.them ? live.score : null, recent, scorers, box, updatedAt };
   }
 
   const period = { number: live.half, label: periodLabel(live.half, periods), overtime: live.half > periods };
   if (live.phase === "halftime") {
-    return { ...empty, status: "break", statusLabel: breakLabel(live.half, periods), score: live.score, period, recent, scorers, updatedAt };
+    return { ...empty, status: "break", statusLabel: breakLabel(live.half, periods), score: live.score, period, recent, scorers, box, updatedAt };
   }
   // Count the clock down to now. At zero it waits for the court display to say
   // the period is over: if the gym lost its connection, the clock may have stopped.
@@ -203,6 +242,7 @@ export function basketballScoreboard(
     bonus: { us: bonusFrom(fouls.them, periods), them: bonusFrom(fouls.us, periods) },
     recent,
     scorers,
+    box,
     updatedAt,
   };
 }
