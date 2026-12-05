@@ -18,8 +18,9 @@ import { BASKETBALL_SEASON_KEY, fetchBasketballSeason, normalizeSeason } from "@
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { minuteTargets, paceOf, seasonBeforeGame } from "@/lib/basketball-targets";
 import { useLiveSync } from "@/lib/use-live-sync";
-import { clearPendingStats, hasPendingStats, queueStats, sendPendingStats } from "@/lib/basketball-stats-outbox";
+import { clearPendingStats, gameStatsPayload, hasPendingStats, queueStats, sendPendingStats } from "@/lib/basketball-stats-outbox";
 import { describeChange } from "@/lib/basketball-live-sync";
+import { putBackReplaced } from "@/lib/basketball-live-edit";
 import { useTeamContext } from "@/hooks/use-team-context";
 import { usePermission } from "@/hooks/use-permission";
 import { getGetGameQueryKey, useGetGame } from "@workspace/api-client-react";
@@ -185,19 +186,8 @@ const BASE = import.meta.env.BASE_URL.replace(/\/$/, "");
  * kept on this device until the server has them (lib/basketball-stats-outbox.ts).
  */
 function syncGameStats(gameId: number, s: LiveState) {
-  if (s.phase === "pregame" || !s.starterIds) return;
-  const playedSec = Object.fromEntries(
-    Object.entries(s.playedSec).filter(([id]) => /^\d+$/.test(id)).map(([id, sec]) => [id, Math.round(sec)]),
-  );
-  void queueStats(gameId, {
-    starterIds: s.starterIds.filter((id) => /^\d+$/.test(id)).map(Number),
-    playedSec,
-    // Lineup changes and scoring, for plus/minus by lineup (Statistics → Lineups).
-    log: [
-      ...(s.lineupLog ?? []).map((l) => ({ kind: "lineup" as const, ...l, on: l.on.slice(0, 5) })),
-      ...(s.scoreLog ?? []).map((e) => ({ kind: "score" as const, ...e, on: e.on.slice(0, 5) })),
-    ].slice(-2000),
-  });
+  const payload = gameStatsPayload(s);
+  if (payload) void queueStats(gameId, payload);
 }
 
 /** Owed / on track / over, with how far off pace. */
@@ -617,6 +607,10 @@ export default function BasketballCourtDisplay({ framed = false }: { /** Already
       setStateRaw(remote);
       saveState(gameId, remote);
     },
+    // A sub change from the game page: put back only that change, on top of the game here (lib/basketball-live-edit.ts).
+    putBack: (replaced, by) => putBackReplaced(stateRef.current, replaced, by, Date.now()),
+    // After a reload: a change kept here that never reached the server (offline, or the game was deleted) is sent.
+    localState: () => stateRef.current,
   });
 
   const setState = useCallback(

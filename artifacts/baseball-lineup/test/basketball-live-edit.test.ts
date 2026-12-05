@@ -5,7 +5,8 @@ import {
   addPoints, applyRebalance, currentShift, makeSub, manualSub, onCourtIds, rotationKey, settle, setNextFive, startClock, startState,
   undoLast, upcomingPlan, projectMinutes, type LiveState,
 } from "../src/lib/basketball-live.ts";
-import { canEditSubs, editLiveGame } from "../src/lib/basketball-live-edit.ts";
+import { canEditSubs, editLiveGame, fixKey } from "../src/lib/basketball-live-edit.ts";
+import { newerLive } from "../src/lib/basketball-reset.ts";
 import type { SharedLive } from "../src/lib/basketball-reset.ts";
 
 const store = new Map<string, string>();
@@ -49,16 +50,17 @@ function display(id: string) {
 const begin = (s: LiveState = started) => { Object.assign(server, { live: null, fail: false, between: null, puts: [] }); save(s, "d_ipad", "started the game", "Sam"); };
 const at = (sec: number) => T0 + sec * 1000;
 const projectMinutesOf = (s: LiveState) => projectMinutes(s).sec;
+const ids = players.map((p) => p.id);
 const edit = (seen: LiveState, t: number, change: (s: LiveState, t: number) => LiveState, describe = "changed the planned subs") =>
   editLiveGame({ gameId: 7, seenKey: rotationKey(settle(seen, t)), change, describe, name: "AJ", now: () => t });
 
-// Before tip-off, after the final, or with no game: nothing to change here.
+// Before tip-off, or with no game: nothing to change here. After the final, who played can still be fixed.
 assert.equal(canEditSubs(null), false);
 begin(fresh);
 assert.equal(canEditSubs(server.live), false);
 assert.deepEqual(await edit(fresh, at(10), (s) => s), { result: "none" }, "a game not started yet can't be changed here");
 begin({ ...started, phase: "final" });
-assert.equal(canEditSubs(server.live), false);
+assert.equal(canEditSubs(server.live), true);
 begin();
 assert.equal(canEditSubs(server.live), true);
 
@@ -168,7 +170,6 @@ console.log("basketball-live-edit: ok");
   const { suggestRebalance, swapInPlan } = await import("../src/lib/basketball-live-edit.ts");
   const { DEFAULT_REBALANCE_RULES: rules } = await import("../src/lib/basketball-rebalance.ts");
   const { minuteTargets } = await import("../src/lib/basketball-targets.ts");
-  const ids = players.map((p) => p.id);
   const targets = minuteTargets(ids, 40 * 60);
   const t = at(60);
   const s = settle(started, t);
@@ -188,4 +189,93 @@ console.log("basketball-live-edit: ok");
   assert.equal(suggestRebalance(s, { ...lopsided, phase: "final" }, t, targets, rules), false);
   assert.equal(suggestRebalance(fresh, fresh, t, targets, rules), false);
   console.log("basketball-live-edit suggest: ok");
+}
+
+// A page change replaced by a display that hadn't heard of it: noticed, and put back on top of the newest game.
+{
+  const { hasPageEdit, putBackReplaced } = await import("../src/lib/basketball-live-edit.ts");
+  begin();
+  const r = await edit(started, at(60), (x, t) => manualSub(x, t, ["6", "7", "3", "4", "5"]), "made a sub");
+  assert.equal(r.result, "done");
+  if (r.result !== "done") throw new Error();
+  const ours = r.live.state;
+  const id = r.edit!;
+  assert.equal(hasPageEdit(ours, id), true);
+  // A display that heard of it keeps it through its own changes, its subs and its Undo.
+  const heard = display("d_phone");
+  heard.act((x) => addPoints(x, "us", 2, at(61)));
+  assert.equal(hasPageEdit(server.live!.state, id), true, "a basket on top of it keeps it");
+  heard.act((x) => undoLast(x, at(62)));
+  assert.equal(hasPageEdit(server.live!.state, id), true, "an Undo on purpose doesn't count as losing it");
+  // The iPad never heard of it (it wasn't looking): its +3 saves a copy without it, even though the sub before is in that copy's Undo.
+  begin();
+  const ipad = display("d_ipad");
+  const r2 = await edit(started, at(60), (x, t) => manualSub(x, t, ["6", "7", "3", "4", "5"]), "made a sub");
+  if (r2.result !== "done") throw new Error();
+  const undone = await edit(r2.live.state, at(61), undoLast, "undid the last lineup change");
+  if (undone.result !== "done") throw new Error();
+  ipad.state = r2.live.state; // it saw the sub, not the Undo
+  ipad.act((x) => addPoints(x, "us", 3, at(62)));
+  assert.equal(hasPageEdit(server.live!.state, undone.edit!), false, "the page's Undo is noticed as lost");
+  assert.equal(hasPageEdit(server.live!.state, r2.edit!), true, "the sub before it isn't");
+  // The display's Undo on "Your change replaced …": the page's lineup goes back, its +3 stays, and the page sees its change again.
+  const back = putBackReplaced(ipad.state, undone.live.state, "page_x", at(63));
+  assert.deepEqual(onCourtIds(back).sort(), onCourtIds(undone.live.state).sort(), "the page's lineup is back");
+  assert.equal(back.score?.us, 3, "the display's basket stays");
+  assert.equal(hasPageEdit(back, undone.edit!), true);
+  assert.deepEqual(undoLast(back, at(64)).queues, ipad.state.queues, "and Undo steps back over it");
+  assert.equal(putBackReplaced(ipad.state, undone.live.state, "d_phone", at(63)), undone.live.state, "another display's change comes back whole, as before");
+  console.log("basketball-live-edit put back: ok");
+}
+
+// After the game: fix who was on court in a past stretch; minutes, plus/minus and starters follow, and it can be put back.
+{
+  const { pastStretches, fixStretch, trackStints } = await import("../src/lib/basketball-live.ts");
+  let g = trackStints(started);
+  g = trackStints(addPoints(settle(g, at(100)), "us", 2, at(100)));
+  g = trackStints(makeSub(g, at(300)));
+  g = trackStints(addPoints(settle(g, at(400)), "them", 3, at(400)));
+  g = { ...settle(g, at(600)), runningSince: null, phase: "final" as const };
+  const stretches = pastStretches(g);
+  assert.deepEqual(stretches.map((x) => [x.from, x.to]), [[0, 300], [300, 2400]], "at the final the last stretch runs to the end of the game");
+  const total = (x: LiveState) => Object.values(x.playedSec).reduce((a, b) => a + b, 0);
+  const first = stretches[0];
+  const swapIn = ids.find((id) => !first.on.includes(id))!;
+  const five = [...first.on.slice(1), swapIn];
+  const fixed = fixStretch(g, first.from, first.to, five);
+  assert.equal(Math.round(total(fixed)), Math.round(total(g)), "same total minutes, just moved");
+  assert.equal(Math.round(fixed.playedSec[swapIn] - (g.playedSec[swapIn] ?? 0)), 300, "the player who really played gets the stretch");
+  assert.equal(Math.round(g.playedSec[first.on[0]] - fixed.playedSec[first.on[0]]), 300, "the one who didn't loses it");
+  assert.deepEqual(fixed.scoreLog![0].on, [...five].sort(), "the basket in that stretch counts for the real five");
+  assert.deepEqual(fixed.scoreLog![1].on, g.scoreLog![1].on, "a basket in another stretch doesn't change");
+  assert.deepEqual(fixed.starterIds, [...five].sort(), "and they started");
+  assert.deepEqual(pastStretches(fixed).map((x) => x.on), [[...five].sort(), stretches[1].on]);
+  const back = fixStretch(fixed, first.from, first.to, first.on);
+  for (const id of ids) assert.equal(Math.round(back.playedSec[id] ?? 0), Math.round(g.playedSec[id] ?? 0));
+  assert.deepEqual(pastStretches(back), stretches, "fixing it back puts everything back");
+
+  // Saved from the game page: on the ended game, the court display follows, and the score stays.
+  begin(g);
+  const d = display("d_ipad");
+  const fix = (seen: LiveState) => editLiveGame({ gameId: 7, seenKey: fixKey(seen), keyOf: fixKey, change: (s) => fixStretch(s, first.from, first.to, five), describe: "fixed who played when", name: "AJ", now: () => at(700) });
+  const r = await fix(g);
+  assert.equal(r.result, "done");
+  d.look();
+  assert.deepEqual(pastStretches(d.state).map((x) => x.on), [[...five].sort(), stretches[1].on]);
+  assert.deepEqual(d.state.score, g.score);
+  // Someone else fixed it first: nothing saved on top, the page looks again.
+  const other = ids.find((id) => !first.on.includes(id) && id !== swapIn)!;
+  d.act((s) => fixStretch(s, stretches[1].from, stretches[1].to, [...stretches[1].on.slice(1), other]));
+  assert.equal((await fix(g)).result, "moved");
+  console.log("basketball-live-edit fix after: ok");
+}
+
+// The game page never shows an older copy over a newer one it just saved (a look that was already out lands late).
+{
+  const copy = (version: number, updatedAt: string) => ({ version, updatedAt, state: started, clockDevice: "d", updatedBy: "d", updatedByName: null });
+  assert.equal(newerLive(copy(5, "2026-12-05T10:00:05Z"), copy(4, "2026-12-05T10:00:04Z"))!.version, 5, "the late older look is ignored");
+  assert.equal(newerLive(copy(5, "2026-12-05T10:00:05Z"), copy(6, "2026-12-05T10:00:06Z"))!.version, 6);
+  assert.equal(newerLive(copy(9, "2026-12-05T10:00:05Z"), copy(1, "2026-12-05T10:05:00Z"))!.version, 1, "a game reset on the court display starts over, and is taken");
+  assert.equal(newerLive(copy(5, "2026-12-05T10:00:05Z"), null), null);
+  console.log("basketball-live-edit no older copy: ok");
 }

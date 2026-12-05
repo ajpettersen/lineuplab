@@ -1,4 +1,5 @@
 import { bumpOfflineQueueCount, releaseWriteKey, tryClaimWriteKey } from "./offline-queue.ts";
+import type { LiveState } from "./basketball-live.ts";
 
 /**
  * Starters, minutes and plus/minus from the court display, waiting to reach
@@ -13,6 +14,23 @@ export interface GameStatsPayload {
   starterIds: number[];
   playedSec: Record<string, number>;
   log: { kind: "lineup" | "score"; on: string[]; [k: string]: unknown }[];
+}
+
+/** A game's starters, minutes and logs as saved for the season stats, or null before tip-off. */
+export function gameStatsPayload(s: LiveState): GameStatsPayload | null {
+  if (s.phase === "pregame" || !s.starterIds) return null;
+  const playedSec = Object.fromEntries(
+    Object.entries(s.playedSec).filter(([id]) => /^\d+$/.test(id)).map(([id, sec]) => [id, Math.round(sec)]),
+  );
+  return {
+    starterIds: s.starterIds.filter((id) => /^\d+$/.test(id)).map(Number),
+    playedSec,
+    // Lineup changes and scoring, for plus/minus by lineup (Statistics → Lineups).
+    log: [
+      ...(s.lineupLog ?? []).map((l) => ({ kind: "lineup" as const, ...l, on: l.on.slice(0, 5) })),
+      ...(s.scoreLog ?? []).map((e) => ({ kind: "score" as const, ...e, on: e.on.slice(0, 5) })),
+    ].slice(-2000),
+  };
 }
 
 interface Waiting {

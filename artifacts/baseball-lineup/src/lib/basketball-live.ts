@@ -131,6 +131,12 @@ export interface LiveState extends Lineup {
   stints?: Record<string, { on: boolean; since: number }>;
   /** True after a change the plan didn't call for (offers Rebalance). */
   offPlan?: boolean;
+  /**
+   * The last changes saved from the game page, by id. Every device keeps them
+   * when it changes the game, so a copy without one was saved by a device that
+   * never heard of that change (lib/basketball-live-edit.ts).
+   */
+  pageEdits?: string[];
   /** Each time our five on court changed (game seconds), for minutes together by lineup. */
   lineupLog?: { at: number; on: string[] }[];
 }
@@ -1305,4 +1311,79 @@ export function upcomingPlan(s: LiveState): { shifts: string[][]; firstShift: nu
  */
 export function rotationKey(s: LiveState): string {
   return JSON.stringify([s.phase, s.half, currentShift(s), lineup(s), s.players.map((p) => p.id), s.flexIds ?? null]);
+}
+
+/** Who's on and the plan, without the "changed from the plan" flag: for telling whether the lineup changed. */
+export function lineupKey(l: Lineup): string {
+  return JSON.stringify([l.queues, l.starts, l.subsMade, l.groups ?? null, l.script ?? null, l.nextFive ?? null, l.homes ?? null, l.spotsSet ?? null, l.outIds ?? []]);
+}
+
+/**
+ * Put another copy's lineup (who's on, the plan) on this game, keeping
+ * everything else here: score, fouls, timeouts, minutes. Undo steps back.
+ */
+export function withLineupFrom(s: LiveState, other: LiveState, now: number): LiveState {
+  return withUndo(s, now, (x) => ({
+    ...x,
+    queues: other.queues,
+    starts: other.starts,
+    subsMade: other.subsMade,
+    groups: other.groups,
+    script: other.script ?? null,
+    nextFive: other.nextFive ?? null,
+    homes: other.homes,
+    spotsSet: other.spotsSet ?? null,
+    outIds: other.outIds,
+    offPlan: other.offPlan ?? false,
+  }));
+}
+
+// ── Fixing who played, after the game ─────────────────────────────────────
+
+/** Each stretch of the game with one five on court, from the lineup log (game seconds). */
+export function pastStretches(s: LiveState): { from: number; to: number; on: string[] }[] {
+  const log = s.lineupLog ?? [];
+  const end = elapsedGameSec(s);
+  return log
+    .map((l, i) => ({ from: l.at, to: Math.min(end, log[i + 1]?.at ?? end), on: l.on }))
+    .filter((x) => x.to > x.from);
+}
+
+/**
+ * After the game: who was really on court from `from` to `to` (game seconds,
+ * one stretch). Minutes move from whoever the game had there to these five,
+ * and baskets in that stretch count for their plus/minus. Doing it again with
+ * the old five puts everything back.
+ */
+export function fixStretch(s: LiveState, from: number, to: number, five: string[]): LiveState {
+  if (to <= from) return s;
+  const covered = (stretches: { from: number; to: number; on: string[] }[]) => {
+    const sec: Record<string, number> = {};
+    for (const x of stretches) {
+      const overlap = Math.min(to, x.to) - Math.max(from, x.from);
+      if (overlap > 0) for (const id of x.on) sec[id] = (sec[id] ?? 0) + overlap;
+    }
+    return sec;
+  };
+  const before = covered(pastStretches(s));
+  const on = [...new Set(five)].sort();
+  const playedSec = { ...s.playedSec };
+  for (const id of new Set([...Object.keys(before), ...on])) {
+    const delta = (on.includes(id) ? to - from : 0) - (before[id] ?? 0);
+    if (delta) playedSec[id] = Math.max(0, (playedSec[id] ?? 0) + delta);
+  }
+  // The log: whatever was on before `from` and after `to` stays; this stretch is the five.
+  const log = s.lineupLog ?? [];
+  const onAt = (t: number) => [...log].reverse().find((l) => l.at <= t)?.on ?? [];
+  const after = onAt(to);
+  const kept = [
+    ...log.filter((l) => l.at < from),
+    { at: from, on },
+    ...(log.some((l) => l.at >= to) || to < elapsedGameSec(s) ? [{ at: to, on: after }, ...log.filter((l) => l.at > to)] : []),
+  ];
+  // Drop entries that don't change the five.
+  const lineupLog = kept.filter((l, i) => i === 0 || l.on.join(",") !== kept[i - 1].on.join(","));
+  const scoreLog = (s.scoreLog ?? []).map((e) => (e.at >= from && e.at < to ? { ...e, on } : e));
+  const starterIds = from === 0 && s.starterIds ? on : s.starterIds;
+  return { ...s, playedSec, lineupLog, scoreLog, starterIds };
 }

@@ -44,6 +44,23 @@ export async function request<T>(path: string, method = "GET", body?: unknown): 
 }
 
 export const fetchSharedLive = (gameId: number) => request<{ live: SharedLive | null }>(`/basketball-games/${gameId}/live`).then((r) => r.live);
+
+/**
+ * Which copy of the shared game to keep when a look comes back: the one
+ * already here if it's newer (a save here landed while an older look was out),
+ * otherwise what the server said. A game reset on the court display starts its
+ * versions again, so a later save time wins too.
+ */
+export function newerLive(here: SharedLive | null | undefined, fresh: SharedLive | null): SharedLive | null {
+  if (here && fresh && here.version > fresh.version && !(Date.parse(fresh.updatedAt) > Date.parse(here.updatedAt))) return here;
+  return fresh;
+}
+
+/** The query every game-page piece uses for the shared live game: it never goes back to an older copy. */
+type LiveCache = { getQueryData: (key: readonly unknown[]) => unknown };
+export const liveQueryKey = (gameId: number) => ["basketball-live", gameId] as const;
+export const liveQueryFn = (qc: LiveCache, gameId: number) => async () =>
+  newerLive(qc.getQueryData(liveQueryKey(gameId)) as SharedLive | null | undefined, await fetchSharedLive(gameId));
 export const fetchGameStatus = (gameId: number) => request<{ status: string }>(`/games/${gameId}`).then((g) => g.status);
 
 /** Started, or scored, fouled or timed before tip-off. */

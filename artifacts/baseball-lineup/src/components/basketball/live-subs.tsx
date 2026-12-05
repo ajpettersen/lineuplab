@@ -1,6 +1,7 @@
 import { useEffect, useMemo, useState } from "react";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
-import { ArrowLeftRight, ListOrdered, Loader2, Scale, Undo2, X } from "lucide-react";
+import { getGetGameQueryKey } from "@workspace/api-client-react";
+import { ArrowLeftRight, ListOrdered, Loader2, RotateCcw, Scale, Undo2, X } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
 import { Dialog, DialogContent, DialogDescription, DialogFooter, DialogHeader, DialogTitle } from "@/components/ui/dialog";
@@ -13,13 +14,16 @@ import {
   courtSpots,
   currentShift,
   elapsedGameSec,
+  fixStretch,
   flexIsNext,
+  lineupKey,
   manualSub,
   nextFiveIds,
   nextSubPairs,
   onCourtIds,
   overtimeIsNext,
   pairsForFive,
+  pastStretches,
   projectMinutes,
   rotationKey,
   secondsToNextSub,
@@ -27,11 +31,13 @@ import {
   settle,
   undoLast,
   upcomingPlan,
+  withLineupFrom,
   type LiveState,
 } from "@/lib/basketball-live";
-import { canEditSubs, editLiveGame, suggestRebalance, swapInPlan, type EditResult } from "@/lib/basketball-live-edit";
-import { fetchSharedLive, type SharedLive } from "@/lib/basketball-reset";
-import { formatClock, gameLength, periodName, periodShort, periodsOf, shiftSlots } from "@/lib/basketball-rotation";
+import { canEditSubs, editLiveGame, fixKey, hasPageEdit, isPageDevice, suggestRebalance, swapInPlan, type EditResult } from "@/lib/basketball-live-edit";
+import { fetchGameStatus, liveQueryFn, liveQueryKey, newerLive, type SharedLive } from "@/lib/basketball-reset";
+import { formatClock, gameLength, minutesBefore, periodName, periodShort, periodsOf, shiftSlots } from "@/lib/basketball-rotation";
+import { gameStatsPayload, queueStats } from "@/lib/basketball-stats-outbox";
 import { BASKETBALL_SEASON_KEY, fetchBasketballSeason, normalizeSeason } from "@/lib/basketball-season";
 import { rebalanceRules, type BasketballSetup } from "@/lib/basketball-setup";
 import { minuteTargets, paceOf, seasonBeforeGame } from "@/lib/basketball-targets";
@@ -42,6 +48,35 @@ const fmt = (sec: number) => formatClock(Math.max(0, sec) / 60);
 const MOVED = "The game changed on another device while you were looking. This is updated from where it is now: check it, then save again.";
 
 type Open = { kind: "rebalance" | "plan" | "manual"; key: string; notice: string | null };
+/**
+ * How long after a save the page keeps checking that the change is still on
+ * the game. A display that was offline can save its old copy a while later.
+ */
+const WATCH_MS = 120_000;
+/** A change saved here, checked for a while in case a court display that hadn't heard of it saves over it. */
+type Watch = {
+  version: number;
+  until: number;
+  describe: string;
+  /** After the game (a fix to who played). */
+  fix: boolean;
+  /** Is it still on this game? */
+  still: (s: LiveState) => boolean;
+  /** Make it again on top of the game as it is now. */
+  again: (s: LiveState, t: number) => LiveState;
+  /** What it was made on, to tell whether that part of the game changed since. */
+  beforeKey: string;
+};
+const keyFor = (fix: boolean) => (fix ? fixKey : lineupKey);
+
+/** A moment of the game, from game seconds: "2H 7:30". `end` reads a period's last second as its end, not the next one's start. */
+function gameClock(settings: LiveState["settings"], sec: number, end = false): string {
+  const periods = periodsOf(settings);
+  const last = periods + (settings.overtimes?.length ?? 0);
+  let p = 1;
+  while (p < last && (end ? sec > minutesBefore(settings, p + 1) * 60 : sec >= minutesBefore(settings, p + 1) * 60)) p++;
+  return `${periodShort(p, periods)} ${fmt(minutesBefore(settings, p + 1) * 60 - sec)}`;
+}
 
 /**
  * Subs during a game, from its page: the same Rebalance, Manual sub and Undo as
@@ -53,8 +88,13 @@ export function LiveSubs({ gameId, setup }: { gameId: number; setup: BasketballS
   const qc = useQueryClient();
   const { toast } = useToast();
   const { data: team } = useTeamContext();
-  const liveKey = ["basketball-live", gameId];
-  const { data: live } = useQuery({ queryKey: liveKey, queryFn: () => fetchSharedLive(gameId), refetchInterval: 2_000 });
+  const liveKey = liveQueryKey(gameId);
+  const { data: live } = useQuery({ queryKey: liveKey, queryFn: liveQueryFn(qc, gameId), refetchInterval: 2_000 });
+  /** Show a copy saved here, never letting an older look that was already out land over it. */
+  const setLive = async (l: SharedLive) => {
+    await qc.cancelQueries({ queryKey: liveKey });
+    qc.setQueryData(liveKey, (here: SharedLive | null | undefined) => newerLive(here, l));
+  };
   const { data: season } = useQuery({ queryKey: BASKETBALL_SEASON_KEY, queryFn: fetchBasketballSeason, select: normalizeSeason, staleTime: 5 * 60_000 });
   const { data: savedStats } = useQuery({
     queryKey: ["basketball-game-stats", gameId],
@@ -79,25 +119,49 @@ export function LiveSubs({ gameId, setup }: { gameId: number; setup: BasketballS
   const [gridNote, setGridNote] = useState<string | null>(null);
   // Rebalance suggested after a change here left minutes uneven: for that game only, until dismissed.
   const [suggestFor, setSuggestFor] = useState<string | null>(null);
+  // A change saved here that's being checked, and one found replaced by another device.
+  const [watch, setWatch] = useState<Watch | null>(null);
+  const [lost, setLost] = useState<(Watch & { by: string }) | null>(null);
+  useEffect(() => {
+    if (!live) return;
+    // It came back (say, Undo on Court Display's "Your change replaced …").
+    if (lost?.still(live.state)) setLost(null);
+    if (!watch) return;
+    if (live.version > watch.version && !watch.still(live.state)) {
+      setLost({ ...watch, by: live.updatedByName ?? (isPageDevice(live.updatedBy) ? "The game page" : "Court Display") });
+      setWatch(null);
+    } else if (Date.now() > watch.until) {
+      setWatch(null);
+    }
+  }, [live]); // eslint-disable-line react-hooks/exhaustive-deps
+  // After the game: who was on court in each stretch, with fixes not saved yet.
+  const [fixDraft, setFixDraft] = useState<{ key: string; fives: string[][] } | null>(null);
 
   const view = useMemo(() => (canEditSubs(live) ? settle(live.state, Date.now()) : null), [live, now]); // eslint-disable-line react-hooks/exhaustive-deps
   const nameMap = useMemo(() => shortNames(view?.players ?? []), [view?.players]);
   // The game moved while a window was open (a sub on the court display, the next shift): show it again from where it is now.
   const liveKeyNow = view ? rotationKey(view) : null;
+  const ended = view?.phase === "final";
+  // What tap-to-swap was made on: the plan during the game, who played when after it.
+  const editKey = view ? (ended ? fixKey(view) : rotationKey(view)) : null;
   useEffect(() => {
     if (!open || saving) return;
-    if (liveKeyNow === null) setOpen(null);
+    if (liveKeyNow === null || ended) setOpen(null);
     else if (liveKeyNow !== open.key) setOpen({ ...open, key: liveKeyNow, notice: MOVED });
-  }, [liveKeyNow, open, saving]);
+  }, [liveKeyNow, open, saving, ended]);
   // Same for swaps not saved yet: they were made on a game that has moved on.
   useEffect(() => {
     if (saving) return;
-    if (picked && liveKeyNow !== (draft?.key ?? picked.key)) setPicked(null);
-    if (draft && liveKeyNow !== draft.key) {
+    if (picked && editKey !== picked.key) setPicked(null);
+    if (draft && editKey !== draft.key) {
       setDraft(null);
       setGridNote("The game changed on another device, so your swaps weren't saved. This is the plan from where the game is now.");
     }
-  }, [liveKeyNow, draft, picked, saving]);
+    if (fixDraft && editKey !== fixDraft.key) {
+      setFixDraft(null);
+      setGridNote("Who played was changed on another device, so your fixes weren't saved. This is what it says now.");
+    }
+  }, [editKey, draft, fixDraft, picked, saving]);
   if (!view) return null;
   const nameOf = (id: string) => nameMap.get(id) ?? id;
 
@@ -113,7 +177,7 @@ export function LiveSubs({ gameId, setup }: { gameId: number; setup: BasketballS
   const periods = periodsOf(view.settings);
   const otNext = overtimeIsNext(view);
   const inOvertime = view.half > periods;
-  const canPlan = !otNext && !inOvertime;
+  const canPlan = !ended && !otNext && !inOvertime;
   const onIds = new Set(onCourtIds(view));
   const pairs = nextSubPairs(view);
   const toNext = secondsToNextSub(view);
@@ -123,9 +187,68 @@ export function LiveSubs({ gameId, setup }: { gameId: number; setup: BasketballS
   const shown = draft?.shifts ?? base.shifts;
   const planSlots = shiftSlots(view.settings).filter((x, i) => i >= base.firstShift && !x.flex);
   const at = (k: number) => (planSlots[k] ? `${periodShort(planSlots[k].period, periods)} ${fmt((view.settings.halfMinutes - planSlots[k].startMin) * 60)}` : "");
+  const myName = team?.currentUser?.displayName ?? null;
+  /**
+   * After a save here: show it, and keep checking for a while that it's still
+   * on the game (a court display that hadn't heard of it could save over it).
+   */
+  const keep = (r: Extract<EditResult, { result: "done" }>, describe: string, fix = false, again?: Watch["again"]) => {
+    void setLive(r.live);
+    setLost(null);
+    if (!r.edit) return setWatch(null);
+    const saved = r.live.state;
+    const edit = r.edit;
+    setWatch({
+      version: r.live.version,
+      until: Date.now() + WATCH_MS,
+      describe,
+      fix,
+      still: (s) => hasPageEdit(s, edit),
+      again: again ?? ((s, t) => withLineupFrom(s, saved, t)),
+      beforeKey: keyFor(fix)(r.before),
+    });
+    // A display that saved over it shows up on the next looks; look once more soon in case those pause.
+    setTimeout(() => void qc.invalidateQueries({ queryKey: liveKey }), 2_500);
+  };
+  /** Saved stats follow a fix after the game (the court display does this during it). */
+  const sendStats = async (s: LiveState) => {
+    const payload = gameStatsPayload(s);
+    if (payload) await queueStats(gameId, payload);
+    [["basketball-game-stats", gameId], BASKETBALL_SEASON_KEY, ["basketball-lineups"]].forEach((queryKey) => void qc.invalidateQueries({ queryKey }));
+  };
+  /** Fixes after the game stop once a final score is saved (another coach may have just saved it). */
+  const scoreSaved = async () => {
+    const status = await fetchGameStatus(gameId).catch(() => null);
+    if (status !== "completed") return false;
+    toast({ title: "Nothing changed", description: "This game has a final score now, so who played can't be changed." });
+    [getGetGameQueryKey(gameId), liveKey].forEach((queryKey) => void qc.invalidateQueries({ queryKey }));
+    return true;
+  };
+  const applyAgain = async () => {
+    if (!lost || !live) return;
+    setSaving(true);
+    try {
+      if (lost.fix && (await scoreSaved())) return setLost(null);
+      const keyOf = lost.fix ? fixKey : rotationKey;
+      const r = await editLiveGame({ gameId, seenKey: keyOf(settle(live.state, Date.now())), keyOf, change: lost.again, describe: lost.describe, name: myName });
+      if (r.result === "done") {
+        keep(r, lost.describe, lost.fix, lost.again);
+        if (lost.fix) await sendStats(r.live.state);
+        toast({ title: "Applied again", description: "Court Display shows it within a second." });
+      } else if (r.result === "moved") {
+        void setLive(r.latest);
+        toast({ title: "Nothing changed yet", description: "The game changed again just now. Look at it, then apply it again if you still want to." });
+      } else {
+        toast({ title: "Nothing changed", description: r.result === "none" ? "The game isn't under way any more." : "Try again.", variant: r.result === "nothing" ? "destructive" : undefined });
+        void qc.invalidateQueries({ queryKey: liveKey });
+      }
+    } finally {
+      setSaving(false);
+    }
+  };
   const tapPill = (row: number, id: string) => {
     setGridNote(null);
-    if (!picked || picked.row !== row) return setPicked({ row, id, key: rotationKey(view) });
+    if (!picked || picked.row !== row) return setPicked({ row, id, key: editKey! });
     if (picked.id === id) return setPicked(null);
     const next = swapInPlan(shown, row, picked.id, id);
     setPicked(null);
@@ -138,9 +261,9 @@ export function LiveSubs({ gameId, setup }: { gameId: number; setup: BasketballS
     setSaving(true);
     const plan = { shifts: draft.shifts, firstShift: base.firstShift };
     try {
-      const r = await editLiveGame({ gameId, seenKey: draft.key, change: (s, t) => applyRebalance(s, t, plan), describe: "changed the planned subs", name: team?.currentUser?.displayName ?? null });
+      const r = await editLiveGame({ gameId, seenKey: draft.key, change: (s, t) => applyRebalance(s, t, plan), describe: "changed the planned subs", name: myName });
       if (r.result === "done") {
-        qc.setQueryData(liveKey, r.live);
+        keep(r, "changed the planned subs");
         checkEven(r);
         setDraft(null);
         toast({ title: "Saved", description: "Court Display shows it within a second. Undo puts the old plan back." });
@@ -149,7 +272,7 @@ export function LiveSubs({ gameId, setup }: { gameId: number; setup: BasketballS
       } else {
         setDraft(null);
         setGridNote(r.result === "none" ? "The game isn't under way right now, so nothing was saved." : "The game changed on another device, so your swaps weren't saved. This is the plan from where the game is now.");
-        if (r.result === "moved") qc.setQueryData(liveKey, r.latest);
+        if (r.result === "moved") void setLive(r.latest);
         else void qc.invalidateQueries({ queryKey: liveKey });
       }
     } finally {
@@ -157,15 +280,15 @@ export function LiveSubs({ gameId, setup }: { gameId: number; setup: BasketballS
     }
   };
   const projected = draft ? projectMinutes(applyRebalance(view, now, { shifts: draft.shifts, firstShift: base.firstShift })).sec : null;
-  const pill = (row: number, id: string, tone: "on" | "new" | "bench", spot?: number) => {
+  const pill = (row: number, id: string, tone: "on" | "new" | "bench", spot?: number, onTap = tapPill, label = at(row)) => {
     const on = picked?.row === row && picked.id === id;
     return (
       <button
         key={id}
         type="button"
-        onClick={() => tapPill(row, id)}
+        onClick={() => onTap(row, id)}
         aria-pressed={on}
-        aria-label={`${at(row)}: ${nameOf(id)}${spot ? `, spot ${spot}` : ", bench"}`}
+        aria-label={`${label}: ${nameOf(id)}${spot ? `, spot ${spot}` : ", bench"}`}
         className={`inline-flex min-h-10 touch-manipulation select-none items-center justify-center gap-1 whitespace-nowrap rounded-full border px-3 py-1 text-sm font-semibold shadow-sm ${
           tone === "new" ? "border-primary/50 bg-primary/10 text-primary" : tone === "bench" ? "border-dashed border-border bg-background text-muted-foreground shadow-none" : "border-border bg-muted/60 text-foreground"
         } ${on ? "ring-2 ring-primary ring-offset-1" : ""}`}
@@ -190,14 +313,14 @@ export function LiveSubs({ gameId, setup }: { gameId: number; setup: BasketballS
     if (!open) return;
     setSaving(true);
     try {
-      const r = await editLiveGame({ gameId, seenKey: open.key, change, describe, name: team?.currentUser?.displayName ?? null });
+      const r = await editLiveGame({ gameId, seenKey: open.key, change, describe, name: myName });
       if (r.result === "done") {
-        qc.setQueryData(liveKey, r.live);
+        keep(r, describe);
         if (open.kind !== "rebalance") checkEven(r);
         setOpen(null);
         toast({ title: "Saved", description: "Court Display shows it within a second." });
       } else if (r.result === "moved") {
-        qc.setQueryData(liveKey, r.latest);
+        void setLive(r.latest);
         const t = Date.now();
         setNow(t);
         setOpen({ ...open, key: rotationKey(settle(r.latest.state, t)), notice: MOVED });
@@ -217,17 +340,89 @@ export function LiveSubs({ gameId, setup }: { gameId: number; setup: BasketballS
     }
   };
 
+  // After the game: who was on court in each stretch, and fixing it (tap-to-swap, as with the plan).
+  const stretches = ended ? pastStretches(view) : [];
+  const baseFives = stretches.map((x) => x.on);
+  const fives = fixDraft?.fives ?? baseFives;
+  const same = (a: string[], b: string[]) => [...a].sort().join(",") === [...b].sort().join(",");
+  const fixesIn = (fs: string[][]) => stretches.map((x, k) => ({ ...x, five: fs[k] })).filter((x, k) => !same(fs[k], baseFives[k]));
+  const applyFixes = (fixes: { from: number; to: number; five: string[] }[]) => (s: LiveState) => fixes.reduce((x, f) => fixStretch(x, f.from, f.to, f.five), s);
+  const stretchLabel = (k: number) => (stretches[k] ? `${gameClock(view.settings, stretches[k].from)} – ${gameClock(view.settings, stretches[k].to, true)}` : "");
+  const tapFix = (row: number, id: string) => {
+    setGridNote(null);
+    if (!picked || picked.row !== row) return setPicked({ row, id, key: editKey! });
+    if (picked.id === id) return setPicked(null);
+    const next = swapInPlan(fives, row, picked.id, id);
+    setPicked(null);
+    if (next === fives) return;
+    if (fixesIn(next).length === 0) return setFixDraft(null);
+    setFixDraft({ key: fixDraft?.key ?? picked.key, fives: next });
+  };
+  const saveFixes = async () => {
+    if (!fixDraft) return;
+    const fixes = fixesIn(fixDraft.fives);
+    if (fixes.length === 0) return setFixDraft(null);
+    const change = applyFixes(fixes);
+    const describe = "fixed who played when";
+    setSaving(true);
+    try {
+      if (await scoreSaved()) return setFixDraft(null);
+      const r = await editLiveGame({ gameId, seenKey: fixDraft.key, keyOf: fixKey, change, describe, name: myName });
+      if (r.result === "done") {
+        keep(r, describe, true, change);
+        setFixDraft(null);
+        await sendStats(r.live.state);
+        toast({ title: "Saved", description: "Minutes, plus/minus and the saved stats follow. Swap them back to undo." });
+      } else if (r.result === "nothing") {
+        toast({ title: "Nothing changed", description: "Couldn't reach the server. Try again.", variant: "destructive" });
+      } else {
+        setFixDraft(null);
+        setGridNote(r.result === "moved" ? "Who played was changed on another device, so your fixes weren't saved. This is what it says now." : "This game can't be changed here right now, so nothing was saved.");
+        if (r.result === "moved") void setLive(r.latest);
+        else void qc.invalidateQueries({ queryKey: liveKey });
+      }
+    } finally {
+      setSaving(false);
+    }
+  };
+  const fixedSec = ended ? (fixDraft ? applyFixes(fixesIn(fixDraft.fives))(view).playedSec : view.playedSec) : null;
+
   const status =
-    view.phase === "halftime" ? "Halftime"
+    ended ? "The game has ended"
+    : view.phase === "halftime" ? "Halftime"
     : `${periodName(view.half, periods)} · ${fmt(view.clockSec)}${view.runningSince ? "" : " (clock stopped)"}`;
 
   return (
     <Card>
       <CardHeader className="pb-2">
-        <CardTitle>Subs during the game</CardTitle>
-        <p className="text-sm text-muted-foreground">Changes here go to Court Display too, within a second. {status}.</p>
+        <CardTitle>{ended ? "Who played" : "Subs during the game"}</CardTitle>
+        <p className="text-sm text-muted-foreground">
+          {ended
+            ? "The game has ended. Until a final score is saved, you can fix who was on court when; minutes, plus/minus and the saved stats follow."
+            : `Changes here go to Court Display too, within a second. ${status}.`}
+        </p>
       </CardHeader>
       <CardContent className="space-y-3">
+        {lost && live && (
+          <div className="space-y-2 rounded-md border border-amber-300 bg-amber-50 px-3 py-2 text-amber-950 dark:border-amber-800 dark:bg-amber-950/40 dark:text-amber-100">
+            <p className="text-sm font-semibold">
+              Your change ({lost.describe}) isn't on the game any more. {lost.by} saved the game right after, from a copy that didn't have it yet.
+            </p>
+            {keyFor(lost.fix)(live.state) !== lost.beforeKey && (
+              <p className="text-sm">
+                {lost.fix ? "Who played was changed there too since then. Applying yours again replaces that." : "The lineup changed there too since then. Applying yours again puts your lineup back in place of that one."}
+              </p>
+            )}
+            <p className="text-xs">If someone undid it on purpose, leave it.</p>
+            <span className="flex flex-wrap gap-2">
+              <Button size="sm" className="gap-1" disabled={saving} onClick={() => void applyAgain()}>
+                {saving ? <Loader2 className="h-4 w-4 animate-spin" /> : <RotateCcw className="h-4 w-4" />} Apply it again
+              </Button>
+              <Button size="sm" variant="ghost" onClick={() => setLost(null)}>Leave it</Button>
+            </span>
+          </div>
+        )}
+        {!ended && (<>
         <div className="text-sm">
           <span className="font-semibold">On court: </span>
           {courtSpots(view).map((x) => nameOf(x.id)).join(", ")}
@@ -252,10 +447,10 @@ export function LiveSubs({ gameId, setup }: { gameId: number; setup: BasketballS
               // Undo is one tap, as on the court display: it goes on whatever the game is now.
               const key = rotationKey(view);
               setSaving(true);
-              void editLiveGame({ gameId, seenKey: key, change: undoLast, describe: "undid the last lineup change", name: team?.currentUser?.displayName ?? null })
+              void editLiveGame({ gameId, seenKey: key, change: undoLast, describe: "undid the last lineup change", name: myName })
                 .then((r) => {
                   if (r.result === "done") {
-                    qc.setQueryData(liveKey, r.live);
+                    keep(r, "undid the last lineup change");
                     toast({ title: "Undone", description: "Court Display shows it within a second." });
                   } else {
                     toast({ title: "Nothing changed", description: r.result === "moved" ? "The game changed on another device just now. Look again, then undo if you still want to." : "Try again." });
@@ -277,10 +472,61 @@ export function LiveSubs({ gameId, setup }: { gameId: number; setup: BasketballS
             </span>
           </div>
         )}
+        </>)}
         {live?.updatedByName && live.lastChange && (
           <p className="text-xs text-muted-foreground">Last change: {live.updatedByName} {live.lastChange}.</p>
         )}
-        {canPlan && shown.length > 0 && (
+        {ended && (
+          <div className="space-y-2 border-t pt-3">
+            {stretches.length === 0 ? (
+              <p className="text-sm text-muted-foreground">This game has no record of who was on court when, so there's nothing to fix here.</p>
+            ) : (
+              <>
+                <div className="flex flex-wrap items-center justify-between gap-2">
+                  <div className="text-sm font-semibold">On court</div>
+                  {picked ? (
+                    <span className="text-xs text-muted-foreground">
+                      Moving <span className="font-medium text-foreground">{nameOf(picked.id)}</span>: tap another player at {stretchLabel(picked.row)}
+                      <button type="button" className="ml-2 inline-flex h-6 w-6 items-center justify-center align-middle text-muted-foreground hover:text-foreground" onClick={() => setPicked(null)} aria-label="Cancel swap">
+                        <X className="h-3.5 w-3.5" />
+                      </button>
+                    </span>
+                  ) : (
+                    <span className="text-xs text-muted-foreground">Tap a player, then a bench player in the same row, to swap who played.</span>
+                  )}
+                </div>
+                {gridNote && <p className="rounded-md border border-primary/40 bg-primary/5 px-3 py-2 text-sm font-semibold">{gridNote}</p>}
+                <div className="divide-y rounded-md border">
+                  {fives.map((five, k) => {
+                    const changed = fixDraft && !same(five, baseFives[k]);
+                    return (
+                      <div key={k} className={`grid gap-2 p-2 sm:grid-cols-[8rem_1fr] sm:items-center ${changed ? "bg-primary/5" : ""}`}>
+                        <div className="font-mono text-sm font-semibold tabular-nums">{stretchLabel(k)}</div>
+                        <div className="space-y-1.5">
+                          <div className="flex flex-wrap gap-1.5">{five.map((id) => pill(k, id, baseFives[k].includes(id) ? "on" : "new", undefined, tapFix, stretchLabel(k)))}</div>
+                          <div className="flex flex-wrap items-center gap-1.5">
+                            <span className="mr-1 text-xs font-semibold uppercase tracking-wider text-muted-foreground">Bench</span>
+                            {view.players.map((p) => p.id).filter((id) => !five.includes(id)).map((id) => pill(k, id, "bench", undefined, tapFix, stretchLabel(k)))}
+                          </div>
+                        </div>
+                      </div>
+                    );
+                  })}
+                </div>
+                {fixedSec && (
+                  <MinutesAtEnd players={view.players.map((p) => p.id)} projected={fixedSec} targets={targets} nameOf={nameOf} title={fixDraft ? "Minutes with these fixes" : "Minutes"} />
+                )}
+                {fixDraft && (
+                  <div className="flex flex-wrap gap-2">
+                    <Button disabled={saving} onClick={() => void saveFixes()}>{saving ? <Loader2 className="mr-1 h-4 w-4 animate-spin" /> : null}Save fixes</Button>
+                    <Button variant="outline" disabled={saving} onClick={() => { setFixDraft(null); setPicked(null); }}>Cancel</Button>
+                  </div>
+                )}
+              </>
+            )}
+          </div>
+        )}
+        {canPlan && !ended && shown.length > 0 && (
           <div className="space-y-2 border-t pt-3">
             <div className="flex flex-wrap items-center justify-between gap-2">
               <div className="text-sm font-semibold">Rest of the game</div>

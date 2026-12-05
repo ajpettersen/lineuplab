@@ -51,7 +51,7 @@ import { FlexFiveDialog, FlexLengthField, type FlexChoice } from "@/components/b
 import { ResetGame } from "@/components/basketball/reset-game";
 import { LiveSubs } from "@/components/basketball/live-subs";
 import { DeleteGameButton } from "@/components/delete-game-button";
-import { fetchSharedLive, hasPlay } from "@/lib/basketball-reset";
+import { hasPlay, liveQueryFn, liveQueryKey } from "@/lib/basketball-reset";
 import { BASKETBALL_SEASON_KEY } from "@/lib/basketball-season";
 import { ShareGameDialog } from "@/components/basketball/share-game-dialog";
 import { FixOrderForRules } from "@/components/basketball/fix-order-button";
@@ -450,7 +450,7 @@ export default function BasketballGame() {
     select: normalizeLineup,
   });
   // The shared live game (the same copy Reset and Subs during the game use), to say in the delete confirm if it's being played.
-  const { data: live } = useQuery({ queryKey: ["basketball-live", id], enabled: !!id && canEdit, queryFn: () => fetchSharedLive(id) });
+  const { data: live } = useQuery({ queryKey: liveQueryKey(id), enabled: !!id && canEdit, queryFn: liveQueryFn(qc, id) });
   const { data: stats } = useQuery({
     queryKey: ["basketball-game-stats", id],
     enabled: !!id,
