@@ -104,6 +104,7 @@ import { FieldCell } from "@/components/game-detail/field-cell";
 import { BenchArea } from "@/components/game-detail/bench-area";
 import { SortableBattingRow } from "@/components/game-detail/sortable-batting-row";
 import { usePermission } from "@/hooks/use-permission";
+import { DeleteGameButton } from "@/components/delete-game-button";
 import { useTeamSettings } from "@/hooks/use-team-settings";
 import { effectiveStatus } from "@/lib/game-status";
 import { PitchCountsCard } from "@/components/pitch-counts-card";
@@ -4870,6 +4871,8 @@ export default function GameDetail() {
           onOpenChange={setBoxScoreOpen}
         />
       )}
+
+      {can("partial") && <DeleteGameButton game={game} />}
 
       {editGameOpen && (
         <EditGameDialog

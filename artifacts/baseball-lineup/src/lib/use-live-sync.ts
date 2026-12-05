@@ -59,6 +59,8 @@ export function useLiveSync({
   const [online, setOnline] = useState(true);
   const [conflict, setConflict] = useState<{ name: string; change: string; state: LiveState } | null>(null);
   const [ready, setReady] = useState(false);
+  // The game was deleted (the server says it doesn't exist): nothing here can be saved to it.
+  const [gone, setGone] = useState(false);
 
   const flush = useCallback(async () => {
     if (!canWrite || sending.current || !pending.current) return;
@@ -70,7 +72,15 @@ export function useLiveSync({
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify({ baseVersion: version.current, state: item.state, deviceId: me, change: item.change, name: myName, takeClock: item.takeClock }),
       });
+      if (r.status === 404) {
+        // Deleted: keep the change here and try now and then, in case the game is restored.
+        setGone(true);
+        setOnline(true);
+        setTimeout(() => void flush(), RETRY_MS * 10);
+        return;
+      }
       if (!r.ok) throw new Error(String(r.status));
+      setGone(false);
       const body = (await r.json()) as { live: RemoteLive; replaced: RemoteLive | null };
       version.current = body.live.version;
       setClockDevice(body.live.clockDevice);
@@ -115,10 +125,15 @@ export function useLiveSync({
         try {
           const since = version.current;
           const r = await fetch(`${BASE}/api/basketball-games/${gameId}/live${since !== null ? `?since=${since}` : ""}`);
-          if (r.status === 204) {
+          if (r.status === 404) {
             setOnline(true);
+            setGone(true);
+          } else if (r.status === 204) {
+            setOnline(true);
+            setGone(false);
           } else if (r.ok) {
             setOnline(true);
+            setGone(false);
             const { live } = (await r.json()) as { live: RemoteLive | null };
             const first = !ready;
             if (live && (version.current === null || live.version > version.current)) {
@@ -154,6 +169,8 @@ export function useLiveSync({
   return {
     deviceId: me,
     ready,
+    /** The game was deleted. */
+    gone,
     online,
     activity,
     /** True when this device runs the clock (or nobody has claimed it yet). */

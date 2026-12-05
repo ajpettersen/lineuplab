@@ -1512,6 +1512,14 @@ export default function BasketballCourtDisplay({ framed = false }: { /** Already
         {basketRow()}
       </header>
 
+      {/* The game was deleted (on the game page or the schedule, maybe on another device). */}
+      {sync.gone && (
+        <div className="flex shrink-0 flex-wrap items-center gap-x-4 gap-y-1 border-b bg-destructive/10 px-3 py-1.5 text-sm font-semibold text-destructive pad:px-5">
+          This game was deleted, so nothing here is saved.
+          <Link href="/games" className="underline underline-offset-2">Back to the schedule</Link>
+        </div>
+      )}
+
       {/* Second-coach mode: offline, or both coaches changed something at once. */}
       {(!sync.online || sync.conflict) && (
         <div className="flex shrink-0 flex-wrap items-center gap-x-4 gap-y-1 border-b bg-muted/40 px-3 py-1.5 text-sm pad:px-5">
