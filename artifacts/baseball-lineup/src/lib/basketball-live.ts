@@ -16,6 +16,7 @@
 // Pure functions over plain JSON, so the state can live in localStorage and be
 // tested with plain Node (test/basketball-live.test.ts).
 
+import { basketsFrom, type Basket } from "@workspace/scoring/basketball";
 import { placeInSpots, rebalance, type RebalanceResult, type RebalanceRules } from "./basketball-rebalance.ts";
 import {
   CUSTOM_GROUP,
@@ -140,6 +141,8 @@ export interface ScoreEvent {
   half: number;
   at: number;
   on: string[];
+  /** Our player who scored, when the scorer said (setScorer). Never changes the score or plus/minus. */
+  by?: string;
 }
 
 /** Fouls that put a player out of the game. */
@@ -308,6 +311,31 @@ export function addPoints(s: LiveState, team: "us" | "them", pts: number, now = 
     score: { ...score, [team]: nextScore },
     scoreLog: [...(x.scoreLog ?? []), { team, pts: applied, half: x.half, at: Math.round(elapsedGameSec(x)), on: onCourtIds(x) }],
   };
+}
+
+/** The baskets so far, oldest first, with the minus button's corrections taken off (the newest one still standing first). */
+export function baskets(s: Pick<LiveState, "scoreLog">): Basket[] {
+  return basketsFrom(s.scoreLog ?? []);
+}
+
+/** Say (or change, or with null take back) who scored one of our baskets; `id` is from `baskets`. */
+export function setScorer(s: LiveState, id: number, playerId: string | null): LiveState {
+  const basket = baskets(s).find((b) => b.id === id);
+  if (!basket || basket.team !== "us" || basket.by === playerId) return s;
+  if (playerId !== null && !s.players.some((p) => p.id === playerId)) return s;
+  const scoreLog = s.scoreLog!.map((e, i) => {
+    if (i !== id) return e;
+    const { by: _, ...rest } = e;
+    return playerId === null ? rest : { ...rest, by: playerId };
+  });
+  return { ...s, scoreLog };
+}
+
+/** Points by player, for the baskets someone was credited with. */
+export function playerPoints(s: Pick<LiveState, "scoreLog">): Record<string, number> {
+  const points: Record<string, number> = {};
+  for (const b of baskets(s)) if (b.by) points[b.by] = (points[b.by] ?? 0) + b.pts;
+  return points;
 }
 
 export function foulsOf(s: LiveState, id: string): number {

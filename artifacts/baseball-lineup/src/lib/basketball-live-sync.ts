@@ -40,6 +40,10 @@ export function describeChange(prev: LiveState | null, next: LiveState, nameOf: 
   const them = (next.score?.them ?? 0) - (prev.score?.them ?? 0);
   if (us) parts.push(`${us > 0 ? "+" : ""}${us} us`);
   if (them) parts.push(`${them > 0 ? "+" : ""}${them} ${opponent}`);
+  (next.scoreLog ?? []).forEach((e, i) => {
+    const was = prev.scoreLog?.[i];
+    if (was && was.by !== e.by) parts.push(e.by ? `${e.pts} for ${nameOf(e.by)}` : `took back who scored a ${e.pts}`);
+  });
   for (const [id, n] of Object.entries(next.fouls ?? {})) {
     const before = prev.fouls?.[id] ?? 0;
     if (n > before) parts.push(`foul on ${nameOf(id)} (${n})`);

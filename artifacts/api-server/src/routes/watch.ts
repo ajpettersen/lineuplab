@@ -142,6 +142,18 @@ router.get("/watch/:token", async (req, res): Promise<void> => {
       })
       .from(basketballLiveGamesTable)
       .where(and(eq(basketballLiveGamesTable.gameId, game.id), eq(basketballLiveGamesTable.userId, game.userId)));
+    // Who scored, when the scorer said: by number unless the coach allowed names.
+    const players = live
+      ? await db
+          .select({ id: playersTable.id, name: playersTable.name, number: playersTable.number })
+          .from(playersTable)
+          .where(and(eq(playersTable.userId, game.userId), isNull(playersTable.deletedAt)))
+      : [];
+    const playerLabel = (id: string): string => {
+      const player = players.find((p) => String(p.id) === id);
+      if (!player) return "A player";
+      return game.showNames ? player.name : player.number != null ? `#${player.number}` : "A player";
+    };
     res.set("Cache-Control", "no-store");
     res.json({
       teamName: settings?.teamName ?? "Our team",
@@ -149,7 +161,7 @@ router.get("/watch/:token", async (req, res): Promise<void> => {
       opponent: game.opponent,
       gameDate: game.gameDate,
       location: game.location,
-      ...basketballScoreboard({ status: game.status, us: game.ourScore, them: game.opponentScore }, live ?? null, new Date()),
+      ...basketballScoreboard({ status: game.status, us: game.ourScore, them: game.opponentScore }, live ?? null, new Date(), playerLabel),
       streamUrl: game.streamUrl,
       streamDelaySeconds: game.streamDelaySeconds,
     });
