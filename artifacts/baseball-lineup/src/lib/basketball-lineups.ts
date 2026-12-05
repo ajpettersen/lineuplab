@@ -66,7 +66,7 @@ export function lineupStats(games: GameLog[]): { fives: FiveLine[]; players: Pla
       five(l.on, game.gameId).seconds += Math.max(0, end - l.at);
     });
     for (const e of game.events) {
-      if (e.kind === "lineup") continue;
+      if (e.kind === "lineup" || e.pts === 0) continue; // 0: a basket taken back
       const forUs = e.team === "us" ? e.pts : 0;
       const against = e.team === "them" ? e.pts : 0;
       if (e.on.length === 5) {
