@@ -1,8 +1,10 @@
 import { createHmac, timingSafeEqual } from "node:crypto";
 import { Router, type IRouter } from "express";
-import { and, asc, eq, isNull } from "drizzle-orm";
-import { db, gameEventsTable, gamesTable, lineupEntriesTable, playersTable, teamSettingsTable } from "@workspace/db";
+import { and, asc, eq, isNull, sql } from "drizzle-orm";
+import { basketballLiveGamesTable, db, gameEventsTable, gamesTable, lineupEntriesTable, playersTable, teamSettingsTable } from "@workspace/db";
 import { replay, type GameEvent } from "@workspace/scoring";
+import { getSportProfile } from "@workspace/sport-profiles";
+import { basketballScoreboard } from "../lib/basketballWatch";
 import { verifyPassword } from "../lib/passwords";
 
 /**
@@ -113,9 +115,46 @@ router.get("/watch/:token", async (req, res): Promise<void> => {
   }
 
   const [settings] = await db
-    .select({ teamName: teamSettingsTable.teamName, teamShortName: teamSettingsTable.teamShortName })
+    .select({ teamName: teamSettingsTable.teamName, teamShortName: teamSettingsTable.teamShortName, sport: teamSettingsTable.sport })
     .from(teamSettingsTable)
     .where(eq(teamSettingsTable.userId, game.userId));
+
+  if (getSportProfile(settings?.sport).id === "basketball") {
+    // Only the parts of the live game the scoreboard is built from: the rest
+    // (lineups, minutes, who's out) never leaves the database, and the whole
+    // thing is big for something every family asks for every few seconds.
+    const part = (key: string) => sql<unknown>`${basketballLiveGamesTable.state} -> ${key}::text`;
+    const [live] = await db
+      .select({
+        updatedAt: basketballLiveGamesTable.updatedAt,
+        phase: part("phase"),
+        half: part("half"),
+        clockSec: part("clockSec"),
+        runningSince: part("runningSince"),
+        score: part("score"),
+        scoreLog: part("scoreLog"),
+        teamFouls: part("teamFouls"),
+        oppFouls: part("oppFouls"),
+        timeoutBy: part("timeoutBy"),
+        halfMinutes: sql<unknown>`${basketballLiveGamesTable.state} #> '{settings,halfMinutes}'`,
+        periods: sql<unknown>`${basketballLiveGamesTable.state} #> '{settings,periods}'`,
+        overtimes: sql<unknown>`${basketballLiveGamesTable.state} #> '{settings,overtimes}'`,
+      })
+      .from(basketballLiveGamesTable)
+      .where(and(eq(basketballLiveGamesTable.gameId, game.id), eq(basketballLiveGamesTable.userId, game.userId)));
+    res.set("Cache-Control", "no-store");
+    res.json({
+      teamName: settings?.teamName ?? "Our team",
+      teamShortName: settings?.teamShortName ?? "Us",
+      opponent: game.opponent,
+      gameDate: game.gameDate,
+      location: game.location,
+      ...basketballScoreboard({ status: game.status, us: game.ourScore, them: game.opponentScore }, live ?? null, new Date()),
+      streamUrl: game.streamUrl,
+      streamDelaySeconds: game.streamDelaySeconds,
+    });
+    return;
+  }
 
   const rows = await db
     .select({ seq: gameEventsTable.seq, type: gameEventsTable.type, payload: gameEventsTable.payload })

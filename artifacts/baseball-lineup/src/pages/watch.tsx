@@ -3,6 +3,7 @@ import { useRoute, useSearch } from "wouter";
 import { Loader2 } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
+import { BasketballWatch, type BasketballWatchSnapshot } from "@/components/basketball/watch-game";
 
 /**
  * The page families open. Public, no sign-in, optionally behind a code.
@@ -69,6 +70,7 @@ export default function Watch() {
   const token = params?.token ?? "";
   const overlay = new URLSearchParams(useSearch()).get("overlay") === "1";
   const [snapshot, setSnapshot] = useState<Snapshot | null>(null);
+  const [basketball, setBasketball] = useState<{ snapshot: BasketballWatchSnapshot; receivedAt: number } | null>(null);
   const [needsCode, setNeedsCode] = useState(false);
   const [code, setCode] = useState("");
   const [error, setError] = useState<string | null>(null);
@@ -88,7 +90,13 @@ export default function Watch() {
         else if (r.status === 404) setMissing(true);
         else if (r.ok) {
           setNeedsCode(false);
-          const body = (await r.json()) as Snapshot;
+          const raw = (await r.json()) as Snapshot | BasketballWatchSnapshot;
+          if ("sport" in raw && raw.sport === "basketball") {
+            setBasketball({ snapshot: raw, receivedAt: Date.now() });
+            if (!stopped) timer = setTimeout(tick, POLL_MS);
+            return;
+          }
+          const body = raw as Snapshot;
           // OBS burns the score in at capture time, so no delay there.
           const lag = overlay ? 0 : (body.streamUrl ? body.streamDelaySeconds : 0) * 1000;
           delayed.current.push({ at: Date.now() + lag, snapshot: body });
@@ -152,6 +160,8 @@ export default function Watch() {
       </Centered>
     );
   }
+
+  if (basketball) return <BasketballWatch {...basketball} overlay={overlay} />;
 
   if (!snapshot) return <Centered><Loader2 className="h-6 w-6 animate-spin text-muted-foreground" /></Centered>;
 
