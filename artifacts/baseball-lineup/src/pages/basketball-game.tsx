@@ -48,6 +48,7 @@ import { toastError } from "@/lib/toast-error";
 import { QuickScoreDialog } from "@/components/quick-score-dialog";
 import { SeasonPriorityButton, SeasonPriorityNotes, useSeasonPriority } from "@/components/basketball/season-priority";
 import { FlexFiveDialog, FlexLengthField, type FlexChoice } from "@/components/basketball/flex-controls";
+import { ResetGame } from "@/components/basketball/reset-game";
 import { ShareGameDialog } from "@/components/basketball/share-game-dialog";
 import { FixOrderForRules } from "@/components/basketball/fix-order-button";
 import { fivesFromOrder, fivesOrder, fivesToShifts, flipFives, homeSpots, moveToSpot, settleFives, type Fives } from "@/lib/basketball-fives";
@@ -960,6 +961,10 @@ export default function BasketballGame() {
             setFlexOpen(false);
           }}
         />
+      )}
+
+      {canEdit && setup && lineup !== undefined && game.status !== "completed" && (
+        <ResetGame gameId={id} opponent={game.opponent} setup={setup} lineup={lineup} tracked={!!stats?.tracked} />
       )}
 
       {lineupOpen && setup && (
