@@ -3,12 +3,17 @@
 // group was on court, how long they played together, and each player's +/-.
 // Pure functions, tested in test/basketball-lineups.test.ts.
 
+import { basketsFrom } from "@workspace/scoring/basketball";
+
 export interface LogScore {
   kind?: "score";
   team: "us" | "them";
   pts: number;
+  half?: number;
   at: number;
   on: string[];
+  /** Our player who scored, when the scorer said. */
+  by?: string;
 }
 
 export interface LogLineup {
@@ -41,13 +46,27 @@ export interface PlayerPlusMinus {
   plusMinus: number;
   pointsFor: number;
   pointsAgainst: number;
+  /** Seconds on court, from the lineup changes. */
+  seconds: number;
+  /** Games they were on court in. */
+  games: number;
+  /** Points they scored (baskets credited to them, minus-button corrections taken off). */
+  points: number;
 }
 
 const keyOf = (ids: string[]) => [...ids].sort().join(",");
 
 export function lineupStats(games: GameLog[]): { fives: FiveLine[]; players: PlayerPlusMinus[] } {
   const fives = new Map<string, FiveLine & { gameIds: Set<number> }>();
-  const players = new Map<string, PlayerPlusMinus>();
+  const players = new Map<string, PlayerPlusMinus & { gameIds: Set<number> }>();
+  const player = (id: string) => {
+    let p = players.get(id);
+    if (!p) {
+      p = { id, plusMinus: 0, pointsFor: 0, pointsAgainst: 0, seconds: 0, games: 0, points: 0, gameIds: new Set() };
+      players.set(id, p);
+    }
+    return p;
+  };
   const five = (ids: string[], gameId: number) => {
     const key = keyOf(ids);
     let line = fives.get(key);
@@ -61,10 +80,18 @@ export function lineupStats(games: GameLog[]): { fives: FiveLine[]; players: Pla
   for (const game of games) {
     const lineups = game.events.filter((e): e is LogLineup => e.kind === "lineup").sort((a, b) => a.at - b.at);
     lineups.forEach((l, i) => {
-      if (l.on.length !== 5) return;
       const end = i + 1 < lineups.length ? lineups[i + 1].at : Math.max(l.at, game.gameSec);
-      five(l.on, game.gameId).seconds += Math.max(0, end - l.at);
+      const sec = Math.max(0, end - l.at);
+      for (const id of l.on) {
+        const p = player(id);
+        p.seconds += sec;
+        p.gameIds.add(game.gameId);
+      }
+      if (l.on.length !== 5) return;
+      five(l.on, game.gameId).seconds += sec;
     });
+    const scores = game.events.filter((e): e is LogScore => e.kind !== "lineup");
+    for (const b of basketsFrom(scores.map((e) => ({ ...e, half: e.half ?? 1 })))) if (b.by) player(b.by).points += b.pts;
     for (const e of game.events) {
       if (e.kind === "lineup" || e.pts === 0) continue; // 0: a basket taken back
       const forUs = e.team === "us" ? e.pts : 0;
@@ -75,16 +102,16 @@ export function lineupStats(games: GameLog[]): { fives: FiveLine[]; players: Pla
         line.pointsAgainst += against;
       }
       for (const id of e.on) {
-        const p = players.get(id) ?? { id, plusMinus: 0, pointsFor: 0, pointsAgainst: 0 };
+        const p = player(id);
         p.pointsFor += forUs;
         p.pointsAgainst += against;
         p.plusMinus = p.pointsFor - p.pointsAgainst;
-        players.set(id, p);
+        p.gameIds.add(game.gameId);
       }
     }
   }
   return {
     fives: [...fives.values()].map(({ gameIds, ...line }) => ({ ...line, games: gameIds.size, plusMinus: line.pointsFor - line.pointsAgainst })),
-    players: [...players.values()],
+    players: [...players.values()].map(({ gameIds, ...p }) => ({ ...p, games: gameIds.size })),
   };
 }

@@ -3,7 +3,7 @@ import { useQuery } from "@tanstack/react-query";
 import { format } from "date-fns";
 import { ArrowDown, ArrowUp } from "lucide-react";
 import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
-import { lineupStats, type FiveLine, type GameLog } from "@/lib/basketball-lineups";
+import { lineupStats, type FiveLine, type GameLog, type PlayerPlusMinus } from "@/lib/basketball-lineups";
 import { shortNames } from "@/lib/short-names";
 import { fmtMinutes } from "@/lib/basketball-season";
 
@@ -22,7 +22,29 @@ const COLS: { key: SortKey; label: string }[] = [
   { key: "pointsAgainst", label: "PA" },
   { key: "games", label: "Games" },
 ];
+type PlayerKey = "plusMinus" | "pointsFor" | "pointsAgainst" | "seconds" | "points" | "games";
+const PLAYER_COLS: { key: PlayerKey; label: string; title: string }[] = [
+  { key: "plusMinus", label: "+/-", title: "Our points minus theirs while on the floor" },
+  { key: "pointsFor", label: "PF", title: "Our points while on the floor" },
+  { key: "pointsAgainst", label: "PA", title: "Their points while on the floor" },
+  { key: "seconds", label: "Minutes", title: "Minutes on the floor" },
+  { key: "points", label: "Pts", title: "Points scored (when the scorer said who)" },
+  { key: "games", label: "Games", title: "Games played" },
+];
 const signed = (n: number) => (n > 0 ? `+${n}` : String(n));
+const tone = (n: number) => (n > 0 ? "text-green-700 dark:text-green-400" : n < 0 ? "text-red-700 dark:text-red-400" : "");
+
+/** A column header that sorts, high to low first. */
+function SortHeader<K extends string>({ k, label, title, sort, onSort }: { k: K; label: string; title?: string; sort: { key: K; desc: boolean }; onSort: (k: K) => void }) {
+  return (
+    <th className="px-2 py-2 text-right" aria-sort={sort.key === k ? (sort.desc ? "descending" : "ascending") : undefined}>
+      <button type="button" title={title} className="inline-flex min-h-8 items-center gap-0.5 font-semibold uppercase hover:text-foreground" onClick={() => onSort(k)}>
+        {label}
+        {sort.key === k && (sort.desc ? <ArrowDown className="h-3 w-3" /> : <ArrowUp className="h-3 w-3" />)}
+      </button>
+    </th>
+  );
+}
 
 /**
  * Statistics → Lineups (coaches only): plus/minus, minutes together and
@@ -49,14 +71,18 @@ export function LineupStats() {
   const fives = stats.fives
     .filter((f) => f.seconds >= minMinutes * 60 || f.pointsFor + f.pointsAgainst > 0)
     .sort((a, b) => (sort.desc ? -1 : 1) * ((a[sort.key] as number) - (b[sort.key] as number)) || b.seconds - a.seconds);
-  const players = [...stats.players].sort((a, b) => b.plusMinus - a.plusMinus);
+  const [playerSort, setPlayerSort] = useState<{ key: PlayerKey; desc: boolean }>({ key: "plusMinus", desc: true });
+  const fullName = (id: string) => data?.players.find((x) => x.id === id)?.name ?? "?";
+  const players = [...stats.players]
+    .filter((p) => p.seconds > 0 || p.pointsFor + p.pointsAgainst > 0 || p.points > 0)
+    .sort((a, b) => (playerSort.desc ? -1 : 1) * (a[playerSort.key] - b[playerSort.key]) || b.seconds - a.seconds || fullName(a.id).localeCompare(fullName(b.id)));
 
   return (
     <Card>
       <CardHeader>
         <CardTitle className="text-base">Lineups (coaches only)</CardTitle>
         <p className="text-sm text-muted-foreground">
-          Plus/minus while each five was on court, from the score buttons on the court display. Tap a column to sort.
+          Plus/minus for each player and each five while on the floor, from the score buttons on the court display. Tap a column to sort.
         </p>
       </CardHeader>
       <CardContent className="space-y-4">
@@ -69,10 +95,11 @@ export function LineupStats() {
         ) : (
           <>
             <div className="flex flex-wrap items-center gap-3 text-sm">
-              <label className="flex items-center gap-2">
-                <span className="text-muted-foreground">Show</span>
+              <label className="flex min-w-0 max-w-full items-center gap-2">
+                <span className="shrink-0 text-muted-foreground">Show</span>
+                {/* A long opponent name shouldn't make a phone scroll sideways. */}
                 <select
-                  className="h-9 rounded-md border bg-background px-2"
+                  className="h-9 min-w-0 max-w-full truncate rounded-md border bg-background px-2"
                   value={gameId}
                   onChange={(e) => setGameId(e.target.value === "all" ? "all" : Number(e.target.value))}
                 >
@@ -91,7 +118,38 @@ export function LineupStats() {
                 </select>
               </label>
             </div>
-            <div className="overflow-x-auto">
+            <section aria-label="Players">
+              <h3 className="mb-1 text-xs font-semibold uppercase tracking-wider text-muted-foreground">Players</h3>
+              <div className="overflow-x-auto">
+                <table className="w-full min-w-[30rem] text-sm">
+                  <thead>
+                    <tr className="border-b text-xs uppercase tracking-wider text-muted-foreground">
+                      {/* The name stays put when a phone scrolls the numbers sideways. */}
+                      <th className="sticky left-0 z-10 bg-card py-2 pr-2 text-left">Player</th>
+                      {PLAYER_COLS.map((c) => (
+                        <SortHeader key={c.key} k={c.key} label={c.label} title={c.title} sort={playerSort} onSort={(k) => setPlayerSort((s) => ({ key: k, desc: s.key === k ? !s.desc : true }))} />
+                      ))}
+                    </tr>
+                  </thead>
+                  <tbody>
+                    {players.map((p: PlayerPlusMinus) => (
+                      <tr key={p.id} className="border-b last:border-0">
+                        <td className="sticky left-0 z-10 max-w-[6.5rem] truncate bg-card sm:max-w-[10rem] py-1.5 pr-2">{fullName(p.id)}</td>
+                        <td className={`px-2 py-1.5 text-right font-bold tabular-nums ${tone(p.plusMinus)}`}>{signed(p.plusMinus)}</td>
+                        <td className="px-2 py-1.5 text-right tabular-nums">{p.pointsFor}</td>
+                        <td className="px-2 py-1.5 text-right tabular-nums">{p.pointsAgainst}</td>
+                        <td className="px-2 py-1.5 text-right font-mono tabular-nums">{fmtMinutes(p.seconds)}</td>
+                        <td className="px-2 py-1.5 text-right tabular-nums">{p.points}</td>
+                        <td className="px-2 py-1.5 text-right tabular-nums">{p.games}</td>
+                      </tr>
+                    ))}
+                  </tbody>
+                </table>
+              </div>
+              <p className="mt-1 text-xs text-muted-foreground">Pts counts only baskets where the scorer said who scored.</p>
+            </section>
+            <section aria-label="Fives" className="overflow-x-auto">
+              <h3 className="mb-1 text-xs font-semibold uppercase tracking-wider text-muted-foreground">Fives</h3>
               <table className="w-full min-w-[560px] text-sm">
                 <thead>
                   <tr className="border-b text-xs uppercase tracking-wider text-muted-foreground">
@@ -126,20 +184,7 @@ export function LineupStats() {
                 </tbody>
               </table>
               {fives.length > 25 && <p className="mt-1 text-xs text-muted-foreground">Showing the top 25 of {fives.length} groups.</p>}
-            </div>
-            <div>
-              <div className="mb-1 text-xs font-semibold uppercase tracking-wider text-muted-foreground">Player +/-</div>
-              <div className="grid grid-cols-2 gap-x-6 gap-y-1 text-sm sm:grid-cols-3">
-                {players.map((p) => (
-                  <div key={p.id} className="flex justify-between gap-2">
-                    <span className="truncate">{data?.players.find((x) => x.id === p.id)?.name ?? "?"}</span>
-                    <span className={`font-bold tabular-nums ${p.plusMinus > 0 ? "text-green-700 dark:text-green-400" : p.plusMinus < 0 ? "text-red-700 dark:text-red-400" : ""}`}>
-                      {signed(p.plusMinus)}
-                    </span>
-                  </div>
-                ))}
-              </div>
-            </div>
+            </section>
           </>
         )}
       </CardContent>
