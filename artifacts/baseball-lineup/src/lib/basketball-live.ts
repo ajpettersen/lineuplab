@@ -782,6 +782,19 @@ function caughtUp(s: LiveState): LiveState {
   return x;
 }
 
+/**
+ * A change to who's in the game (out, back in, added to court, a trade): made
+ * to the game, and the same way to the plan kept for this shift, so an early
+ * sub still changes only the rest of the shift afterwards.
+ */
+function alsoOnPlan(x: LiveState, change: (y: LiveState) => LiveState): LiveState {
+  const next = change(x);
+  const kept = x.planned;
+  if (!kept || kept.shift !== x.subsMade) return next;
+  const plan = change(asPlanned(x));
+  return { ...next, planned: { ...kept, queues: plan.queues, starts: plan.starts, script: plan.script ?? null, ...(plan.homes ? { homes: plan.homes } : {}) } };
+}
+
 /** The plan once its next sub is made (as Sub made does, without the coach's pick). */
 function planAdvanced(p: LiveState): Pick<Lineup, "queues" | "starts"> {
   return p.script ? { queues: [scriptedNext(p)], starts: [0] } : { queues: p.queues, starts: advanced(p) };
@@ -1084,12 +1097,16 @@ export function skipSub(s: LiveState, now: number): LiveState {
 export function swapPlayers(s: LiveState, now: number, a: string, b: string): LiveState {
   if (a === b) return s;
   const on = onCourtIds(s);
-  if (s.phase !== "pregame" && on.includes(a) !== on.includes(b) && [a, b].every((id) => s.queues.some((q) => q.includes(id)))) {
-    // On court ↔ bench: a sub for the rest of this shift, like Manual sub.
+  const due = settle(s, now);
+  // A sub is waiting: the tap changes that sub's five (and the plan), as it always has.
+  const waiting = due.phase !== "pregame" && due.subsMade < currentShift(due);
+  if (s.phase !== "pregame" && !waiting && on.includes(a) !== on.includes(b) && [a, b].every((id) => s.queues.some((q) => q.includes(id)))) {
+    // On court ↔ bench mid-shift: a sub for the rest of this shift, like Manual sub.
     const [out, inn] = on.includes(a) ? [a, b] : [b, a];
     return offPlanChange(s, now, (x) => coachFive(x, onCourtIds(x).map((id) => (id === out ? inn : id)), [{ in: inn, out }], false));
   }
-  return offPlanChange(s, now, (x) => {
+  // Otherwise the two trade places, in the plan kept for this shift too.
+  return offPlanChange(s, now, (y) => alsoOnPlan(y, (x) => {
     const queues = x.queues.map((q) => [...q]);
     const find = (id: string): [number, number] | null => {
       for (let i = 0; i < queues.length; i++) {
@@ -1104,7 +1121,7 @@ export function swapPlayers(s: LiveState, now: number, a: string, b: string): Li
     queues[pa[0]][pa[1]] = b;
     queues[pb[0]][pb[1]] = a;
     return { ...x, queues, ...tradeHomes(x, [{ in: a, out: b }]) };
-  });
+  }));
 }
 
 /** How many more could be on court: fewer than five are on and someone is on the bench. */
@@ -1119,7 +1136,7 @@ export function openSpots(s: LiveState): number {
  */
 export function addToCourt(s: LiveState, now: number, id: string): LiveState {
   if (openSpots(s) === 0 || !bench(s).includes(id)) return s;
-  return offPlanChange(s, now, (x) => {
+  return offPlanChange(s, now, (y) => alsoOnPlan(y, (x) => {
     const to = x.groups.findIndex((g, i) => (x.queues[i]?.length ?? 0) < g.spots.length);
     if (to < 0) return x;
     const moved = x.queues.map((q, i) => removeFrom(q, x.starts[i], id));
@@ -1127,9 +1144,8 @@ export function addToCourt(s: LiveState, now: number, id: string): LiveState {
       ...x,
       queues: moved.map((m, i) => (i === to ? [...m.queue, id] : m.queue)),
       starts: moved.map((m) => m.start),
-      planned: null,
     };
-  });
+  }));
 }
 
 function removeFrom(queue: string[], start: number, id: string): { queue: string[]; start: number } {
@@ -1144,7 +1160,7 @@ function removeFrom(queue: string[], start: number, id: string): { queue: string
 
 /** Take a player out of the game; the next player in line fills their spot. */
 export function takeOut(s: LiveState, now: number, id: string): LiveState {
-  return offPlanChange(s, now, (x) => {
+  return offPlanChange(s, now, (y) => alsoOnPlan(y, (x) => {
     if (x.script) {
       // Whoever has played least on the bench takes their spot.
       const queue = [...(x.queues[0] ?? [])];
@@ -1158,7 +1174,7 @@ export function takeOut(s: LiveState, now: number, id: string): LiveState {
       } else {
         queue.splice(at, 1);
       }
-      return { ...x, queues: [queue], starts: [0], outIds: [...new Set([...x.outIds, id])], planned: null };
+      return { ...x, queues: [queue], starts: [0], outIds: [...new Set([...x.outIds, id])] };
     }
     const moved = x.queues.map((q, i) => removeFrom(q, x.starts[i], id));
     return {
@@ -1166,14 +1182,13 @@ export function takeOut(s: LiveState, now: number, id: string): LiveState {
       queues: moved.map((m) => m.queue),
       starts: moved.map((m) => m.start),
       outIds: [...new Set([...x.outIds, id])],
-      planned: null,
     };
-  });
+  }));
 }
 
 /** Bring a player back (or add a late arrival) into their group; they're next to go in. */
 export function putBack(s: LiveState, now: number, player: BasketballPlayer, role?: BasketballRole): LiveState {
-  return offPlanChange(s, now, (x) => {
+  return offPlanChange(s, now, (y) => alsoOnPlan(y, (x) => {
     const asRole = role ?? player.role;
     const players = x.players.some((p) => p.id === player.id) ? x.players : [...x.players, player];
     let gi = x.groups.findIndex((g) => g.key === asRole);
@@ -1199,9 +1214,8 @@ export function putBack(s: LiveState, now: number, player: BasketballPlayer, rol
       starts,
       outIds: x.outIds.filter((o) => o !== player.id),
       playedSec: { ...x.playedSec, [player.id]: x.playedSec[player.id] ?? 0 },
-      planned: null,
     };
-  });
+  }));
 }
 
 export function undoLast(s: LiveState, now: number): LiveState {

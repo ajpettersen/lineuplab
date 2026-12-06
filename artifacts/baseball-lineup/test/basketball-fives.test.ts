@@ -80,10 +80,10 @@ k = run(k, 300);
 assert.ok(subDue(k));
 k = makeSub(k, 0);
 assert.deepEqual(bySpot(k), ten.first, "10:00 is the plan's, as before the early sub");
-// One player by hand takes that spot for the rest of the shift; the next sub is the plan's five. Undo restores it.
+// A tap while the sub is waiting changes that sub (as it always has): the player takes that spot and comes back around that way. Undo restores it.
 const one = swapPlayers(beforeSub, 0, "h", "a");
 assert.deepEqual(bySpot(one), ["h", "b", "c", "d", "e"]);
-assert.deepEqual(bySpot(makeSub(one, 0)).sort(), [...ten.second].sort());
+assert.deepEqual(bySpot(makeSub(one, 0)), ["f", "g", "a", "i", "j"]);
 assert.deepEqual(undoLast(one, 0).homes, beforeSub.homes);
 // Someone leaves: still five on, five different, every sub to the end.
 let gone = takeOut(beforeSub, 0, "c");

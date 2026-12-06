@@ -596,6 +596,9 @@ export default function BasketballCourtDisplay({ framed = false }: { /** Already
   // Second-coach mode: the live game is shared with other coaches' devices.
   const { data: teamCtx } = useTeamContext();
   const canWrite = usePermission().can("partial");
+  // Read when a change is made, not when setState was created (permissions load after the first render).
+  const canWriteRef = useRef(canWrite);
+  canWriteRef.current = canWrite;
   const stateRef = useRef<LiveState | null>(saved);
   const namesRef = useRef<(id: string) => string>((id) => id);
   const sync = useLiveSync({
@@ -623,7 +626,7 @@ export default function BasketballCourtDisplay({ framed = false }: { /** Already
       saveState(gameId, next);
       if (next) {
         // View-only coaches follow along; a game already waiting here was recorded by someone who can save.
-        if (canWrite || hasPendingStats(gameId)) syncGameStats(gameId, next);
+        if (canWriteRef.current || hasPendingStats(gameId)) syncGameStats(gameId, next);
         // Starting the clock here makes this the clock device.
         const startedClock = !!prev && prev.runningSince === null && next.runningSince !== null;
         sync.push(next, describeChange(prev, next, namesRef.current, game?.opponent ?? "them"), { takeClock: startedClock || !prev });

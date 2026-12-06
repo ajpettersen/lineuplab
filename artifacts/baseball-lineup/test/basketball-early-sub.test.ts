@@ -5,7 +5,7 @@
 import assert from "node:assert/strict";
 import { DEFAULT_BASKETBALL_SETTINGS, type BasketballPlayer } from "../src/lib/basketball-rotation.ts";
 import {
-  currentShift, makeSub, manualSub, nextSub, onCourtIds, secondsToNextSub, setClock, settle, skipSub, startClock, startState, stopClock, subDue, swapPlayers, takeOut, undoLast,
+  addToCourt, currentShift, makeSub, manualSub, openSpots, putBack, nextSub, onCourtIds, secondsToNextSub, setClock, settle, skipSub, startClock, startState, stopClock, subDue, swapPlayers, takeOut, undoLast,
   type LiveState,
 } from "../src/lib/basketball-live.ts";
 
@@ -109,6 +109,73 @@ for (const [label, over] of variants) {
 }
 // Every case above ran for most of the setups.
 assert.ok(ran.early >= 9 && ran.double >= 6 && ran.walked >= 6, JSON.stringify(ran));
+
+// A tap (or drag) while a sub is waiting changes that sub's five, as it always has: Sub made then
+// puts the plan's five on with the two traded (the Auditor's case: Luke in for Brody before the 17:30 sub).
+const tapRan = { stays: 0, leaves: 0, kept: 0 };
+for (const [label, over] of variants) {
+  const first = at(over, 1199);
+  const toNext = secondsToNextSub(first)!;
+  const fresh = setClock(first, T, 1199 - toNext - 4);
+  const withEarly = (() => {
+    // An early sub earlier in the shift, so a plan is kept when the sub comes due.
+    const on = onCourtIds(first);
+    const benchIds = players.map((p) => p.id).filter((id) => !on.includes(id));
+    return setClock(manualSub(first, T, [...on.slice(1), benchIds[0]]), T, 1199 - toNext - 4);
+  })();
+  for (const [kind, waiting] of [["fresh", fresh], ["after an early sub", withEarly]] as const) {
+    assert.ok(subDue(waiting), `${label}: a sub is waiting`);
+    const next = sorted(onCourtIds(makeSub(waiting, T)));
+    const on = onCourtIds(waiting);
+    const benchIds = players.map((p) => p.id).filter((id) => !on.includes(id));
+    for (const c of on) {
+      for (const d of benchIds.slice(0, 3)) {
+        const made = makeSub(swapPlayers(waiting, T, d, c), T);
+        const expected = sorted(next.map((id) => (id === c ? d : id === d ? c : id)));
+        assert.deepEqual(sorted(onCourtIds(made)), expected, `${label}, ${kind}: tap ${d} for ${c}, then Sub made`);
+        if (next.includes(c)) tapRan.stays++;
+        else tapRan.leaves++;
+        if (waiting === withEarly) tapRan.kept++;
+      }
+    }
+  }
+}
+assert.ok(tapRan.stays > 0 && tapRan.leaves > 0 && tapRan.kept > 0, JSON.stringify(tapRan));
+
+// After an early sub, a player going out, a late arrival, or a player added to court keeps AJ's rule:
+// the plan is changed the same way it would have been without the early sub, and nothing else.
+const late = { id: "late", name: "late", role: "front" as const };
+for (const [label, over] of variants) {
+  const s = at(over, 450);
+  const on = onCourtIds(s);
+  const ahead = plan(s, 1)[0];
+  const benchIds = players.map((p) => p.id).filter((id) => !on.includes(id));
+  const early = benchIds.find((id) => ahead.includes(id))!;
+  const leaving = on.find((id) => !ahead.includes(id))!;
+  const m = manualSub(s, T, on.map((id) => (id === leaving ? early : id)));
+  const steps: [string, (x: LiveState) => LiveState][] = [
+    ["out (on court, staying next shift)", (x) => takeOut(x, T, on.find((id) => id !== leaving && ahead.includes(id))!)],
+    ["out (on the bench)", (x) => takeOut(x, T, benchIds.find((id) => id !== early)!)],
+    ["a late arrival", (x) => putBack(x, T, late)],
+    ["out, then back in", (x) => putBack(takeOut(x, T, benchIds.find((id) => id !== early)!), T, players.find((p) => p.id === benchIds.find((id) => id !== early))!)],
+  ];
+  for (const [what, step] of steps) {
+    const after = step(m);
+    assert.deepEqual(plan(after, 3), plan(step(s), 3), `${label}: ${what} after an early sub`);
+    // Still planned for the next shift (bringing someone back puts them next in, which can change that): stays on.
+    if (plan(step(s), 1)[0].includes(early)) assert.ok(!nextSub(after).out.includes(early), `${label}: ${what}: ${early} still stays on`);
+  }
+  // Short of guards: everyone but one guard goes out, then a front player is added to court.
+  const guards = players.filter((p) => p.role === "guard").map((p) => p.id);
+  const short = (x: LiveState) => guards.slice(1).reduce((y, id) => takeOut(y, T, id), x);
+  const sm = short(m);
+  const ss = short(s);
+  assert.ok(openSpots(sm) > 0 && openSpots(ss) > 0, `${label}: short of guards`);
+  {
+    const add = players.map((p) => p.id).find((id) => !onCourtIds(sm).includes(id) && !onCourtIds(ss).includes(id) && !guards.slice(1).includes(id))!;
+    assert.deepEqual(plan(addToCourt(sm, T, add), 2), plan(addToCourt(ss, T, add), 2), `${label}: added to court after an early sub`);
+  }
+}
 
 // Halftime: the coach puts their own five on for the start of the second half. That's the halftime sub;
 // at the next sub time the plan's five come on, and the rest of the half is as planned.
