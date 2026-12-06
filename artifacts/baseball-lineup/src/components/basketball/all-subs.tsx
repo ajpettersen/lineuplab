@@ -73,6 +73,7 @@ export function AllSubs({
   const slots = shiftSlots(view.settings);
   const clockAt = (i: number) => {
     const slot = slots[i];
+    if (!slot) return "";
     const t = `${periodShort(slot.period, periods)} ${fmt((view.settings.halfMinutes - slot.startMin) * 60)}`;
     return slot.startMin === 0 && slot.period > 1 ? `${t} · start of ${periodName(slot.period, periods).toLowerCase()}` : t;
   };
@@ -84,10 +85,11 @@ export function AllSubs({
   }, [view, draft, base.firstShift, ended, inOvertime, pregame]);
   const rows: Row[] = [];
   let k = 0;
+  // Planned rows line up one for one with upcomingPlan's sub times (lib/basketball-live.ts), so a swap at row k is a swap in shifts[k].
   for (const sub of planned) {
-    if (sub.flex) rows.push({ kind: "flex", label: `${clockAt(sub.shift)} · flex`, five: sub.five, pairs: sub.pairs });
-    else if (sub.shift < base.firstShift) rows.push({ kind: "due", label: `Now · ${clockAt(sub.shift)} sub is waiting`, five: sub.five, pairs: sub.pairs });
-    else rows.push({ kind: "plan", label: clockAt(sub.shift), five: shifts[k] ?? sub.five, pairs: sub.pairs, k: k++ });
+    if (sub.flex) rows.push({ kind: "flex", label: sub.waiting ? `Now · closing five (flex from ${clockAt(sub.shift)})` : `${clockAt(sub.shift)} · flex`, five: sub.five, pairs: sub.pairs });
+    else if (sub.waiting) rows.push({ kind: "due", label: `Now · ${clockAt(sub.shift)} sub is waiting`, five: sub.five, pairs: sub.pairs });
+    else rows.push({ kind: "plan", label: clockAt(sub.shift), five: sub.five, pairs: sub.pairs, k: k++ });
   }
 
   // In spot order, like the planned fives, so whoever goes in is paired with whoever had that spot.

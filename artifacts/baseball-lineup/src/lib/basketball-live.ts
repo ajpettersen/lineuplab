@@ -1424,47 +1424,78 @@ export function upcomingPlan(s: LiveState): { shifts: string[][]; firstShift: nu
   return { shifts, firstShift: first };
 }
 
+/** Who ended up going in for whom after several subs in a row (A for B, then C for A reads as C for B). */
+function chainPairs(steps: { in: string; out: string }[][]): { in: string; out: string }[] {
+  let pairs: { in: string; out: string }[] = [];
+  for (const step of steps) {
+    for (const p of step) {
+      const earlier = pairs.find((q) => q.in === p.out);
+      if (earlier) {
+        pairs = pairs.filter((q) => q !== earlier);
+        if (earlier.out !== p.in) pairs.push({ in: p.in, out: earlier.out });
+      } else {
+        pairs.push(p);
+      }
+    }
+  }
+  return pairs;
+}
+
+export interface UpcomingSub {
+  /** The shift it starts (a waiting one: the current shift). */
+  shift: number;
+  /** The five after it, spot order (the flex: the closing five, empty until picked). */
+  five: string[];
+  /** Who goes in for whom, as the next-sub line says it; empty when the same five stay on. */
+  pairs: { in: string; out: string }[];
+  /** Already due: it happens as soon as the coach makes it. */
+  waiting?: true;
+  flex?: true;
+}
+
 /**
- * Every planned sub still to come, in order, for the court display's Subs
- * page: which shift it starts, the five after it (spot order) and who goes in
- * for whom, worked out exactly as the next-sub line does at each step. A sub
- * that's waiting comes first (its shift is the current one). Then the flex,
- * if it's still to come: its five is the coach's closing five (empty until
- * picked). Overtime is left out.
+ * Every sub still to come, in order, for the court display's Subs page. After
+ * anything waiting (a planned sub, or a closing five picked during the flex),
+ * one entry for each sub time upcomingPlan lists, in the same order and with
+ * the same five (so they line up one for one), each with the next-sub line's
+ * own pairs; empty pairs where nobody changes (say, after an early sub). Then
+ * the flex if it's still to come. Overtime is left out.
  */
-export function upcomingSubs(s: LiveState): { shift: number; five: string[]; pairs: { in: string; out: string }[]; flex?: true }[] {
+export function upcomingSubs(s: LiveState): UpcomingSub[] {
   if (s.phase === "final" || s.phase === "pregame") return [];
   const { first } = planStart(s);
   const slots = shiftSlots(s.settings);
+  const periods = periodsOf(s.settings);
   const startOf = (i: number) => (minutesBefore(s.settings, slots[i].period) + slots[i].startMin) * 60;
   const elapsed = elapsedGameSec(s);
-  const out: { shift: number; five: string[]; pairs: { in: string; out: string }[]; flex?: true }[] = [];
+  const out: UpcomingSub[] = [];
+  const cur = currentShift(s);
+  // In the flex now, closing five not in yet.
+  if (s.phase === "live" && slots[cur]?.flex && slots[cur].period <= periods && !flexDone(s)) {
+    out.push({ shift: cur, five: flexFive(s), pairs: flexFive(s).length ? nextSubPairs(s) : [], waiting: true, flex: true });
+    return out;
+  }
   let x: LiveState = { ...s, runningSince: null, undo: [] };
-  const periods = periodsOf(s.settings);
   for (let i = first; i < slots.length; i++) {
     if (slots[i].period > periods) break;
     const at = Math.max(elapsed, startOf(i));
+    x = { ...x, phase: "live", half: slots[i].period, clockSec: minutesBefore(s.settings, slots[i].period + 1) * 60 - at, undo: [] };
     if (slots[i].flex) {
-      // Catch up to just before the flex, then the closing five (if picked).
-      for (let made = -1; x.subsMade < i - 1 && made !== x.subsMade; ) {
-        made = x.subsMade;
-        const pairs = nextSubPairs(x);
-        x = makeSub(x, 0);
-        if (x.subsMade !== made) out.push({ shift: x.subsMade, five: fiveBySpot(x), pairs });
-      }
-      if (!flexDone(x)) {
-        x = { ...x, phase: "live", half: slots[i].period, clockSec: minutesBefore(s.settings, slots[i].period + 1) * 60 - at, undo: [] };
-        out.push({ shift: i, five: flexFive(x), pairs: nextSubPairs(x), flex: true });
-      }
+      if (!flexDone(x)) out.push({ shift: i, five: flexFive(x), pairs: flexFive(x).length ? nextSubPairs(x) : [], flex: true });
       break;
     }
-    x = { ...x, phase: "live", half: slots[i].period, clockSec: minutesBefore(s.settings, slots[i].period + 1) * 60 - at, undo: [] };
+    const steps: { in: string; out: string }[][] = [];
     for (let made = -1; x.subsMade < i && made !== x.subsMade; ) {
       made = x.subsMade;
+      const before = fiveBySpot(x);
       const pairs = nextSubPairs(x);
       x = makeSub(x, 0);
-      if (x.subsMade !== made) out.push({ shift: x.subsMade, five: fiveBySpot(x), pairs });
+      if (x.subsMade === made) break;
+      // One still owed from before this sub time: it's waiting now.
+      if (x.subsMade < i && x.subsMade < slots.length) out.push({ shift: x.subsMade, five: fiveBySpot(x), pairs: before.join() === fiveBySpot(x).join() ? [] : pairs, waiting: true });
+      else steps.push(pairs);
     }
+    out.push({ shift: i, five: fiveBySpot(x), pairs: chainPairs(steps) });
   }
   return out;
 }
