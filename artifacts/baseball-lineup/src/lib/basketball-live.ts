@@ -766,19 +766,44 @@ function keepPlan(s: LiveState, plan: LiveState, shift: number): PlannedLineup {
   return { shift, queues: plan.queues, starts: plan.starts, script: plan.script ?? null, ...(plan.homes ? { homes: plan.homes } : {}), offPlan: plan.offPlan ?? false };
 }
 
+/** The next planned sub changes nobody: the plan keeps the five that are on (the coach's own pick doesn't count). */
+function plannedNoChange(x: LiveState): boolean {
+  if (nextFiveIds(x) || flexIsNext(x) || flexDone(x)) return false;
+  const five = plannedNextFive(asPlanned(x));
+  const on = onCourtIds(x);
+  return five.length === on.length && five.every((id) => on.includes(id));
+}
+
+/** That sub, made quietly. */
+function quietSub(x: LiveState): LiveState {
+  const p = asPlanned(x);
+  return { ...p, ...planAdvanced(p), subsMade: x.subsMade + 1, planned: null };
+}
+
 /**
- * Sub times that have come and change nobody, because the coach already put
- * the plan's five on early: made quietly, so the plan doesn't fall behind.
+ * Sub times that have come and change nobody, made quietly so the plan
+ * doesn't fall behind (and the later subs still come): the coach already put
+ * the plan's five on early, or the plan (e.g. after Rebalance or an edit)
+ * keeps the same five on.
  */
 function caughtUp(s: LiveState): LiveState {
   let x = s;
-  while (x.planned && x.planned.shift === x.subsMade && x.subsMade < currentShift(x) && !nextFiveIds(x) && !flexIsNext(x)) {
-    const p = asPlanned(x);
-    const five = plannedNextFive(p);
-    const on = onCourtIds(x);
-    if (five.length !== on.length || five.some((id) => !on.includes(id))) break;
-    x = { ...p, ...planAdvanced(p), subsMade: x.subsMade + 1, planned: null };
-  }
+  while (x.subsMade < currentShift(x) && plannedNoChange(x)) x = quietSub(x);
+  return x;
+}
+
+/**
+ * Also the sub times still to come in this period that change nobody, when a
+ * later sub in this period comes after them: so "next sub" (and Sub now) is
+ * the next real change. If nothing changes for the rest of the period, it's
+ * left as it is: no more subs this half.
+ */
+function skipAhead(s: LiveState): LiveState {
+  let x = caughtUp(s);
+  if (x.phase === "final") return x;
+  const slots = shiftSlots(x.settings);
+  const period = x.phase === "halftime" ? x.half + 1 : x.half;
+  while (slots[x.subsMade + 1]?.period === period && slots[x.subsMade + 2]?.period === period && plannedNoChange(x)) x = quietSub(x);
   return x;
 }
 
@@ -831,7 +856,7 @@ function queuesWith(s: LiveState, ids: string[], chosen?: { in: string; out: str
  */
 export function manualSub(s: LiveState, now: number, ids: string[], chosen?: { in: string; out: string }[]): LiveState {
   if (pairsForFive(s, ids).length === 0) return s;
-  const due = settle(s, now);
+  const due = caughtUp(settle(s, now));
   const waiting = due.phase !== "pregame" && due.subsMade < currentShift(due);
   if (due.phase === "pregame") {
     // Before tip-off the coach's five are the starters, and the plan carries on from them.
@@ -846,7 +871,9 @@ export function manualSub(s: LiveState, now: number, ids: string[], chosen?: { i
 /** Use this five at the next planned sub instead of the plan's (empty = back to the plan). */
 export function setNextFive(s: LiveState, ids: string[], chosen?: { in: string; out: string }[]): LiveState {
   if (flexIsNext(s) || flexDone(s)) return s;
-  return { ...s, nextFive: ids.length ? { shift: s.subsMade + 1, ids: [...new Set(ids)].slice(0, 5), ...(chosen?.length ? { pairs: chosen } : {}) } : null };
+  // For the next sub that changes someone (the one the next-sub line shows).
+  const shift = skipAhead({ ...s, nextFive: null }).subsMade + 1;
+  return { ...s, nextFive: ids.length ? { shift, ids: [...new Set(ids)].slice(0, 5), ...(chosen?.length ? { pairs: chosen } : {}) } : null };
 }
 
 /**
@@ -957,7 +984,7 @@ function advanced(s: LiveState): number[] {
  * who has been on longest is replaced by the one who has sat longest.
  */
 export function nextSubPairs(given: LiveState): { in: string; out: string }[] {
-  const s = caughtUp(given);
+  const s = skipAhead(given);
   if (flexDone(s)) return [];
   if (flexIsNext(s)) {
     const five = flexFive(s);
@@ -1011,7 +1038,7 @@ export function setSubSize(s: LiveState, subSize: number): LiveState {
 
 /** Who the next planned sub brings in and takes out. */
 export function nextSub(given: LiveState): { in: string[]; out: string[] } {
-  const s = caughtUp(given);
+  const s = skipAhead(given);
   if (flexDone(s)) return { in: [], out: [] };
   const before = new Set(onCourtIds(s));
   if (flexIsNext(s)) {
@@ -1040,13 +1067,22 @@ export function subDue(s: LiveState): boolean {
   return x.subsMade < currentShift(x) && nextSub(x).in.length > 0;
 }
 
-/** Seconds of game clock until the next sub time in this half, or null if none is left. */
+/**
+ * Seconds of game clock until the next sub that will really happen in this
+ * half, or null if none is left. A sub time where nobody changes is skipped:
+ * after an early Sub now the next shift's sub was already made, and if the
+ * coach already put the next five on it's made quietly. The flex counts only
+ * once the coach has picked who's in.
+ */
 export function secondsToNextSub(s: LiveState): number | null {
   if (s.phase !== "live" && s.phase !== "pregame") return null;
-  const elapsed = periodLength(s.settings, s.half) * 60 - s.clockSec;
-  const next = shiftSlots(s.settings).find((x) => x.period === s.half && x.startMin * 60 > elapsed + EPS);
-  if (!next || (next.flex && !s.flexIds?.length)) return null;
-  return next.startMin * 60 - elapsed;
+  const length = periodLength(s.settings, s.half) * 60;
+  const elapsed = length - s.clockSec;
+  for (const x of shiftSlots(s.settings)) {
+    if (x.period !== s.half || x.startMin * 60 <= elapsed + EPS) continue;
+    if (subDue({ ...s, phase: "live", clockSec: length - x.startMin * 60 })) return x.startMin * 60 - elapsed;
+  }
+  return null;
 }
 
 function lineup(s: LiveState): Lineup {
@@ -1054,7 +1090,8 @@ function lineup(s: LiveState): Lineup {
 }
 
 function withUndo(s: LiveState, now: number, change: (s: LiveState) => LiveState): LiveState {
-  const settled = settle(s, now);
+  // Sub times that came and changed nobody are made first, so a change is made to the plan as it is now.
+  const settled = caughtUp(settle(s, now));
   return { ...change(settled), undo: [...settled.undo, lineup(settled)].slice(-30) };
 }
 
@@ -1065,20 +1102,20 @@ function offPlanChange(s: LiveState, now: number, change: (s: LiveState) => Live
 
 /** Make the next planned sub (when it's due, or early to jump ahead). */
 export function makeSub(s: LiveState, now: number): LiveState {
-  // Decided on the game as it is now, with quiet catch-up subs made (see caughtUp).
-  const c = caughtUp(settle(s, now));
+  // Decided on the game as it is now, with the subs that change nobody made quietly (see skipAhead).
+  const c = skipAhead(settle(s, now));
   if (flexDone(c)) return s;
   if (flexIsNext(c)) return applyFlex(s, now);
   const mine = nextFiveIds(c);
   // From the plan as planned: the coach's own subs this shift were only for this shift.
   if (mine) {
     return offPlanChange(s, now, (x) => {
-      const p = asPlanned(caughtUp(x));
+      const p = asPlanned(skipAhead(x));
       return { ...p, ...queuesWith(p, mine, x.nextFive?.pairs), subsMade: p.subsMade + 1, nextFive: null, planned: null };
     });
   }
   return withUndo(s, now, (x) => {
-    const p = asPlanned(caughtUp(x));
+    const p = asPlanned(skipAhead(x));
     return { ...p, ...planAdvanced(p), subsMade: p.subsMade + 1, planned: null };
   });
 }
@@ -1097,7 +1134,7 @@ export function skipSub(s: LiveState, now: number): LiveState {
 export function swapPlayers(s: LiveState, now: number, a: string, b: string): LiveState {
   if (a === b) return s;
   const on = onCourtIds(s);
-  const due = settle(s, now);
+  const due = caughtUp(settle(s, now));
   // A sub is waiting: the tap changes that sub's five (and the plan), as it always has.
   const waiting = due.phase !== "pregame" && due.subsMade < currentShift(due);
   if (s.phase !== "pregame" && !waiting && on.includes(a) !== on.includes(b) && [a, b].every((id) => s.queues.some((q) => q.includes(id)))) {
@@ -1309,7 +1346,8 @@ export function projectMinutes(s: LiveState): { sec: Record<string, number>; ope
     x = { ...x, phase: "live", half: slots[i].period, clockSec: minutesBefore(s.settings, slots[i].period + 1) * 60 - at, undo: [] };
     for (let made = -1; x.subsMade < i && made !== x.subsMade; ) {
       made = x.subsMade;
-      x = makeSub(x, 0);
+      x = caughtUp(x);
+      if (x.subsMade < i) x = makeSub(x, 0);
     }
     const left = startOf(i) + slots[i].minutes * 60 - at;
     if (slots[i].flex && !flexDone(x)) openSec += left;
@@ -1417,7 +1455,8 @@ export function upcomingPlan(s: LiveState): { shifts: string[][]; firstShift: nu
     x = { ...x, phase: "live", half: slots[i].period, clockSec: minutesBefore(s.settings, slots[i].period + 1) * 60 - at, undo: [] };
     for (let made = -1; x.subsMade < i && made !== x.subsMade; ) {
       made = x.subsMade;
-      x = makeSub(x, 0);
+      x = caughtUp(x);
+      if (x.subsMade < i) x = makeSub(x, 0);
     }
     shifts.push(fiveBySpot(x));
   }

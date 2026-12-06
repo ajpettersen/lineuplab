@@ -86,7 +86,9 @@ for (const over of [{}, { customShifts: [A, B, A, B, A, B, A, B] }]) {
 {
   const s = manualSub(begin(), 120_000, B);
   same(onCourtIds(s), B);
-  same(nextSub(s).in, []);
+  // The 15:00 sub changes nobody now, so the next sub shown is 10:00's.
+  same(nextSub(s).in, A);
+  assert.equal(subDue(setClock(s, 0, 890)), false, "nothing at 15:00");
   const later = setClock(s, 0, 590);
   assert.ok(subDue(later));
   same(nextSub(later).in, A);
