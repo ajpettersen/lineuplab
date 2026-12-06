@@ -5,7 +5,7 @@
 import assert from "node:assert/strict";
 import { DEFAULT_BASKETBALL_SETTINGS, type BasketballPlayer } from "../src/lib/basketball-rotation.ts";
 import {
-  addToCourt, currentShift, makeSub, manualSub, openSpots, putBack, nextSub, onCourtIds, secondsToNextSub, setClock, settle, skipSub, startClock, startState, stopClock, subDue, swapPlayers, takeOut, undoLast,
+  addToCourt, currentShift, upcomingPlan, makeSub, manualSub, openSpots, putBack, nextSub, onCourtIds, secondsToNextSub, setClock, settle, skipSub, startClock, startState, stopClock, subDue, swapPlayers, takeOut, undoLast,
   type LiveState,
 } from "../src/lib/basketball-live.ts";
 
@@ -25,15 +25,9 @@ function at(over: Partial<Parameters<typeof startState>[0]>, clockSec: number): 
   return s;
 }
 
-/** The fives the plan puts on at each sub still to come (made early, one after another). */
+/** The fives on at each sub time still to come, as the clock gets there. */
 function plan(s: LiveState, n: number): string[][] {
-  const out: string[][] = [];
-  let x = s;
-  for (let k = 0; k < n; k++) {
-    x = makeSub(x, T);
-    out.push(sorted(onCourtIds(x)));
-  }
-  return out;
+  return upcomingPlan(s).shifts.slice(0, n).map(sorted);
 }
 
 const ran = { early: 0, double: 0, walked: 0 };
@@ -190,7 +184,9 @@ for (const [label, over] of variants) {
   const m = manualSub(half, T, five);
   assert.equal(subDue(m), false, `${label}: the halftime sub is made`);
   assert.deepEqual(sorted(onCourtIds(m)), sorted(five));
-  assert.deepEqual(plan(m, 3), ahead.slice(1), `${label}: the second half as planned`);
+  // (At halftime the list starts with the halftime sub itself: here, the coach's five.)
+  assert.deepEqual(plan(m, 4)[0], sorted(five));
+  assert.deepEqual(plan(m, 4).slice(1), ahead.slice(1), `${label}: the second half as planned`);
 }
 
 // Nothing rebalances by itself: an early sub only offers it.
