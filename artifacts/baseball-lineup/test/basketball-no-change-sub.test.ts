@@ -165,6 +165,31 @@ for (const subSize of [2, 3, 5]) {
     assert.deepEqual(run(picked, 749).subs, [{ at: 750, five: sorted(mine) }], `${why}: it goes in then`);
   }
 
+  // 7. Early Sub now at 17:20 (15:00's sub made early), then the plan is saved: Save swaps or Change planned
+  // subs, with nothing changed or with a swap later on. The saved plan lists 15:00 with the five already on
+  // (it was made), so 15:00 is quiet: 12:30 is the next sub, and every later one still comes.
+  {
+    const s = at(settings, 1040); // 17:20
+    const early = makeSub(s, T);
+    const kept = upcomingPlan(early);
+    assert.ok(sameSet(kept.shifts[0], fiveOn(early)), `${why}: the saved list starts at 15:00, already made`);
+    const swapped = kept.shifts.map((f) => [...f]);
+    {
+      // A swap at 7:30 (like Save swaps): someone on then trades with someone on the bench then.
+      const row = swapped[3];
+      const off = players.map((p) => p.id).find((id) => !row.includes(id))!;
+      row[0] = off;
+    }
+    for (const [what, shifts] of [["nothing changed", kept.shifts], ["a swap at 7:30", swapped]] as const) {
+      const g = applyRebalance(early, T, { ...kept, shifts });
+      assert.equal(secondsToNextSub(g), 1040 - 750, `${why}, ${what}: next sub at 12:30, not "no more subs"`);
+      assert.ok(nextSub(g).in.length > 0, `${why}, ${what}: and it shows 12:30's change`);
+      const { subs } = run(g, 1);
+      assert.deepEqual(subs, changes(fiveOn(g), shifts.slice(0, SUB_TIMES.length - 1), SUB_TIMES.slice(1)), `${why}, ${what}: every later sub comes`);
+      assert.ok(subs.length >= 3, `${why}, ${what}: (several of them)`);
+    }
+  }
+
   // 6. Rebalance itself: games where it keeps the same five on through a sub time (either half).
   // Played to the end, every change in its plan happens, in order.
   {
