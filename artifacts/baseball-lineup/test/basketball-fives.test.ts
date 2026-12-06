@@ -71,12 +71,16 @@ assert.deepEqual(bySpot(undoLast(s, 0)), ten.first);
 let k = run(skipSub(beforeSub, 0), 300);
 assert.ok(subDue(k));
 assert.deepEqual(bySpot(makeSub(k, 0)), ten.second);
-// All five early by hand, then the next planned sub brings the first five back.
+// All five early by hand: they're the plan's next five, so they just stay on at that sub, and the plan carries on after.
 k = manualSub(run(startClock(startState(input(ten, 10)), 0), 100), 0, ten.second as string[]);
 assert.deepEqual(bySpot(k), ten.second);
-k = makeSub(run(k, 200), 0);
-assert.deepEqual(bySpot(k), ten.first);
-// One player by hand takes that spot, and it comes back around that way. Undo restores it.
+k = run(k, 200);
+assert.equal(subDue(k), false, "nothing to change at 15:00");
+k = run(k, 300);
+assert.ok(subDue(k));
+k = makeSub(k, 0);
+assert.deepEqual(bySpot(k), ten.first, "10:00 is the plan's, as before the early sub");
+// A tap while the sub is waiting changes that sub (as it always has): the player takes that spot and comes back around that way. Undo restores it.
 const one = swapPlayers(beforeSub, 0, "h", "a");
 assert.deepEqual(bySpot(one), ["h", "b", "c", "d", "e"]);
 assert.deepEqual(bySpot(makeSub(one, 0)), ["f", "g", "a", "i", "j"]);

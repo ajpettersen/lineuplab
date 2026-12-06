@@ -596,6 +596,9 @@ export default function BasketballCourtDisplay({ framed = false }: { /** Already
   // Second-coach mode: the live game is shared with other coaches' devices.
   const { data: teamCtx } = useTeamContext();
   const canWrite = usePermission().can("partial");
+  // Read when a change is made, not when setState was created (permissions load after the first render).
+  const canWriteRef = useRef(canWrite);
+  canWriteRef.current = canWrite;
   const stateRef = useRef<LiveState | null>(saved);
   const namesRef = useRef<(id: string) => string>((id) => id);
   const sync = useLiveSync({
@@ -623,7 +626,7 @@ export default function BasketballCourtDisplay({ framed = false }: { /** Already
       saveState(gameId, next);
       if (next) {
         // View-only coaches follow along; a game already waiting here was recorded by someone who can save.
-        if (canWrite || hasPendingStats(gameId)) syncGameStats(gameId, next);
+        if (canWriteRef.current || hasPendingStats(gameId)) syncGameStats(gameId, next);
         // Starting the clock here makes this the clock device.
         const startedClock = !!prev && prev.runningSince === null && next.runningSince !== null;
         sync.push(next, describeChange(prev, next, namesRef.current, game?.opponent ?? "them"), { takeClock: startedClock || !prev });
@@ -670,10 +673,17 @@ export default function BasketballCourtDisplay({ framed = false }: { /** Already
     return () => clearInterval(retry);
   }, [gameId]);
   // When the clock hits zero (halftime / final), store the settled state.
+  const endSavedFor = useRef<LiveState | null>(null);
   useEffect(() => {
+    if (!state || !view || view.phase === state.phase) return;
     // Only the clock device records the end of a period (the other follows it).
-    if (state && view && view.phase !== state.phase && sync.clockOwner) setState(view);
-  }, [state, view, setState, sync.clockOwner]);
+    if (sync.clockOwner) return setState(view);
+    // Another display: at the final, save the minutes now (once), not at the next 30-second save, or never if the clock device has gone.
+    if (view.phase === "final" && endSavedFor.current !== state && (canWrite || hasPendingStats(gameId))) {
+      endSavedFor.current = state;
+      syncGameStats(gameId, view);
+    }
+  }, [state, view, setState, sync.clockOwner, canWrite, gameId]);
 
   // Players who stay on keep their spot on the court drawing.
   const previousSpots = useRef<Map<string, CourtSpot> | null>(null);

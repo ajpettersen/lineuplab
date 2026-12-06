@@ -225,6 +225,20 @@ console.log("basketball-live-edit: ok");
   assert.equal(hasPageEdit(back, undone.edit!), true);
   assert.deepEqual(undoLast(back, at(64)).queues, ipad.state.queues, "and Undo steps back over it");
   assert.equal(putBackReplaced(ipad.state, undone.live.state, "d_phone", at(63)), undone.live.state, "another display's change comes back whole, as before");
+  // A page Manual sub mid-shift keeps the plan (an early sub changes only the rest of the shift), and still does once put back.
+  {
+    const mid = settle(started, at(90));
+    const plannedNext = onCourtIds(makeSub(mid, at(90))).sort();
+    const early = ids.find((id) => plannedNext.includes(id) && !onCourtIds(mid).includes(id))!;
+    const leaving = onCourtIds(mid).find((id) => !plannedNext.includes(id))!;
+    const sub = manualSub(mid, at(90), onCourtIds(mid).map((id) => (id === leaving ? early : id)));
+    assert.ok(sub.planned, "the plan is kept");
+    const scored = addPoints(mid, "us", 2, at(91)); // a display that never heard of the sub
+    const back = putBackReplaced(scored, sub, "page_x", at(92));
+    assert.deepEqual(back.planned, sub.planned, "putting it back keeps the plan too");
+    assert.deepEqual(onCourtIds(makeSub(back, at(93))).sort(), plannedNext, "so the next sub is still the plan's five");
+    assert.equal(back.score?.us, 2);
+  }
   console.log("basketball-live-edit put back: ok");
 }
 

@@ -82,11 +82,14 @@ for (const over of [{}, { customShifts: [A, B, A, B, A, B, A, B] }]) {
   assert.equal(s.subsMade, 1);
 }
 
-// After a 5-for-5 manual sub, the other five are next.
+// After a 5-for-5 manual sub of the five planned next: they stay on at that sub, then the plan carries on.
 {
   const s = manualSub(begin(), 120_000, B);
   same(onCourtIds(s), B);
-  same(nextSub(s).in, A);
+  same(nextSub(s).in, []);
+  const later = setClock(s, 0, 590);
+  assert.ok(subDue(later));
+  same(nextSub(later).in, A);
 }
 
 // Keeping the same five through a sub, and then back to the plan.
