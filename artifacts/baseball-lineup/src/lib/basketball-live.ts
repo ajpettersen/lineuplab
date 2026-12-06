@@ -1040,13 +1040,22 @@ export function subDue(s: LiveState): boolean {
   return x.subsMade < currentShift(x) && nextSub(x).in.length > 0;
 }
 
-/** Seconds of game clock until the next sub time in this half, or null if none is left. */
+/**
+ * Seconds of game clock until the next sub that will really happen in this
+ * half, or null if none is left. A sub time where nobody changes is skipped:
+ * after an early Sub now the next shift's sub was already made, and if the
+ * coach already put the next five on it's made quietly. The flex counts only
+ * once the coach has picked who's in.
+ */
 export function secondsToNextSub(s: LiveState): number | null {
   if (s.phase !== "live" && s.phase !== "pregame") return null;
-  const elapsed = periodLength(s.settings, s.half) * 60 - s.clockSec;
-  const next = shiftSlots(s.settings).find((x) => x.period === s.half && x.startMin * 60 > elapsed + EPS);
-  if (!next || (next.flex && !s.flexIds?.length)) return null;
-  return next.startMin * 60 - elapsed;
+  const length = periodLength(s.settings, s.half) * 60;
+  const elapsed = length - s.clockSec;
+  for (const x of shiftSlots(s.settings)) {
+    if (x.period !== s.half || x.startMin * 60 <= elapsed + EPS) continue;
+    if (subDue({ ...s, phase: "live", clockSec: length - x.startMin * 60 })) return x.startMin * 60 - elapsed;
+  }
+  return null;
 }
 
 function lineup(s: LiveState): Lineup {
