@@ -1,10 +1,18 @@
 import assert from "node:assert/strict";
 import { DEFAULT_BASKETBALL_SETTINGS, shiftSlots, type BasketballPlayer, type BasketballSettings } from "../src/lib/basketball-rotation.ts";
+import { swapInPlan } from "../src/lib/basketball-live-edit.ts";
 import {
+  applyRebalance,
   courtSpots,
   currentShift,
   makeSub,
   nextSubPairs,
+  onCourtIds,
+  secondsToNextSub,
+  setClock,
+  stopClock,
+  subDue,
+  swapPlayers,
   setFlexIds,
   setNextFive,
   settle,
@@ -117,6 +125,109 @@ for (const subSize of [2, 3, 5]) {
   assert.ok(subs[0].waiting && subs[0].flex, "the closing five is waiting");
   assert.equal(sorted(subs[0].five), sorted(five));
   assert.deepEqual(subs[0].pairs, nextSubPairs(picked));
+}
+
+// What really happens, against the rows: run this period's clock down second by
+// second, making each sub when it's due (as the court display does), until the
+// flex or the end. Each row that changes someone is one of those subs, at its
+// time, with the same pairs and five; a "Same five stay on" row has none; and
+// the first is the one Court's "Next sub at" / SUB NOW names. (PM, 2026-12-06)
+{
+  const T = 0;
+  const big: BasketballPlayer[] = [...["g1", "g2", "g3", "g4", "g5"].map((id) => ({ id, name: id, role: "guard" as const, position: null })), ...fronts];
+  const ids = big.map((p) => p.id);
+  const fiveOn = (s: LiveState) => onCourtIds(s);
+  const owed = (s: LiveState) => { let x = s; for (let n = 0; n < 20 && subDue(x); n++) x = makeSub(x, T); return x; };
+  /** Clock stopped at `clockSec` left in `half`, every sub before it made (or, with leaveOwed, the last one not made). */
+  function at(settings: BasketballSettings, half: 1 | 2, clockSec: number, leaveOwed = false): LiveState {
+    let s = stopClock(startClock(startState({ players: big, order: ids, settings }), T), T);
+    if (half === 2) {
+      s = owed(setClock(s, T, 1));
+      s = owed(settle(startClock(s, T), 5000));
+      assert.equal(s.phase, "halftime");
+      s = owed(stopClock(startClock(s, 10_000), 10_000));
+    }
+    // Leaving one owed: every sub up to 10 seconds before made, then the clock runs past the next sub time.
+    if (leaveOwed) s = owed(setClock(s, T, clockSec + 10));
+    s = setClock(s, T, clockSec);
+    return leaveOwed ? s : owed(s);
+  }
+  function truth(s: LiveState) {
+    const slots = shiftSlots(s.settings);
+    const happened: { left: number; pairs: { in: string; out: string }[][]; five: string }[] = [];
+    let x = s;
+    for (let left = Math.floor(x.clockSec); left >= 1; left--) {
+      x = setClock(x, T, left);
+      if (slots[currentShift(x)]?.flex) break;
+      for (let n = 0; n < 20 && subDue(x); n++) {
+        const pairs = nextSubPairs(x);
+        x = makeSub(x, T);
+        const last = happened.at(-1);
+        if (last?.left === left) { last.pairs.push(pairs); last.five = sorted(fiveOn(x)); } else happened.push({ left, pairs: [pairs], five: sorted(fiveOn(x)) });
+      }
+    }
+    return happened;
+  }
+  function agree(s: LiveState, label: string) {
+    const slots = shiftSlots(s.settings);
+    const len = s.settings.halfMinutes * 60;
+    const now = Math.floor(s.clockSec);
+    const rows = upcomingSubs(s).filter((r) => !r.flex && slots[r.shift].period === s.half);
+    const real = truth(s);
+    const shown = rows.filter((r) => r.pairs.length).map((r) => ({ left: r.waiting ? now : len - slots[r.shift].startMin * 60, five: sorted(r.five), pairs: r.pairs }));
+    assert.deepEqual(shown.map((r) => [r.left, r.five]), real.map((r) => [r.left, r.five]), `${label}: the subs listed are the subs that happen, at their times`);
+    shown.forEach((r, k) => { if (real[k].pairs.length === 1) assert.deepEqual(r.pairs, real[k].pairs[0], `${label}: pairs at ${r.left}`); });
+    // Same five stay on: nothing happens at that time.
+    for (const r of rows.filter((r) => !r.pairs.length)) assert.ok(!real.some((h) => h.left === len - slots[r.shift].startMin * 60), `${label}: nothing at shift ${r.shift}`);
+    // The first change is the one Court shows.
+    const first = shown[0];
+    if (subDue(s)) {
+      assert.ok(first && first.left === now, `${label}: SUB NOW is listed first`);
+      assert.deepEqual(first.pairs, nextSubPairs(s), `${label}: with SUB NOW's pairs`);
+    } else {
+      const toNext = secondsToNextSub(s);
+      assert.equal(first ? now - first.left : null, toNext, `${label}: first change is Court's "Next sub at"`);
+      if (first) assert.deepEqual(first.pairs, nextSubPairs(s), `${label}: with Court's pairs`);
+    }
+    return { rows, real };
+  }
+  const SUB_TIMES = [1050, 900, 750, 600, 450, 300, 150];
+  for (const flexShifts of [0, 1]) {
+    for (const subSize of [2, 3, 5]) {
+      const settings: BasketballSettings = { ...DEFAULT_BASKETBALL_SETTINGS, halfMinutes: 20, shiftMinutes: 2.5, flexShifts, flexMinutes: null, subSize };
+      for (const half of [1, 2] as const) {
+        const why = `${subSize} at a time, ${flexShifts ? "flex" : "no flex"}, half ${half}`;
+        const s = at(settings, half, 1140);
+        agree(s, `${why}, 19:00`);
+        // Early Sub now, then Save swaps on the Subs page.
+        const early = makeSub(s, T);
+        const e = agree(early, `${why}, early sub`);
+        assert.deepEqual(e.rows[0].pairs, [], `${why}: 17:30 keeps the five after an early sub`);
+        const plan = upcomingPlan(early);
+        const row = plan.shifts.findIndex((f, k) => k > 0 && f.join() !== plan.shifts[k - 1].join());
+        const benchId = ids.find((id) => !plan.shifts[row].includes(id))!;
+        const swapped = applyRebalance(early, T, { ...plan, shifts: swapInPlan(plan.shifts, row, plan.shifts[row][0], benchId) });
+        agree(swapped, `${why}, early sub then Save swaps`);
+        // The next five tapped on by hand at 18:40, one swap at a time.
+        let tapped = setClock(s, T, 1120);
+        for (const p of nextSubPairs(tapped)) tapped = swapPlayers(tapped, T, p.out, p.in);
+        assert.equal(sorted(fiveOn(tapped)), sorted(upcomingPlan(s).shifts[0]), `${why}: 17:30's five is on`);
+        const t = agree(tapped, `${why}, next five tapped on at 18:40`);
+        assert.deepEqual(t.rows[0].pairs, [], `${why}: 17:30 keeps the five`);
+        // Picked as the next five and put on early.
+        const on = fiveOn(s);
+        const bench = ids.filter((id) => !on.includes(id));
+        agree(makeSub(setNextFive(setClock(s, T, 1120), [...on.slice(0, 3), ...bench.slice(0, 2)]), T), `${why}, hand-picked five put on at 18:40`);
+        // A sub waiting: 5 seconds after each sub time, not made yet (the last one before the flex too).
+        for (const left of SUB_TIMES) {
+          const w = at(settings, half, left - 5, true);
+          if (!subDue(w)) continue;
+          const r = agree(w, `${why}, ${left} sub waiting`);
+          assert.ok(r.rows[0]?.waiting, `${why}: the ${left} sub is waiting, first`);
+        }
+      }
+    }
+  }
 }
 
 // Nothing before tip-off.

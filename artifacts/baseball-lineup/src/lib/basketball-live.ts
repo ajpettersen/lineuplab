@@ -1514,7 +1514,23 @@ export function upcomingSubs(s: LiveState): UpcomingSub[] {
     out.push({ shift: cur, five: flexFive(s), pairs: flexFive(s).length ? nextSubPairs(s) : [], waiting: true, flex: true });
     return out;
   }
+  // Step the way the game does: at each sub time, the subs that change nobody
+  // are made quietly first (caughtUp), then Sub now only if a sub is due.
+  const step = (y: LiveState, steps: { in: string; out: string }[][]): LiveState => {
+    const c = caughtUp(y);
+    if (!subDue(c)) return c;
+    steps.push(nextSubPairs(c));
+    return makeSub(c, 0);
+  };
   let x: LiveState = { ...s, runningSince: null, undo: [] };
+  // Owed from before now (the clock passed a sub time): waiting, one row each.
+  for (let n = 0; s.phase === "live" && n < slots.length; n++) {
+    const steps: { in: string; out: string }[][] = [];
+    const made = x.subsMade;
+    x = step(x, steps);
+    if (!steps.length || x.subsMade === made) break;
+    out.push({ shift: Math.min(x.subsMade, cur), five: fiveBySpot(x), pairs: steps[0], waiting: true });
+  }
   for (let i = first; i < slots.length; i++) {
     if (slots[i].period > periods) break;
     const at = Math.max(elapsed, startOf(i));
@@ -1526,13 +1542,7 @@ export function upcomingSubs(s: LiveState): UpcomingSub[] {
     const steps: { in: string; out: string }[][] = [];
     for (let made = -1; x.subsMade < i && made !== x.subsMade; ) {
       made = x.subsMade;
-      const before = fiveBySpot(x);
-      const pairs = nextSubPairs(x);
-      x = makeSub(x, 0);
-      if (x.subsMade === made) break;
-      // One still owed from before this sub time: it's waiting now.
-      if (x.subsMade < i && x.subsMade < slots.length) out.push({ shift: x.subsMade, five: fiveBySpot(x), pairs: before.join() === fiveBySpot(x).join() ? [] : pairs, waiting: true });
-      else steps.push(pairs);
+      x = step(x, steps);
     }
     out.push({ shift: i, five: fiveBySpot(x), pairs: chainPairs(steps) });
   }
