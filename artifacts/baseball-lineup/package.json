@@ -17,6 +17,7 @@
     "test:basketball-priority": "node test/basketball-priority.test.ts",
     "test:basketball-pairing": "node test/basketball-pairing.test.ts",
     "test:basketball-lineups": "node test/basketball-lineups.test.ts",
+    "test:basketball-upcoming-subs": "node test/basketball-upcoming-subs.test.ts",
     "test:basketball-live-sync": "node test/basketball-live-sync.test.ts",
     "test:basketball-flex": "node test/basketball-flex.test.ts",
     "test:basketball-fairness": "node test/basketball-fairness.test.ts",

@@ -55,6 +55,7 @@ import { toastError } from "@/lib/toast-error";
 import { FlexFiveDialog, FlexLengthField, type FlexChoice } from "@/components/basketball/flex-controls";
 import { TimeoutBar, TimeoutsDialog, WhoCalledDialog } from "@/components/basketball/timeouts";
 import { CourtNav, type CourtPage } from "@/components/basketball/court-nav";
+import { AllSubs } from "@/components/basketball/all-subs";
 import { PAD, useMedia } from "@/hooks/use-media";
 import type { BasketballPlayer } from "@/lib/basketball-rotation";
 import { useCourtDark } from "@/lib/use-court-dark";
@@ -1829,6 +1830,18 @@ export default function BasketballCourtDisplay({ framed = false }: { /** Already
       )}
 
       {page === "players" && playersPage()}
+      {page === "subs" && (
+        <AllSubs
+          view={view}
+          targets={targets}
+          nameOf={nameOf}
+          canEdit={canWrite}
+          onSavePlan={(plan) => act((s, t) => applyRebalance(s, t, plan))}
+          onRebalance={() => setRebalanceOpen(true)}
+          onManual={() => setManualOpen(true)}
+          onFlex={!flexIn && (hasFlex || canSetFlexMinutes(view)) ? () => setFlexOpen(true) : null}
+        />
+      )}
       {page === "more" && morePage()}
       {(page === "court" || page === "plays") && (
       <DndContext
