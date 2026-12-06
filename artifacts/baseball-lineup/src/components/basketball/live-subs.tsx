@@ -280,24 +280,9 @@ export function LiveSubs({ gameId, setup }: { gameId: number; setup: BasketballS
     }
   };
   const projected = draft ? projectMinutes(applyRebalance(view, now, { shifts: draft.shifts, firstShift: base.firstShift })).sec : null;
-  const pill = (row: number, id: string, tone: "on" | "new" | "bench", spot?: number, onTap = tapPill, label = at(row)) => {
-    const on = picked?.row === row && picked.id === id;
-    return (
-      <button
-        key={id}
-        type="button"
-        onClick={() => onTap(row, id)}
-        aria-pressed={on}
-        aria-label={`${label}: ${nameOf(id)}${spot ? `, spot ${spot}` : ", bench"}`}
-        className={`inline-flex min-h-10 touch-manipulation select-none items-center justify-center gap-1 whitespace-nowrap rounded-full border px-3 py-1 text-sm font-semibold shadow-sm ${
-          tone === "new" ? "border-primary/50 bg-primary/10 text-primary" : tone === "bench" ? "border-dashed border-border bg-background text-muted-foreground shadow-none" : "border-border bg-muted/60 text-foreground"
-        } ${on ? "ring-2 ring-primary ring-offset-1" : ""}`}
-      >
-        {spot && <span className="text-xs font-normal opacity-60">{spot}</span>}
-        {nameOf(id)}
-      </button>
-    );
-  };
+  const pill = (row: number, id: string, tone: "on" | "new" | "bench", spot?: number, onTap = tapPill, label = at(row)) => (
+    <SubPill key={id} name={nameOf(id)} tone={tone} spot={spot} label={label} on={picked?.row === row && picked.id === id} onTap={() => onTap(row, id)} />
+  );
 
   // After a change saved here: suggest Rebalance if it left the rest of the game uneven (lib/basketball-live-edit.ts).
   const checkEven = (r: Extract<EditResult, { result: "done" }>) => {
@@ -627,8 +612,36 @@ export function LiveSubs({ gameId, setup }: { gameId: number; setup: BasketballS
   );
 }
 
+/** A player in a planned five (or on the bench beside it): tap one, then another, to swap them. Also on the court display's Subs page. */
+export function SubPill({ name, tone, spot, label, on, onTap, disabled = false }: {
+  name: string;
+  tone: "on" | "new" | "bench";
+  spot?: number;
+  /** The sub time, for screen readers. */
+  label: string;
+  on: boolean;
+  onTap: () => void;
+  disabled?: boolean;
+}) {
+  return (
+    <button
+      type="button"
+      onClick={onTap}
+      disabled={disabled}
+      aria-pressed={on}
+      aria-label={`${label}: ${name}${spot ? `, spot ${spot}` : ", bench"}`}
+      className={`inline-flex min-h-10 touch-manipulation select-none items-center justify-center gap-1 whitespace-nowrap rounded-full border px-3 py-1 text-sm font-semibold shadow-sm disabled:cursor-default ${
+        tone === "new" ? "border-primary/50 bg-primary/10 text-primary" : tone === "bench" ? "border-dashed border-border bg-background text-muted-foreground shadow-none" : "border-border bg-muted/60 text-foreground"
+      } ${on ? "ring-2 ring-primary ring-offset-1" : ""}`}
+    >
+      {spot && <span className="text-xs font-normal opacity-60">{spot}</span>}
+      {name}
+    </button>
+  );
+}
+
 /** Who plays at each sub time still to come: pick anyone for any spot, see where minutes end up, then save. */
-function PlanDialog({
+export function PlanDialog({
   view,
   targets,
   nameOf,
@@ -725,17 +738,19 @@ function PlanDialog({
 }
 
 /** Each player's minutes at the end of the game against their target, most first. */
-function MinutesAtEnd({ players, projected, targets, nameOf, title = "Minutes at the end" }: {
+export function MinutesAtEnd({ players, projected, targets, nameOf, title = "Minutes at the end", columns = "grid-cols-2 sm:grid-cols-3" }: {
   players: string[];
   projected: Record<string, number>;
   targets: Map<string, { targetSec: number }>;
   nameOf: (id: string) => string;
   title?: string;
+  /** How many columns, as grid classes (the court display's Subs page has a narrower panel). */
+  columns?: string;
 }) {
   return (
     <div>
       <div className="mb-1 text-xs font-semibold uppercase tracking-wider text-muted-foreground">{title}</div>
-      <div className="grid grid-cols-2 gap-x-6 gap-y-1 text-sm sm:grid-cols-3">
+      <div className={`grid gap-x-6 gap-y-1 text-sm ${columns}`}>
         {players
           .slice()
           .sort((a, b) => (projected[b] ?? 0) - (projected[a] ?? 0))

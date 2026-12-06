@@ -1425,6 +1425,51 @@ export function upcomingPlan(s: LiveState): { shifts: string[][]; firstShift: nu
 }
 
 /**
+ * Every planned sub still to come, in order, for the court display's Subs
+ * page: which shift it starts, the five after it (spot order) and who goes in
+ * for whom, worked out exactly as the next-sub line does at each step. A sub
+ * that's waiting comes first (its shift is the current one). Then the flex,
+ * if it's still to come: its five is the coach's closing five (empty until
+ * picked). Overtime is left out.
+ */
+export function upcomingSubs(s: LiveState): { shift: number; five: string[]; pairs: { in: string; out: string }[]; flex?: true }[] {
+  if (s.phase === "final" || s.phase === "pregame") return [];
+  const { first } = planStart(s);
+  const slots = shiftSlots(s.settings);
+  const startOf = (i: number) => (minutesBefore(s.settings, slots[i].period) + slots[i].startMin) * 60;
+  const elapsed = elapsedGameSec(s);
+  const out: { shift: number; five: string[]; pairs: { in: string; out: string }[]; flex?: true }[] = [];
+  let x: LiveState = { ...s, runningSince: null, undo: [] };
+  const periods = periodsOf(s.settings);
+  for (let i = first; i < slots.length; i++) {
+    if (slots[i].period > periods) break;
+    const at = Math.max(elapsed, startOf(i));
+    if (slots[i].flex) {
+      // Catch up to just before the flex, then the closing five (if picked).
+      for (let made = -1; x.subsMade < i - 1 && made !== x.subsMade; ) {
+        made = x.subsMade;
+        const pairs = nextSubPairs(x);
+        x = makeSub(x, 0);
+        if (x.subsMade !== made) out.push({ shift: x.subsMade, five: fiveBySpot(x), pairs });
+      }
+      if (!flexDone(x)) {
+        x = { ...x, phase: "live", half: slots[i].period, clockSec: minutesBefore(s.settings, slots[i].period + 1) * 60 - at, undo: [] };
+        out.push({ shift: i, five: flexFive(x), pairs: nextSubPairs(x), flex: true });
+      }
+      break;
+    }
+    x = { ...x, phase: "live", half: slots[i].period, clockSec: minutesBefore(s.settings, slots[i].period + 1) * 60 - at, undo: [] };
+    for (let made = -1; x.subsMade < i && made !== x.subsMade; ) {
+      made = x.subsMade;
+      const pairs = nextSubPairs(x);
+      x = makeSub(x, 0);
+      if (x.subsMade !== made) out.push({ shift: x.subsMade, five: fiveBySpot(x), pairs });
+    }
+  }
+  return out;
+}
+
+/**
  * Everything a sub change depends on: who's here, who's on, the plan, and
  * which shift the clock is in. If it differs from when a change was prepared,
  * the change has to be looked at again. (Scoring, fouls and timeouts don't count.)
