@@ -129,6 +129,41 @@ assert.ok(Math.abs(luckMargin(12) - 5.2) < 0.1);
   assert.deepEqual([neither.status, neither.candidates.length, neither.skipped?.missingIds], ["cannot-compare", 0, ["e"]]);
 }
 
+// 5b. "ok" needs the first to beat every candidate shown, not just the second. X is +50 in 40 minutes over
+// 4 games and clearly better than Y (+15 in 40), but not than Z (+6 in 12 minutes over 2 games).
+{
+  const X = ["a", "b", "c", "d", "e"], Y = ["f", "g", "h", "i", "j"], Z = ["k", "l", "m", "n", "o"];
+  const games = [1, 2, 3, 4].map((id) =>
+    game(id, [
+      { on: X, min: 10, us: 15, them: id <= 2 ? 5 : 0 },
+      { on: Y, min: 10, us: id <= 2 ? 15 : 0, them: id <= 2 ? 7.5 : 0 },
+      ...(id <= 2 ? [{ on: Z, min: 6, us: 7, them: 4 }] : []),
+    ]),
+  );
+  const r = suggest(games, [...X, ...Y, ...Z]);
+  assert.deepEqual(keys(r), ["abcde", "fghij", "klmno"]);
+  const [x, y, z] = r.candidates;
+  assert.deepEqual([x.plusMinus, x.seconds, x.games, y.plusMinus, y.seconds, z.plusMinus, z.seconds, z.games], [50, 2400, 4, 15, 2400, 6, 720, 2]);
+  assert.equal(clearlyBetter(x, y), true);
+  assert.equal(clearlyBetter(x, z), false, "Z has seen too few points to rule out");
+  assert.equal(r.status, "no-clear-best");
+  // Without Z here, X is clearly the best of what's shown.
+  assert.equal(suggest(games, [...X, ...Y]).status, "ok");
+}
+
+// 5c. A logged lineup with someone in it twice isn't a five: never a candidate, never reported as skipped,
+// and a game with only such lineups isn't a tracked game.
+{
+  const twice = ["a", "a", "b", "c", "d"];
+  const games = [1, 2].map((id) => game(id, [{ on: twice, min: 20, us: 30, them: 2 }, { on: B, min: 20, us: 10, them: 6 }]));
+  const r = suggest(games);
+  assert.deepEqual(keys(r), ["fghij"]);
+  assert.equal(r.skipped, undefined);
+  assert.ok(r.candidates.every((c) => new Set(c.ids).size === 5));
+  assert.deepEqual(keys(suggest(games, ["a", "b", "c", "d", "e"])), []);
+  assert.equal(suggest([1, 2].map((id) => game(id, [{ on: twice, min: 20, us: 30, them: 2 }]))).status, "not-enough-games");
+}
+
 // 7. No five qualifies: a five built from pairs. Six players, every five of them 10 minutes over 2 games
 // (under 12), so each pair has 40 minutes together. Everyone but f is good together.
 {
@@ -148,6 +183,13 @@ assert.ok(Math.abs(luckMargin(12) - 5.2) < 0.1);
   assert.deepEqual(c.pairs, { counted: 10, plusMinus: 20, seconds: 24000 });
   assert.deepEqual([c.seconds, c.plusMinus, c.games], [600, 8, 2], "and the five's own time together is shown: 10 minutes");
   assert.equal(r.mixedComparable, true);
+  // Deliberate: fives from pairs are always "ok", up to 3 listed, every one an early read.
+  {
+    const allGood = [1, 2].map((id) => game(id, fivesOf.map((on) => ({ on, min: 5, us: on.includes("f") ? 5 : 6, them: 2 }))));
+    const many = suggest(allGood, six);
+    assert.deepEqual([many.status, many.candidates.length, many.candidates[0].ids.join("")], ["ok", 3, "abcde"]);
+    assert.ok(many.candidates.every((x) => x.basis === "pairs" && x.confidence === "early" && !x.clear));
+  }
 
   // Guard and front spots: with 2 guard spots and a, b, c all guards, a+b+c+d+e doesn't fit; every five that fits has f.
   const roles = { a: "guard", b: "guard", c: "guard", d: "front", e: "front", f: "front" } as const;

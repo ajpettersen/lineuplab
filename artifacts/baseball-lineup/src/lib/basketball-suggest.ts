@@ -157,7 +157,9 @@ export interface SuggestedFive extends GroupNumbers {
 export interface FiveSuggestion {
   purpose: "closing";
   /**
-   * "ok": the first candidate is the suggestion.
+   * "ok": the first candidate is the suggestion: it's the only one, or it's
+   *   better beyond luck than every other candidate shown. (Fives built from
+   *   pairs are always "ok": see suggestClosingFive.)
    * "no-clear-best": the candidates can't be told apart beyond luck; show them all.
    * "cannot-compare": there are tracked games, but no five of the players here
    *   (as a five or from pairs) has played together enough.
@@ -211,6 +213,8 @@ function numbers(line: Pick<FiveLine, "plusMinus" | "pointsFor" | "pointsAgainst
 const EMPTY = { plusMinus: 0, pointsFor: 0, pointsAgainst: 0, seconds: 0, games: 0 };
 
 function qualifies(f: FiveLine): boolean {
+  // Five different players: a logged lineup with someone twice isn't a five.
+  if (f.ids.length !== 5 || new Set(f.ids).size !== 5) return false;
   return f.seconds >= FIVE_MIN_SEC && f.games >= FIVE_MIN_GAMES && f.plusMinus >= FIVE_MIN_PLUS_MINUS;
 }
 
@@ -262,7 +266,9 @@ export function suggestClosingFive(input: SuggestInput): FiveSuggestion {
     let groups = combos([...available].sort(), 5);
     if (input.roles && input.guardSpots != null && input.frontSpots != null) {
       const fits = groups.filter((g) => g.filter((id) => role(id) === "guard").length === input.guardSpots && g.filter((id) => role(id) === "front").length === input.frontSpots);
-      // A roster that can't fill the spots as set (short of guards today): any five.
+      // Deliberate: when the players here can't fill the guard and front spots
+      // as set (short of guards today), any five is allowed, as on court that
+      // day. When at least one five fits the spots, only fives that fit count.
       if (fits.length > 0) groups = fits;
     }
     const built: { ids: string[]; counted: number; plusMinus: number; seconds: number; total: number }[] = [];
@@ -297,7 +303,7 @@ export function suggestClosingFive(input: SuggestInput): FiveSuggestion {
       ? { skipped: { ids: ordered(best.ids), ...numbers(best), missingIds: best.ids.filter((id) => !here.has(id)) } }
       : {};
 
-  const tracked = input.games.filter((g) => g.events.some((e) => e.kind === "lineup" && e.on.length === 5)).length;
+  const tracked = input.games.filter((g) => g.events.some((e) => e.kind === "lineup" && e.on.length === 5 && new Set(e.on).size === 5)).length;
   const base = { purpose: "closing" as const, mixedComparable, ...skipped, ...current };
   if (tracked < FIVE_MIN_GAMES) return { ...base, status: "not-enough-games", candidates: [], mixedComparable: false };
 
@@ -313,9 +319,15 @@ export function suggestClosingFive(input: SuggestInput): FiveSuggestion {
         ...minutesOf(ids),
       };
     });
-    const clearBest = candidates.length === 1 || clearlyBetter(candidates[0], candidates[1]);
+    // "ok" only when the first is better beyond luck than every other one shown,
+    // not just the second: a short-lived five further down can be too close to call.
+    const clearBest = candidates.slice(1).every((c) => clearlyBetter(candidates[0], c));
     return { ...base, status: clearBest ? "ok" : "no-clear-best", candidates };
   }
+  // Deliberate: fives built from pairs always come back as "ok", with up to 3
+  // listed best first. They share most of their pairs, so there's no honest
+  // luck test between them; instead every one is marked basis "pairs" and
+  // confidence "early" (never "clear"), and the others are there as alternatives.
   if (built.length > 0) return { ...base, status: "ok", candidates: built };
   return { ...base, status: "cannot-compare", candidates: [] };
 }
