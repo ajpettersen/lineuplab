@@ -7,7 +7,6 @@ import { formatClock } from "@/lib/basketball-rotation";
 import { parseMinutes } from "@/lib/basketball-flex";
 import { ClosingFiveSuggestion, useClosingFiveSuggestion } from "@/components/basketball/closing-five-suggestion";
 import type { SuggestInput } from "@/lib/basketball-suggest";
-import { shortNames } from "@/lib/short-names";
 
 /** null = no flex, "shift" = the whole last shift, a number = that many minutes. */
 export type FlexChoice = null | "shift" | number;
@@ -96,7 +95,7 @@ export interface FlexPlayer {
 
 function PlayerPicker({ players, ids, most, onToggle, wide = false }: { players: FlexPlayer[]; ids: string[]; most: number; onToggle: (id: string) => void; wide?: boolean }) {
   return (
-    <div className={`grid grid-cols-2 gap-2 ${wide ? "pad:grid-cols-3" : ""}`}>
+    <div className={`grid grid-cols-2 gap-2 ${wide ? "pad:grid-cols-4" : ""}`}>
       {players.map((p) => {
         const on = ids.includes(p.id);
         return (
@@ -154,13 +153,13 @@ export function FlexFiveDialog({
   const [ids, setIds] = useState<string[]>(() => initial.filter((id) => here.has(id)).slice(0, 5));
   const most = Math.min(5, players.length);
   const { gameId: suggestGameId, ...suggestInput } = suggestFrom ?? { gameId: 0 };
-  const { suggestion, dismiss } = useClosingFiveSuggestion(suggestGameId, suggestFrom ? { ...suggestInput, availableIds: players.map((p) => p.id), currentIds: initial } : null);
-  // The card is first names only (a last initial when two share one), like the rest of +/-.
-  const short = shortNames(players.map((p) => ({ id: p.id, name: p.name })));
+  const card = useClosingFiveSuggestion(suggestGameId, suggestFrom ? { ...suggestInput, availableIds: players.map((p) => p.id), currentIds: initial } : null, players);
+  // Wider with more picker columns on iPad while the card shows (or loads), so the dialog still fits.
+  const wide = card.state !== "off";
   const toggle = (id: string) => setIds((v) => (v.includes(id) ? v.filter((x) => x !== id) : v.length < most ? [...v, id] : v));
   return (
     <Dialog open onOpenChange={(o) => !o && onClose()}>
-      <DialogContent className={`max-h-[92dvh] max-w-lg overflow-y-auto ${suggestion ? "pad:max-w-2xl" : ""}`}>
+      <DialogContent className={`max-h-[92dvh] max-w-lg overflow-y-auto ${wide ? "pad:max-w-3xl" : ""}`}>
         <DialogHeader>
           <DialogTitle>Closing five</DialogTitle>
           <DialogDescription>
@@ -168,13 +167,13 @@ export function FlexFiveDialog({
           </DialogDescription>
         </DialogHeader>
         {length}
-        {suggestion && (
+        {card.state !== "off" && (
           <ClosingFiveSuggestion
-            suggestion={suggestion}
-            nameOf={(id) => short.get(id) ?? "?"}
+            suggestion={card.suggestion}
+            nameOf={card.nameOf}
             pickedIds={ids}
             onUse={(five) => setIds(five.filter((id) => here.has(id)).slice(0, most))}
-            onDismiss={dismiss}
+            onDismiss={card.dismiss}
           />
         )}
         <div className="flex items-center justify-between text-sm">
@@ -184,11 +183,11 @@ export function FlexFiveDialog({
             {ids.length > 0 && <button type="button" className="text-primary underline" onClick={() => setIds([])}>Clear</button>}
           </span>
         </div>
-        <PlayerPicker players={players} ids={ids} most={most} onToggle={toggle} wide={!!suggestion} />
+        <PlayerPicker players={players} ids={ids} most={most} onToggle={toggle} wide={wide} />
         <p className="text-xs text-muted-foreground">
           The number is {detailLabel}.{ids.length > 0 && ids.length < most ? ` Any open spot is filled by whoever is already on.` : ""}
         </p>
-        <DialogFooter className="gap-2">
+        <DialogFooter className="sticky -bottom-4 z-10 -mx-4 -mb-4 gap-2 border-t border-border bg-background px-4 py-3 sm:-bottom-6 sm:-mx-6 sm:-mb-6 sm:px-6">
           <Button variant="outline" onClick={onClose}>Cancel</Button>
           {onPutIn && <Button variant="secondary" disabled={ids.length === 0} onClick={() => onPutIn(ids)}>Put them in now</Button>}
           <Button disabled={saving} onClick={() => onSave(ids)}>{ids.length === 0 ? "Save with nobody picked" : "Save"}</Button>
