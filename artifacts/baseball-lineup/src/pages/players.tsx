@@ -600,10 +600,6 @@ function AddPlayerDialog({
       toast({ title: "First name is required", variant: "destructive" });
       return;
     }
-    if (!l) {
-      toast({ title: "Last name is required", variant: "destructive" });
-      return;
-    }
     createPlayer.mutate(
       // withSync stamps a per-attempt Idempotency-Key into the mutation
       // variables so an offline-queued create replays exactly-once even
@@ -659,7 +655,9 @@ function AddPlayerDialog({
               />
             </div>
             <div className="flex flex-col gap-1.5">
-              <Label>Last name</Label>
+              <Label>
+                Last name <span className="font-normal text-muted-foreground">(optional)</span>
+              </Label>
               <Input
                 value={lastName}
                 onChange={(e) => setLastName(e.target.value)}
@@ -678,8 +676,9 @@ function AddPlayerDialog({
             </div>
           </div>
           <p className="text-xs text-muted-foreground -mt-2">
-            Both first and last names are required so box score imports can
-            match GameChanger&apos;s &quot;F. Lastname&quot; format.
+            A first name is enough.
+            {showPitching &&
+              " A last name helps box score imports match GameChanger's \"F. Lastname\" format."}
           </p>
           <div className="flex flex-col gap-2">
             <div className="flex items-center justify-between">

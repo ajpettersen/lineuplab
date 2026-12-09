@@ -5,7 +5,9 @@ import {
   useGetTeamSettings,
   useUpdateTeamSettings,
   getGetTeamSettingsQueryKey,
+  getListPlayersQueryKey,
 } from "@workspace/api-client-react";
+import { rosterLines } from "@/lib/player-name";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
@@ -120,6 +122,8 @@ export default function Onboarding() {
   // doesn't bounce them back here on the next page load. Available
   // from every step except the final one (which has its own Finish).
   async function handleSkip() {
+    // Names typed on the Roster step are saved, never dropped, on the way out.
+    if (!(await saveTypedRoster())) return;
     setSkipping(true);
     try {
       const resp = await fetch(`${BASE}/api/team-settings/complete-onboarding`, {
@@ -251,6 +255,9 @@ export default function Onboarding() {
           );
           await qc.invalidateQueries({ queryKey: getGetTeamSettingsQueryKey() });
           return true;
+        case "roster":
+          // Continue saves what's typed. It used to move on and drop it.
+          return await saveTypedRoster();
         default:
           return true;
       }
@@ -271,24 +278,19 @@ export default function Onboarding() {
     setStepIdx((i) => Math.min(i + 1, STEPS.length - 1));
   }
 
-  async function handleImportRoster() {
-    const lines = rosterText
-      .split(/\r?\n/)
-      .map((s) => s.trim())
-      .filter(Boolean);
-    if (lines.length === 0) {
-      toast({
-        title: "Add at least one player",
-        description: "Type one player per line, then Import.",
-        variant: "destructive",
-      });
-      return;
-    }
+  /**
+   * Saves whatever is typed in the roster box. Returns false (and says
+   * why) if it couldn't, so Continue can stay on the step rather than
+   * move on and quietly drop the names.
+   */
+  async function saveTypedRoster(): Promise<boolean> {
+    const lines = rosterLines(rosterText);
+    if (lines.length === 0) return true;
     setImportingRoster(true);
     try {
-      // Send the raw line as `name` and let the backend's bulk
-      // transform split into firstName/lastName — keeps the parsing in
-      // one place (api-server/src/routes/players.ts BulkPlayerSchema).
+      // Send the raw line as `name` and let the backend split it into
+      // firstName/lastName — keeps the parsing in one place
+      // (api-server/src/lib/playerNames.ts).
       const players = lines.map((name) => ({ name }));
       const resp = await fetch(`${BASE}/api/players/bulk`, {
         method: "POST",
@@ -301,17 +303,40 @@ export default function Onboarding() {
       }
       const json = (await resp.json()) as { created?: unknown[] };
       const count = Array.isArray(json.created) ? json.created.length : lines.length;
-      setRosterAdded(count);
-      toast({ title: `Added ${count} player${count === 1 ? "" : "s"} to your roster` });
+      // Clear the box: the names are saved, and leaving them there made
+      // a second press report "Added 0 players".
+      setRosterText("");
+      setRosterAdded((sofar) => (sofar ?? 0) + count);
+      await qc.invalidateQueries({ queryKey: getListPlayersQueryKey() });
+      toast({
+        title:
+          count === 0
+            ? "Those players are already on your roster"
+            : `Added ${count} player${count === 1 ? "" : "s"} to your roster`,
+      });
+      return true;
     } catch (err) {
       toast({
-        title: "Couldn't import roster",
-        description: err instanceof Error ? err.message : String(err),
+        title: "Couldn't save your roster",
+        description: `${err instanceof Error ? err.message : String(err)} — your players are still in the box.`,
         variant: "destructive",
       });
+      return false;
     } finally {
       setImportingRoster(false);
     }
+  }
+
+  async function handleImportRoster() {
+    if (rosterLines(rosterText).length === 0) {
+      toast({
+        title: "Add at least one player",
+        description: "Type one player per line, then Add to roster.",
+        variant: "destructive",
+      });
+      return;
+    }
+    await saveTypedRoster();
   }
 
   async function handleAddInvite() {
@@ -449,9 +474,11 @@ export default function Onboarding() {
               added={rosterAdded}
               importing={importingRoster}
               onImport={handleImportRoster}
-              onSkip={() =>
-                setStepIdx((i) => Math.min(i + 1, STEPS.length - 1))
-              }
+              onSkip={async () => {
+                // Typed names are saved even when the coach skips.
+                if (!(await saveTypedRoster())) return;
+                setStepIdx((i) => Math.min(i + 1, STEPS.length - 1));
+              }}
             />
           )}
           {step.id === "schedule" && <ScheduleStep />}
@@ -486,7 +513,8 @@ export default function Onboarding() {
               disabled={
                 !canAdvance ||
                 updateProfile.isPending ||
-                updateSettings.isPending
+                updateSettings.isPending ||
+                importingRoster
               }
               data-testid="button-onboarding-next"
             >
@@ -876,8 +904,8 @@ function RosterStep({
         <div className="flex items-center justify-between gap-2">
           <p className="text-xs text-muted-foreground">
             {added != null
-              ? `Added ${added} player${added === 1 ? "" : "s"} so far. Add more or continue.`
-              : "Optional — add as many as you want."}
+              ? `${added} player${added === 1 ? "" : "s"} saved so far. Add more or continue.`
+              : "Optional. Continue saves what you've typed."}
           </p>
           <Button
             type="button"

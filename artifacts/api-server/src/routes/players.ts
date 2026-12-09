@@ -19,6 +19,7 @@ import {
 } from "@workspace/db";
 import { sportPositionCodes, type SportId } from "@workspace/sport-profiles";
 import { teamSport } from "../lib/team-sport";
+import { playerNameParts } from "../lib/playerNames";
 import { desc } from "drizzle-orm";
 import { AI_MODEL, createChatCompletion } from "../lib/ai";
 import { chargeAiCall } from "../lib/ai-usage";
@@ -77,19 +78,7 @@ const BulkPlayerSchema = z
     notes: z.string().nullable().optional(),
   })
   .transform((p) => {
-    let firstName = (p.firstName ?? "").trim();
-    let lastName = (p.lastName ?? "").trim();
-    if (!firstName && !lastName && p.name) {
-      const tokens = p.name.trim().split(/\s+/).filter(Boolean);
-      if (tokens.length === 1) {
-        firstName = tokens[0]!;
-      } else if (tokens.length > 1) {
-        firstName = tokens.slice(0, -1).join(" ");
-        lastName = tokens[tokens.length - 1]!;
-      }
-    }
-    const fullName = [firstName, lastName].filter(Boolean).join(" ").trim();
-    return { ...p, firstName, lastName, name: fullName };
+    return { ...p, ...playerNameParts(p) };
   })
   .refine((p) => p.firstName.length > 0, {
     message: "Each player needs a first name",
@@ -349,13 +338,15 @@ router.post("/players", idempotent("createPlayer"), async (req, res): Promise<vo
     return;
   }
   const data = parsed.data;
-  const firstName = data.firstName.trim();
-  const lastName = data.lastName.trim();
+  // Only the first name is required; a last name may be left empty.
+  const { firstName, lastName, name: fullName } = playerNameParts({
+    firstName: data.firstName,
+    lastName: data.lastName,
+  });
   if (!firstName) {
     res.status(400).json({ error: "First name is required" });
     return;
   }
-  const fullName = [firstName, lastName].filter(Boolean).join(" ");
   const [player] = await db
     .insert(playersTable)
     .values({
@@ -420,15 +411,17 @@ router.patch("/players/:id", async (req, res): Promise<void> => {
   const updates: Record<string, unknown> = {};
   const d = parsed.data;
   if (d.firstName !== undefined || d.lastName !== undefined) {
-    const firstName = (d.firstName ?? "").trim();
-    const lastName = (d.lastName ?? "").trim();
+    const { firstName, lastName, name } = playerNameParts({
+      firstName: d.firstName,
+      lastName: d.lastName,
+    });
     if (!firstName) {
       res.status(400).json({ error: "First name is required" });
       return;
     }
     updates.firstName = firstName;
     updates.lastName = lastName;
-    updates.name = [firstName, lastName].filter(Boolean).join(" ");
+    updates.name = name;
   }
   if (d.number !== undefined) updates.number = d.number;
   if (d.preferredPositions !== undefined) updates.preferredPositions = d.preferredPositions;

@@ -33,7 +33,7 @@ export interface Player {
   /** Display name "First Last", server-derived from firstName + lastName. */
   name: string;
   firstName: string;
-  /** May be empty for legacy single-token roster rows; new writes require it. */
+  /** Optional. Empty when the coach gave only a first name. */
   lastName: string;
   /** @nullable */
   number?: number | null;
