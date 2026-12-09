@@ -9,6 +9,8 @@ import {
 } from "@/components/ui/accordion";
 import { HelpCard } from "@/components/help-card";
 import { QuickTour } from "@/components/quick-tour";
+import { HelpVideos } from "@/components/help-videos";
+import { helpVideosFor } from "@/lib/help-videos";
 import { LifeBuoy, PlayCircle, ListChecks } from "lucide-react";
 
 /**
@@ -282,6 +284,8 @@ export default function Help() {
           <QuickTour />
         </CardContent>
       </Card>
+
+      <HelpVideos videos={helpVideosFor(sport)} />
 
       <HelpCard />
 
