@@ -20,6 +20,7 @@ const importers: Record<string, () => Promise<unknown>> = {
   "/season-stats": () => import("@/pages/season-stats"),
   "/arm-watch": () => import("@/pages/arm-watch"),
   "/bench-sheet": () => import("@/pages/bench-sheet"),
+  "/plays": () => import("@/pages/plays"),
   "/settings": () => import("@/pages/settings"),
   "/help": () => import("@/pages/help"),
   "/admin": () => import("@/pages/admin"),

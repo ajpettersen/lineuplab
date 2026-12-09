@@ -205,6 +205,18 @@ const BASKETBALL_FAQ: FaqEntry[] = [
     ),
   },
   {
+    q: "Where are my plays?",
+    a: (
+      <>
+        Open{" "}
+        <Link href="/plays" className="text-primary underline underline-offset-2">
+          Plays
+        </Link>{" "}
+        (Team menu; they're in Settings → Plays too). Tap a play to run through it one step at a time, with no game needed. Coaches who can edit can draw new plays there. During a game, the Plays button on the court display shows the same plays with your five on their spots.
+      </>
+    ),
+  },
+  {
     q: "How are starts and minutes tracked?",
     a: (
       <>

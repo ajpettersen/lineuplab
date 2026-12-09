@@ -46,11 +46,13 @@ export function PlaysViewer({
   defaultLayout = "guards-front",
   benchSide,
   onBenchSide,
+  standalone = false,
+  startPlayId = null,
 }: {
   open: boolean;
   onClose: () => void;
-  /** Where Exit goes: the same place as on the other pages. */
-  exitHref: string;
+  /** Where Exit goes: the same place as on the other pages. Not used when `standalone`. */
+  exitHref?: string;
   namesBySpot: Partial<Record<CourtSpot, string>>;
   clockRunning: boolean;
   onPauseClock: () => void;
@@ -62,12 +64,16 @@ export function PlaysViewer({
   /** Which side our bench is on, facing the basket we're shooting at now (null = not set yet). */
   benchSide: "left" | "right" | null;
   onBenchSide: (side: "left" | "right") => void;
+  /** Outside a game (Team → Plays, Settings → Plays): fills the whole screen and goes back to the list of plays. */
+  standalone?: boolean;
+  /** The play to show when this mounts. */
+  startPlayId?: number | null;
 }) {
   const qc = useQueryClient();
   const { toast } = useToast();
   const confirm = useConfirm();
   const { data: plays = [], isLoading } = useQuery({ queryKey: PLAYS_KEY, queryFn: fetchPlays, enabled: open });
-  const [playId, setPlayId] = useState<number | null>(null);
+  const [playId, setPlayId] = useState<number | null>(startPlayId);
   const [listPage, setListPage] = useState(0);
   const pad = useMedia(PAD);
   const landscape = useMedia("(orientation: landscape)");
@@ -254,8 +260,8 @@ export function PlaysViewer({
   const shown = plays.slice(at * perPage, (at + 1) * perPage);
   return (
     <div
-      // Everything but the court display's bottom bar (h-14, h-16 on iPad).
-      className="fixed inset-x-0 bottom-[calc(3.5rem+1px+env(safe-area-inset-bottom))] top-0 z-30 flex flex-col bg-background pad:bottom-[calc(4rem+1px+env(safe-area-inset-bottom))] low:bottom-[calc(3.5rem+1px+env(safe-area-inset-bottom))]"
+      // Everything but the court display's bottom bar (h-14, h-16 on iPad). Outside a game: the whole screen.
+      className={standalone ? "fixed inset-0 z-40 flex flex-col bg-background pb-[env(safe-area-inset-bottom)]" : "fixed inset-x-0 bottom-[calc(3.5rem+1px+env(safe-area-inset-bottom))] top-0 z-30 flex flex-col bg-background pad:bottom-[calc(4rem+1px+env(safe-area-inset-bottom))] low:bottom-[calc(3.5rem+1px+env(safe-area-inset-bottom))]"}
       style={{ paddingTop: "env(safe-area-inset-top)" }}
       role="region"
       aria-label="Plays"
@@ -264,14 +270,14 @@ export function PlaysViewer({
         <div className="flex min-w-0 max-w-full items-center gap-1 sm:gap-2">
           {/* Always here, drawing too: the drawing is kept (see keepDrawing). */}
           <Button variant="outline" className="h-11 shrink-0 gap-1 border-2 px-3 font-bold" onClick={onClose}>
-            <ArrowLeft className="h-4 w-4" /> Back to court
+            <ArrowLeft className="h-4 w-4" /> {standalone ? "Back to plays" : "Back to court"}
           </Button>
-          {!editing && (
+          {!editing && !standalone && exitHref && (
             <Link href={exitHref} className="shrink-0">
               <Button variant="ghost" className="h-11 px-2 text-muted-foreground">Exit</Button>
             </Link>
           )}
-          {play && !editing && (
+          {play && !editing && !standalone && (
             <Button variant="ghost" className="h-11 shrink-0 gap-1 px-2" onClick={() => show(null)}>
               <ChevronLeft className="h-4 w-4" /> All plays
             </Button>
