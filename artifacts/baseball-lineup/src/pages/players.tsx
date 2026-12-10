@@ -1,4 +1,4 @@
-import { useState } from "react";
+import { useRef, useState } from "react";
 import { Link, useLocation } from "wouter";
 import { Tabs, TabsList, TabsTrigger, TabsContent } from "@/components/ui/tabs";
 import DepthChart from "@/pages/depth-chart";
@@ -43,6 +43,7 @@ import { isVersionConflict } from "@/lib/conflict-registry";
 import { usePermission } from "@/hooks/use-permission";
 import { useSportProfile } from "@/hooks/use-sport-profile";
 import { alreadyOnRoster } from "@/lib/player-name";
+import { plainSaveError } from "@/lib/save-error";
 import {
   Tooltip,
   TooltipContent,
@@ -95,6 +96,8 @@ function ImportRosterDialog({
   const [filePreview, setFilePreview] = useState<string | null>(null);
   const [extracting, setExtracting] = useState(false);
   const [saving, setSaving] = useState(false);
+  // Why the import failed, in plain words; stays until the next try.
+  const [importError, setImportError] = useState<string | null>(null);
   const [extracted, setExtracted] = useState<ExtractedPlayer[] | null>(null);
 
   const reset = () => {
@@ -105,6 +108,7 @@ function ImportRosterDialog({
     setExtracted(null);
     setExtracting(false);
     setSaving(false);
+    setImportError(null);
   };
 
   const handleClose = () => {
@@ -253,6 +257,7 @@ function ImportRosterDialog({
       return;
     }
     setSaving(true);
+    setImportError(null);
     try {
       const resp = await fetch(`${BASE}/api/players/bulk`, {
         method: "POST",
@@ -272,7 +277,7 @@ function ImportRosterDialog({
       });
       if (!resp.ok) {
         const body = await resp.json().catch(() => ({}));
-        throw new Error(body.error ?? "Import failed");
+        throw Object.assign(new Error(body.error ?? "Import failed"), { status: resp.status, data: body });
       }
       const { created = [], updated = [], skipped = [] } = (await resp.json()) as {
         created: unknown[];
@@ -297,7 +302,7 @@ function ImportRosterDialog({
       });
       handleClose();
     } catch (e) {
-      toastError(toast, "Import failed", e);
+      setImportError(plainSaveError(e));
     } finally {
       setSaving(false);
     }
@@ -557,6 +562,15 @@ function ImportRosterDialog({
               </table>
             </div>
 
+            {importError && (
+              <p
+                role="alert"
+                className="rounded-md border border-destructive/40 bg-destructive/10 px-3 py-2 text-sm text-destructive"
+                data-testid="text-import-error"
+              >
+                <span className="font-semibold">Nothing was imported.</span> {importError}
+              </p>
+            )}
             <DialogFooter>
               <Button variant="outline" onClick={handleClose}>Cancel</Button>
               <Button onClick={importAll} disabled={saving || includedCount === 0} data-testid="button-import">
@@ -589,6 +603,13 @@ function AddPlayerDialog({
   const [number, setNumber] = useState("");
   const [preferred, setPreferred] = useState<string[]>([]);
   const [canPitch, setCanPitch] = useState(false);
+  // Why the last save failed, in plain words. Stays in the pop-up until
+  // the coach tries again or closes it (a toast would fade unread).
+  const [saveError, setSaveError] = useState<string | null>(null);
+  // True from the click until the save settles. A ref, not state: two
+  // clicks can land before React re-renders the disabled button, and
+  // each would add the player.
+  const submitting = useRef(false);
 
   const togglePreferred = (pos: string) => {
     setPreferred((prev) =>
@@ -603,6 +624,8 @@ function AddPlayerDialog({
       toast({ title: "First name is required", variant: "destructive" });
       return;
     }
+    if (submitting.current) return;
+    setSaveError(null);
     const closeAndReset = () => {
       onClose();
       setFirstName("");
@@ -616,6 +639,7 @@ function AddPlayerDialog({
     // the queued write). Online, stay open until the save succeeds, so a
     // failed request doesn't throw away what the coach typed.
     const online = typeof navigator === "undefined" || navigator.onLine;
+    submitting.current = online;
     createPlayer.mutate(
       // withSync stamps a per-attempt Idempotency-Key into the mutation
       // variables so an offline-queued create replays exactly-once even
@@ -639,14 +663,27 @@ function AddPlayerDialog({
           toast({ title: "Player added" });
           if (online) closeAndReset();
         },
-        onError: (err) => toastError(toast, "Failed to add player", err),
+        onError: (err) => {
+          if (online) setSaveError(plainSaveError(err));
+          else toast({ title: "Player not added", description: plainSaveError(err), variant: "destructive" });
+        },
+        onSettled: () => {
+          submitting.current = false;
+        },
       }
     );
     if (!online) closeAndReset();
   };
 
   return (
-    <Dialog open={open} onOpenChange={(o) => !o && onClose()}>
+    <Dialog
+      open={open}
+      onOpenChange={(o) => {
+        if (o) return;
+        setSaveError(null);
+        onClose();
+      }}
+    >
       <DialogContent className="max-w-md">
         <DialogHeader>
           <DialogTitle>Add Player</DialogTitle>
@@ -746,9 +783,26 @@ function AddPlayerDialog({
           </div>
           )}
         </div>
+        {saveError && (
+          <p
+            role="alert"
+            className="rounded-md border border-destructive/40 bg-destructive/10 px-3 py-2 text-sm text-destructive"
+            data-testid="text-add-player-error"
+          >
+            <span className="font-semibold">Player not added.</span> {saveError}
+          </p>
+        )}
         <DialogFooter>
-          <Button variant="outline" onClick={onClose}>Cancel</Button>
-          <Button onClick={handleSubmit} disabled={createPlayer.isPending}>
+          <Button
+            variant="outline"
+            onClick={() => {
+              setSaveError(null);
+              onClose();
+            }}
+          >
+            Cancel
+          </Button>
+          <Button onClick={handleSubmit} disabled={createPlayer.isPending} data-testid="button-add-player-submit">
             {createPlayer.isPending ? "Adding..." : "Add Player"}
           </Button>
         </DialogFooter>

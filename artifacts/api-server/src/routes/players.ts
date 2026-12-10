@@ -217,6 +217,13 @@ router.post("/players/bulk", idempotent("bulkImportPlayers"), async (req, res): 
   // transaction so a partial failure doesn't leave the roster half-updated.
   const KNOWN_POSITIONS = knownPositions(await teamSport(userId));
   const { created, updated, skipped } = await db.transaction(async (tx) => {
+    // One bulk add per team at a time. Without this, two saves landing at
+    // the same instant (a double tap, a retry racing the first try) each
+    // read the roster before the other had written, matched nobody, and
+    // both inserted: 3 pasted names became 6 players. The lock is held
+    // until this transaction ends, so the second save waits, then sees the
+    // first one's players and skips them. No table or schema is involved.
+    await tx.execute(sql`select pg_advisory_xact_lock(hashtext(${`players-bulk:${userId}`}))`);
     const existing = await tx
       .select()
       .from(playersTable)
