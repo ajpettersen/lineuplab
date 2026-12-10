@@ -23,6 +23,7 @@
     "test:basketball-fairness": "node test/basketball-fairness.test.ts",
     "test:basketball-spots": "node test/basketball-spots.test.ts",
     "test:basketball-periods": "node test/basketball-periods.test.ts",
+    "test:query-wipe": "node ./test/query-wipe.test.ts",
     "test:basketball-fives": "node test/basketball-fives.test.ts",
     "test:basketball-points": "node test/basketball-points.test.ts",
     "test:basketball-undo-basket": "node test/basketball-undo-basket.test.ts",
