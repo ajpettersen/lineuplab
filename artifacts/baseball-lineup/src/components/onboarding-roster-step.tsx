@@ -116,7 +116,7 @@ export function OnboardingRosterStep({
                 {count} player{count === 1 ? "" : "s"} saved
               </div>
               <div className="text-sm text-emerald-900/80">
-                {count === 1 ? "They're" : "They're all"} on {teamName.trim() || "your team"}'s roster now. Add more, or continue.
+                {count === 1 ? "They're" : "They're all"} on {teamName.trim() ? `the ${teamName.trim()}` : "your"} roster now. Add more, or continue.
               </div>
             </div>
           </div>
@@ -131,7 +131,7 @@ export function OnboardingRosterStep({
               id="onboarding-roster-paste"
               rows={7}
               className="mt-1.5 bg-background text-base"
-              placeholder={`Sam\nJordan Lee\nAlex\n…`}
+              placeholder={`Sam\nJordan Lee\n12 Alex\n…`}
               value={text}
               onChange={(e) => setText(e.target.value)}
               data-testid="input-onboarding-roster"
@@ -281,7 +281,7 @@ export function OnboardingRosterStep({
                   {removableIds.has(p.id) && (
                     <button
                       type="button"
-                      className="-mr-1.5 flex h-11 w-9 shrink-0 items-center justify-center rounded-md text-muted-foreground hover:bg-muted hover:text-foreground disabled:opacity-50"
+                      className="-mr-2 flex h-11 w-11 shrink-0 items-center justify-center rounded-md text-muted-foreground hover:bg-muted hover:text-foreground disabled:opacity-50"
                       onClick={() => onRemove(p)}
                       disabled={removingId === p.id}
                       aria-label={`Remove ${[p.firstName, p.lastName].filter(Boolean).join(" ")}`}
