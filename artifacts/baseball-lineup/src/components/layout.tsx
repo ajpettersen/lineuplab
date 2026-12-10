@@ -18,6 +18,7 @@ import {
   Clipboard,
   ListOrdered,
   ClipboardList,
+  Presentation,
   ChevronLeft,
   ChevronRight,
   MoreHorizontal,
@@ -388,6 +389,10 @@ export function Layout({ children }: { children: React.ReactNode }) {
         // Bench sheet: halves, shifts and 1-guard + 1-front subs — basketball-only.
         ...(sportProfile.id === "basketball"
           ? [{ href: "/bench-sheet", label: "Bench Sheet", icon: ClipboardList }]
+          : []),
+        // Plays: the drawn plays, to run through away from a game — basketball-only.
+        ...(sportProfile.id === "basketball"
+          ? [{ href: "/plays", label: "Plays", icon: Presentation }]
           : []),
       ],
     },

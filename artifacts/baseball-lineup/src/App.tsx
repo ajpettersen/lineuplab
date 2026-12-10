@@ -65,6 +65,7 @@ const Stats = lazy(() => import("@/pages/stats"));
 const SeasonStats = lazy(() => import("@/pages/season-stats"));
 const ArmWatch = lazy(() => import("@/pages/arm-watch"));
 const BenchSheet = lazy(() => import("@/pages/bench-sheet"));
+const Plays = lazy(() => import("@/pages/plays"));
 const Settings = lazy(() => import("@/pages/settings"));
 const Teams = lazy(() => import("@/pages/teams"));
 const Help = lazy(() => import("@/pages/help"));
@@ -524,6 +525,7 @@ function AppRoutes() {
                   <BaseballStatsPage><ArmWatch /></BaseballStatsPage>
                 </Route>
                 <Route path="/bench-sheet" component={BenchSheet} />
+                <Route path="/plays" component={Plays} />
                 {/* Constraints lives inside Settings now — keep the old URL alive for bookmarks. */}
                 <Route path="/constraints">
                   <Redirect to="/settings#constraints" />

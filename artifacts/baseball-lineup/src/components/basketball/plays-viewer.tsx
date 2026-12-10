@@ -46,11 +46,13 @@ export function PlaysViewer({
   defaultLayout = "guards-front",
   benchSide,
   onBenchSide,
+  standalone = false,
+  startPlayId = null,
 }: {
   open: boolean;
   onClose: () => void;
-  /** Where Exit goes: the same place as on the other pages. */
-  exitHref: string;
+  /** Where Exit goes: the same place as on the other pages. Not used when `standalone`. */
+  exitHref?: string;
   namesBySpot: Partial<Record<CourtSpot, string>>;
   clockRunning: boolean;
   onPauseClock: () => void;
@@ -62,12 +64,16 @@ export function PlaysViewer({
   /** Which side our bench is on, facing the basket we're shooting at now (null = not set yet). */
   benchSide: "left" | "right" | null;
   onBenchSide: (side: "left" | "right") => void;
+  /** Outside a game (Team → Plays, Settings → Plays): fills the whole screen and goes back to the list of plays. */
+  standalone?: boolean;
+  /** The play to show when this mounts. */
+  startPlayId?: number | null;
 }) {
   const qc = useQueryClient();
   const { toast } = useToast();
   const confirm = useConfirm();
   const { data: plays = [], isLoading } = useQuery({ queryKey: PLAYS_KEY, queryFn: fetchPlays, enabled: open });
-  const [playId, setPlayId] = useState<number | null>(null);
+  const [playId, setPlayId] = useState<number | null>(startPlayId);
   const [listPage, setListPage] = useState(0);
   const pad = useMedia(PAD);
   const landscape = useMedia("(orientation: landscape)");
@@ -169,6 +175,65 @@ export function PlaysViewer({
       setShowDraft(true);
     }
   };
+  // Outside a game nothing outlives this screen, so leaving with a drawing that
+  // isn't saved asks first. (In a game the drawing is kept instead: see below.)
+  const unsavedDrawing = () =>
+    !!draft ||
+    (!!editing && !!latest.current && latest.current.data.actions.length > 0 && JSON.stringify(latest.current.data) !== JSON.stringify(editing === "new" ? null : editing.data));
+  const asking = useRef(false);
+  const leaving = useRef(false);
+  const leave = async () => {
+    if (!standalone) return onClose();
+    if (asking.current || leaving.current) return;
+    if (unsavedDrawing()) {
+      asking.current = true;
+      const name = (editing && editing !== "new" ? editing.name : draft?.name) || "This drawing";
+      const go = await confirm({
+        title: `${name === "This drawing" ? name : `"${name}"`} isn't saved`,
+        description: "Leaving now throws away what you drew. To keep it, go back and tap Save.",
+        confirmText: "Leave without saving",
+        cancelText: "Keep drawing",
+        variant: "destructive",
+      });
+      // Not at once: the Escape that closed the question is still on its way here.
+      window.setTimeout(() => { asking.current = false; }, 0);
+      if (!go) return;
+    }
+    leaving.current = true;
+    // Drop the history entry added below, so the browser's Back goes where it did before.
+    if (window.history.state?.playsPreview) window.history.back();
+    onClose();
+  };
+  const leaveRef = useRef(leave);
+  leaveRef.current = leave;
+  const unsavedRef = useRef(unsavedDrawing);
+  unsavedRef.current = unsavedDrawing;
+  // Outside a game: the browser's Back button closes the preview (asking first)
+  // instead of leaving the page, and closing the tab with a drawing warns.
+  useEffect(() => {
+    if (!standalone || !open) return;
+    window.history.pushState({ ...(window.history.state ?? {}), playsPreview: true }, "");
+    const onPop = () => {
+      if (leaving.current) return;
+      if (!unsavedRef.current()) {
+        leaving.current = true;
+        onClose();
+        return;
+      }
+      // Stay put until they answer.
+      window.history.pushState({ ...(window.history.state ?? {}), playsPreview: true }, "");
+      void leaveRef.current();
+    };
+    const onUnload = (e: BeforeUnloadEvent) => {
+      if (unsavedRef.current()) e.preventDefault();
+    };
+    window.addEventListener("popstate", onPop);
+    window.addEventListener("beforeunload", onUnload);
+    return () => {
+      window.removeEventListener("popstate", onPop);
+      window.removeEventListener("beforeunload", onUnload);
+    };
+  }, [standalone, open]); // eslint-disable-line react-hooks/exhaustive-deps
   // However Plays is left (the bottom bar, Escape, Back to court), the drawing is kept.
   useEffect(() => {
     if (open || !editing) return;
@@ -234,7 +299,7 @@ export function PlaysViewer({
   useEffect(() => {
     if (!open || editing) return;
     const onKey = (e: KeyboardEvent) => {
-      if (e.key === "Escape") onClose();
+      if (e.key === "Escape") void leaveRef.current();
       if (e.key === "ArrowRight" && !anim && step < steps) playStep(step + 1);
       if (e.key === "ArrowLeft") {
         stop();
@@ -254,24 +319,24 @@ export function PlaysViewer({
   const shown = plays.slice(at * perPage, (at + 1) * perPage);
   return (
     <div
-      // Everything but the court display's bottom bar (h-14, h-16 on iPad).
-      className="fixed inset-x-0 bottom-[calc(3.5rem+1px+env(safe-area-inset-bottom))] top-0 z-30 flex flex-col bg-background pad:bottom-[calc(4rem+1px+env(safe-area-inset-bottom))] low:bottom-[calc(3.5rem+1px+env(safe-area-inset-bottom))]"
+      // Everything but the court display's bottom bar (h-14, h-16 on iPad). Outside a game: the whole screen.
+      className={standalone ? "fixed inset-0 z-40 flex flex-col bg-background pb-[env(safe-area-inset-bottom)]" : "fixed inset-x-0 bottom-[calc(3.5rem+1px+env(safe-area-inset-bottom))] top-0 z-30 flex flex-col bg-background pad:bottom-[calc(4rem+1px+env(safe-area-inset-bottom))] low:bottom-[calc(3.5rem+1px+env(safe-area-inset-bottom))]"}
       style={{ paddingTop: "env(safe-area-inset-top)" }}
       role="region"
       aria-label="Plays"
     >
       <div className="flex flex-wrap items-center justify-between gap-2 border-b px-3 py-2 md:px-5">
         <div className="flex min-w-0 max-w-full items-center gap-1 sm:gap-2">
-          {/* Always here, drawing too: the drawing is kept (see keepDrawing). */}
-          <Button variant="outline" className="h-11 shrink-0 gap-1 border-2 px-3 font-bold" onClick={onClose}>
-            <ArrowLeft className="h-4 w-4" /> Back to court
+          {/* Always here, drawing too. In a game the drawing is kept (see keepDrawing); outside one, leaving asks first. */}
+          <Button variant="outline" className="h-11 shrink-0 gap-1 border-2 px-3 font-bold" onClick={() => void leave()}>
+            <ArrowLeft className="h-4 w-4" /> {standalone ? "Back to plays" : "Back to court"}
           </Button>
-          {!editing && (
+          {!editing && !standalone && exitHref && (
             <Link href={exitHref} className="shrink-0">
               <Button variant="ghost" className="h-11 px-2 text-muted-foreground">Exit</Button>
             </Link>
           )}
-          {play && !editing && (
+          {play && !editing && !standalone && (
             <Button variant="ghost" className="h-11 shrink-0 gap-1 px-2" onClick={() => show(null)}>
               <ChevronLeft className="h-4 w-4" /> All plays
             </Button>
