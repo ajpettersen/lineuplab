@@ -20,7 +20,9 @@ import {
   Settings as SettingsIcon,
   Trophy,
 } from "lucide-react";
-import { useInvitePreview, useAcceptInvite } from "@/hooks/use-team-context";
+import { useInvitePreview, useAcceptInvite, useSwitchTeam, type PermissionTier } from "@/hooks/use-team-context";
+import { useTeamSettings } from "@/hooks/use-team-settings";
+import { accessSentence, stillInSetup, teamAddedNotice } from "@/lib/invite-notice";
 import { useToast } from "@/hooks/use-toast";
 
 const basePath = import.meta.env.BASE_URL.replace(/\/$/, "");
@@ -93,6 +95,10 @@ function AcceptFlow({ token }: { token: string }) {
   const { toast } = useToast();
   const preview = useInvitePreview(token);
   const accept = useAcceptInvite();
+  const switchTeam = useSwitchTeam();
+  // The team the coach is on now. Only read for the "kept on your own
+  // team" notice, to tell whether they're still in its setup wizard.
+  const ownTeam = useTeamSettings();
   // Once acceptance succeeds, we hand the invitee a dedicated
   // "you're on the team" landing in-place rather than dropping them
   // on the dashboard cold. Keeps the celebratory moment + gives them
@@ -100,6 +106,9 @@ function AcceptFlow({ token }: { token: string }) {
   const [joinedTeam, setJoinedTeam] = useState<{
     teamName: string;
     teamShortName: string;
+    ownerUserId: string;
+    // What they can do on the joined team, as the server reports it.
+    access: PermissionTier | undefined;
     // Set when the coach was kept on a team of their own: its name.
     stayedOn: string | null;
   } | null>(null);
@@ -120,6 +129,8 @@ function AcceptFlow({ token }: { token: string }) {
         setJoinedTeam({
           teamName: team.teamName,
           teamShortName: team.teamShortName,
+          ownerUserId: team.ownerUserId,
+          access: team.permission,
           stayedOn: team.switched === false ? (team.activeTeam?.teamName ?? "your own team") : null,
         });
       },
@@ -148,9 +159,12 @@ function AcceptFlow({ token }: { token: string }) {
             {joinedTeam.teamName} was added
           </CardTitle>
           <CardDescription className="mt-2" data-testid="text-joined-stayed">
-            You&apos;re still on {joinedTeam.stayedOn}. To see {joinedTeam.teamName}, switch
-            teams from the team menu (tap the team name at the top of the app). You have
-            read-only access there until its head coach gives you more.
+            {teamAddedNotice({
+              joined: joinedTeam.teamName,
+              own: joinedTeam.stayedOn,
+              inSetup: stillInSetup(ownTeam),
+              access: joinedTeam.access,
+            })}
           </CardDescription>
         </CardHeader>
         <CardContent className="flex flex-col gap-3">
@@ -160,6 +174,25 @@ function AcceptFlow({ token }: { token: string }) {
             data-testid="button-joined-back-to-own"
           >
             Back to {joinedTeam.stayedOn}
+          </Button>
+          <Button
+            variant="outline"
+            className="w-full"
+            disabled={switchTeam.isPending}
+            onClick={() =>
+              switchTeam.mutate(joinedTeam.ownerUserId, {
+                onSuccess: () => setLocation("/"),
+                onError: () =>
+                  toast({
+                    title: `Couldn't open ${joinedTeam.teamName}`,
+                    description: "Try again, or switch from the team menu later.",
+                    variant: "destructive",
+                  }),
+              })
+            }
+            data-testid="button-joined-go-to-team"
+          >
+            {switchTeam.isPending ? <Loader2 className="h-4 w-4 animate-spin" /> : `Go to ${joinedTeam.teamName}`}
           </Button>
         </CardContent>
       </>
@@ -182,9 +215,7 @@ function AcceptFlow({ token }: { token: string }) {
             Welcome to {joinedTeam.teamName}
           </CardTitle>
           <CardDescription className="mt-2">
-            You&apos;ve joined as an assistant coach with read-only access.
-            The head coach can grant edit permission any time from the
-            Coaches card.
+            You&apos;ve joined as an assistant coach. {accessSentence(joinedTeam.access, "here")}
           </CardDescription>
         </CardHeader>
         <CardContent className="flex flex-col gap-3">

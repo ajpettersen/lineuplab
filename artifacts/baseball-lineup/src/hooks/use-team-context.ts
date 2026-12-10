@@ -40,6 +40,8 @@ export interface TeamSummary {
  * (`switched: false`), and `activeTeam` is the team they're on now.
  */
 export interface AcceptedInvite extends TeamSummary {
+  /** What the coach can do on the joined team. */
+  permission?: PermissionTier;
   switched?: boolean;
   activeTeam?: TeamSummary;
 }

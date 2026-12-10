@@ -36,6 +36,7 @@ import { ConflictListener } from "@/components/conflict-listener";
 import { PushNavigationListener } from "@/components/push-navigation-listener";
 import { TeamThemeApplier } from "@/components/team-theme-applier";
 import { useTeamSettings } from "@/hooks/use-team-settings";
+import { stillInSetup } from "@/lib/invite-notice";
 
 // Route components are code-split via React.lazy so the initial JS
 // bundle only contains the app shell + whatever route the user
@@ -441,7 +442,6 @@ function BaseballStatsPage({ children }: { children: React.ReactNode }) {
  * Editing identity / colors / roster is always available from
  * Settings and the relevant pages.
  */
-const WIZARD_REENABLE_AT = new Date("2026-05-07T00:00:00Z").getTime();
 
 function OnboardingGate({ children }: { children: React.ReactNode }) {
   const settings = useTeamSettings();
@@ -454,11 +454,7 @@ function OnboardingGate({ children }: { children: React.ReactNode }) {
   // global loading gate.
   if (settings.isLoading || settings.isError) return <>{children}</>;
 
-  const createdAtMs = settings.createdAt ? new Date(settings.createdAt).getTime() : 0;
-  const isNewSignup =
-    !settings.onboardingCompletedAt &&
-    Number.isFinite(createdAtMs) &&
-    createdAtMs >= WIZARD_REENABLE_AT;
+  const isNewSignup = stillInSetup(settings);
 
   // Don't redirect off /welcome itself, the join flow, or the
   // standalone field-display page (which is meant to be opened

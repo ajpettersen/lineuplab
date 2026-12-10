@@ -40,7 +40,8 @@
     "test:basketball-no-change-sub": "node ./test/basketball-no-change-sub.test.ts",
     "test:roster-lines": "node ./test/roster-lines.test.ts",
     "test:player-names": "node ./test/player-names.test.ts",
-    "test:save-error": "node ./test/save-error.test.ts"
+    "test:save-error": "node ./test/save-error.test.ts",
+    "test:invite-notice": "node ./test/invite-notice.test.ts"
   },
   "devDependencies": {
     "@dnd-kit/core": "^6.3.1",
