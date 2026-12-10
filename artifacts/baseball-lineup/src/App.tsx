@@ -14,6 +14,7 @@ import {
   PERSIST_MAX_AGE,
   purgePersistedQueryCache,
 } from "@/lib/query-persister";
+import { wipeQueryCache } from "@/lib/query-wipe";
 import {
   forgetSignedIn,
   hadSessionOnThisDevice,
@@ -334,7 +335,10 @@ function AuthQueryClientCacheInvalidator() {
       void resetToDefaultTeam()
         .catch(() => {})
         .finally(() => {
-          qc.clear();
+          // Not qc.clear(): by now a page is on screen and asking for
+          // its data (the invite page, when sign-up began at an invite
+          // link), and clear() would leave it waiting for ever.
+          void wipeQueryCache(qc);
           void purgePersistedQueryCache();
         });
       return;
