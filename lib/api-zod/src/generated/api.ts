@@ -35,7 +35,7 @@ export const ListPlayersResponseItem = zod.object({
   lastName: zod
     .string()
     .describe(
-      "May be empty for legacy single-token roster rows; new writes require it.",
+      "Optional. Empty when the coach gave only a first name.",
     ),
   number: zod.number().nullish(),
   eligiblePositions: zod
@@ -89,7 +89,7 @@ export const GetPlayerResponse = zod.object({
   lastName: zod
     .string()
     .describe(
-      "May be empty for legacy single-token roster rows; new writes require it.",
+      "Optional. Empty when the coach gave only a first name.",
     ),
   number: zod.number().nullish(),
   eligiblePositions: zod
@@ -139,7 +139,7 @@ export const UpdatePlayerResponse = zod.object({
   lastName: zod
     .string()
     .describe(
-      "May be empty for legacy single-token roster rows; new writes require it.",
+      "Optional. Empty when the coach gave only a first name.",
     ),
   number: zod.number().nullish(),
   eligiblePositions: zod

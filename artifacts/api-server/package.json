@@ -14,6 +14,7 @@
     "test:passwords": "node ./test/run-test.mjs passwords.test.ts",
     "test:pool-play-cap": "DATABASE_URL=${DATABASE_URL:-postgres://unused@localhost/none} node ./test/run-test.mjs pool-play-cap.test.ts",
     "test:scoring": "node ./test/run-test.mjs scoring.test.ts",
+    "test:player-names": "node ./test/run-test.mjs player-names.test.ts",
     "auth": "node ./scripts/run-auth-cli.mjs"
   },
   "dependencies": {

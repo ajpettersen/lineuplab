@@ -701,7 +701,8 @@ export default function BasketballCourtDisplay({ framed = false }: { /** Already
 
   // First names (plus an initial when two match): quick to read and fits a phone.
   const roster = view?.players;
-  const shortName = useMemo(() => shortNames(roster ?? []), [roster]);
+  const jerseyOf = useCallback((id: string) => setup?.players.find((x) => String(x.id) === id)?.number ?? null, [setup]);
+  const shortName = useMemo(() => shortNames(roster ?? [], jerseyOf), [roster, jerseyOf]);
   const nameOf = useCallback((id: string) => shortName.get(id) ?? id, [shortName]);
   namesRef.current = nameOf;
   // Another device runs the clock: its controls are read-only here. Before the
@@ -1266,7 +1267,7 @@ export default function BasketballCourtDisplay({ framed = false }: { /** Already
   // On the roster but not in this game: marked absent, or added to the team since.
   const inGame = new Set([...view.queues.flat(), ...view.outIds]);
   const notHere = setup ? withLayoutRoles(rotationPlayers(setup), view.settings).filter((p) => p.name.trim() && !inGame.has(p.id)) : [];
-  const notHereNames = shortNames([...view.players.filter((p) => inGame.has(p.id)), ...notHere]);
+  const notHereNames = shortNames([...view.players.filter((p) => inGame.has(p.id)), ...notHere], jerseyOf);
   const lateArrivals = notHere.length > 0 && view.phase !== "final" && (
     <section className="flex flex-wrap items-center gap-2" aria-label="Not here">
       <h2 className="font-display text-lg font-bold uppercase low:text-base">Not here</h2>

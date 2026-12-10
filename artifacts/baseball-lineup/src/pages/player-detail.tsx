@@ -156,7 +156,7 @@ export default function PlayerDetail() {
 
   const startEdit = () => {
     if (!player) return;
-    // Legacy rows (imported before firstName/lastName became required)
+    // Legacy rows (imported before firstName/lastName were split out)
     // may have a populated `name` with empty/null firstName + lastName.
     // Without this fallback, opening Edit just to toggle a preferred
     // position would force the coach to re-type the player's name
@@ -201,10 +201,8 @@ export default function PlayerDetail() {
       toast({ title: "First name is required", variant: "destructive" });
       return;
     }
-    // Last name is tolerated as empty so coaches editing legacy
-    // single-token roster rows (e.g. nickname-only) aren't blocked from
-    // toggling a preferred position. The server schema allows an empty
-    // lastName for the same reason (see replit.md → "Roster Names").
+    // The last name is optional: plenty of coaches keep a first-name-only
+    // roster. The server allows an empty lastName too.
     updatePlayer.mutate(
       // Pin the edit to the row version we loaded so a concurrent edit
       // from another device 409s into the conflict tray instead of
@@ -311,7 +309,7 @@ export default function PlayerDetail() {
                 <Input
                   value={lastName}
                   onChange={(e) => setLastName(e.target.value)}
-                  placeholder="Last"
+                  placeholder="Last (optional)"
                   className="text-xl font-bold h-9 w-40"
                   data-testid="input-edit-last-name"
                 />

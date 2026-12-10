@@ -57,6 +57,20 @@ export function formatPlayerNameFull(input: NameInput): string {
  * The players in a typed or pasted roster: one per line, blank lines and
  * stray spaces dropped. A line can be just a first name.
  */
+/**
+ * Says who a pasted roster left out because they were already there:
+ * "Avery is already on your roster", "Avery and Blake are…", "Avery, Blake
+ * and 3 more are…". Empty when nobody was skipped.
+ */
+export function alreadyOnRoster(skipped: { name: string }[] | undefined): string {
+  const names = (skipped ?? []).map((s) => s.name.trim()).filter(Boolean);
+  if (names.length === 0) return "";
+  if (names.length === 1) return `${names[0]} is already on your roster`;
+  if (names.length === 2) return `${names[0]} and ${names[1]} are already on your roster`;
+  if (names.length === 3) return `${names[0]}, ${names[1]} and ${names[2]} are already on your roster`;
+  return `${names[0]}, ${names[1]} and ${names.length - 2} more are already on your roster`;
+}
+
 export function rosterLines(text: string): string[] {
   return text
     .split(/\r?\n/)

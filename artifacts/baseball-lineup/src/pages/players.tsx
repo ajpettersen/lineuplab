@@ -42,6 +42,7 @@ import { withSync } from "@/lib/sync-envelope";
 import { isVersionConflict } from "@/lib/conflict-registry";
 import { usePermission } from "@/hooks/use-permission";
 import { useSportProfile } from "@/hooks/use-sport-profile";
+import { alreadyOnRoster } from "@/lib/player-name";
 import {
   Tooltip,
   TooltipContent,
@@ -273,7 +274,7 @@ function ImportRosterDialog({
         const body = await resp.json().catch(() => ({}));
         throw new Error(body.error ?? "Import failed");
       }
-      const { created = [], updated = [] } = (await resp.json()) as {
+      const { created = [], updated = [], skipped = [] } = (await resp.json()) as {
         created: unknown[];
         updated: unknown[];
         skipped?: { name: string; reason: string }[];
@@ -289,8 +290,10 @@ function ImportRosterDialog({
         );
       }
       const summary = parts.length > 0 ? parts.join(" · ") : "No changes";
+      const already = alreadyOnRoster(skipped);
       toast({
         title: summary.charAt(0).toUpperCase() + summary.slice(1),
+        description: already ? `${already}.` : undefined,
       });
       handleClose();
     } catch (e) {
@@ -600,10 +603,6 @@ function AddPlayerDialog({
       toast({ title: "First name is required", variant: "destructive" });
       return;
     }
-    if (!l) {
-      toast({ title: "Last name is required", variant: "destructive" });
-      return;
-    }
     const closeAndReset = () => {
       onClose();
       setFirstName("");
@@ -664,7 +663,9 @@ function AddPlayerDialog({
               />
             </div>
             <div className="flex flex-col gap-1.5">
-              <Label>Last name</Label>
+              <Label>
+                Last name <span className="font-normal text-muted-foreground">(optional)</span>
+              </Label>
               <Input
                 value={lastName}
                 onChange={(e) => setLastName(e.target.value)}
@@ -683,8 +684,9 @@ function AddPlayerDialog({
             </div>
           </div>
           <p className="text-xs text-muted-foreground -mt-2">
-            Both first and last names are required so box score imports can
-            match GameChanger&apos;s &quot;F. Lastname&quot; format.
+            A first name is enough.
+            {showPitching &&
+              " A last name helps box score imports match GameChanger's \"F. Lastname\" format."}
           </p>
           <div className="flex flex-col gap-2">
             <div className="flex items-center justify-between">

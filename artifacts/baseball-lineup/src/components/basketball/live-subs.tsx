@@ -138,7 +138,10 @@ export function LiveSubs({ gameId, setup }: { gameId: number; setup: BasketballS
   const [fixDraft, setFixDraft] = useState<{ key: string; fives: string[][] } | null>(null);
 
   const view = useMemo(() => (canEditSubs(live) ? settle(live.state, Date.now()) : null), [live, now]); // eslint-disable-line react-hooks/exhaustive-deps
-  const nameMap = useMemo(() => shortNames(view?.players ?? []), [view?.players]);
+  const nameMap = useMemo(
+    () => shortNames(view?.players ?? [], (id) => setup.players.find((x) => String(x.id) === id)?.number ?? null),
+    [view?.players, setup.players],
+  );
   // The game moved while a window was open (a sub on the court display, the next shift): show it again from where it is now.
   const liveKeyNow = view ? rotationKey(view) : null;
   const ended = view?.phase === "final";

@@ -1344,7 +1344,7 @@ components:
           type: string
         lastName:
           type: string
-          description: May be empty for legacy single-token roster rows; new writes require it.
+          description: Optional. Empty when the coach gave only a first name.
         number:
           type: ["integer", "null"]
         eligiblePositions:
