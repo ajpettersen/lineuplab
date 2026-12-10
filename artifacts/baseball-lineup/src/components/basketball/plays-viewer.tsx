@@ -175,6 +175,65 @@ export function PlaysViewer({
       setShowDraft(true);
     }
   };
+  // Outside a game nothing outlives this screen, so leaving with a drawing that
+  // isn't saved asks first. (In a game the drawing is kept instead: see below.)
+  const unsavedDrawing = () =>
+    !!draft ||
+    (!!editing && !!latest.current && latest.current.data.actions.length > 0 && JSON.stringify(latest.current.data) !== JSON.stringify(editing === "new" ? null : editing.data));
+  const asking = useRef(false);
+  const leaving = useRef(false);
+  const leave = async () => {
+    if (!standalone) return onClose();
+    if (asking.current || leaving.current) return;
+    if (unsavedDrawing()) {
+      asking.current = true;
+      const name = (editing && editing !== "new" ? editing.name : draft?.name) || "This drawing";
+      const go = await confirm({
+        title: `${name === "This drawing" ? name : `"${name}"`} isn't saved`,
+        description: "Leaving now throws away what you drew. To keep it, go back and tap Save.",
+        confirmText: "Leave without saving",
+        cancelText: "Keep drawing",
+        variant: "destructive",
+      });
+      // Not at once: the Escape that closed the question is still on its way here.
+      window.setTimeout(() => { asking.current = false; }, 0);
+      if (!go) return;
+    }
+    leaving.current = true;
+    // Drop the history entry added below, so the browser's Back goes where it did before.
+    if (window.history.state?.playsPreview) window.history.back();
+    onClose();
+  };
+  const leaveRef = useRef(leave);
+  leaveRef.current = leave;
+  const unsavedRef = useRef(unsavedDrawing);
+  unsavedRef.current = unsavedDrawing;
+  // Outside a game: the browser's Back button closes the preview (asking first)
+  // instead of leaving the page, and closing the tab with a drawing warns.
+  useEffect(() => {
+    if (!standalone || !open) return;
+    window.history.pushState({ ...(window.history.state ?? {}), playsPreview: true }, "");
+    const onPop = () => {
+      if (leaving.current) return;
+      if (!unsavedRef.current()) {
+        leaving.current = true;
+        onClose();
+        return;
+      }
+      // Stay put until they answer.
+      window.history.pushState({ ...(window.history.state ?? {}), playsPreview: true }, "");
+      void leaveRef.current();
+    };
+    const onUnload = (e: BeforeUnloadEvent) => {
+      if (unsavedRef.current()) e.preventDefault();
+    };
+    window.addEventListener("popstate", onPop);
+    window.addEventListener("beforeunload", onUnload);
+    return () => {
+      window.removeEventListener("popstate", onPop);
+      window.removeEventListener("beforeunload", onUnload);
+    };
+  }, [standalone, open]); // eslint-disable-line react-hooks/exhaustive-deps
   // However Plays is left (the bottom bar, Escape, Back to court), the drawing is kept.
   useEffect(() => {
     if (open || !editing) return;
@@ -240,7 +299,7 @@ export function PlaysViewer({
   useEffect(() => {
     if (!open || editing) return;
     const onKey = (e: KeyboardEvent) => {
-      if (e.key === "Escape") onClose();
+      if (e.key === "Escape") void leaveRef.current();
       if (e.key === "ArrowRight" && !anim && step < steps) playStep(step + 1);
       if (e.key === "ArrowLeft") {
         stop();
@@ -268,8 +327,8 @@ export function PlaysViewer({
     >
       <div className="flex flex-wrap items-center justify-between gap-2 border-b px-3 py-2 md:px-5">
         <div className="flex min-w-0 max-w-full items-center gap-1 sm:gap-2">
-          {/* Always here, drawing too: the drawing is kept (see keepDrawing). */}
-          <Button variant="outline" className="h-11 shrink-0 gap-1 border-2 px-3 font-bold" onClick={onClose}>
+          {/* Always here, drawing too. In a game the drawing is kept (see keepDrawing); outside one, leaving asks first. */}
+          <Button variant="outline" className="h-11 shrink-0 gap-1 border-2 px-3 font-bold" onClick={() => void leave()}>
             <ArrowLeft className="h-4 w-4" /> {standalone ? "Back to plays" : "Back to court"}
           </Button>
           {!editing && !standalone && exitHref && (
