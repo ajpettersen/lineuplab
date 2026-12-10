@@ -40,6 +40,7 @@ export function OnboardingRosterStep({
   adding,
   addError,
   listError,
+  listNote,
   onAdd,
   onRemove,
   removingId,
@@ -64,6 +65,8 @@ export function OnboardingRosterStep({
   addError: string | null;
   /** Why the last paste or remove didn't work, in full sentences. */
   listError: string | null;
+  /** What the last paste did, when it needs saying (someone was already on the roster). */
+  listNote: string | null;
   /** Saves `entry` as a player. Resolves true if it saved. */
   onAdd: () => Promise<boolean>;
   onRemove: (p: RosterStepPlayer) => void;
@@ -146,7 +149,7 @@ export function OnboardingRosterStep({
             <div className="mt-3 flex flex-wrap items-center justify-between gap-2">
               <button
                 type="button"
-                className="text-sm font-semibold text-primary underline underline-offset-4"
+                className="inline-flex min-h-11 items-center text-sm font-semibold text-primary underline underline-offset-4"
                 onClick={() => setPasting(false)}
                 data-testid="button-onboarding-roster-one"
               >
@@ -221,8 +224,8 @@ export function OnboardingRosterStep({
               </Button>
             </div>
             {addError && (
-              <p className="mt-3 rounded-md border border-destructive/40 bg-destructive/10 px-3 py-2 text-sm font-medium text-destructive" role="alert" data-testid="text-onboarding-roster-error">
-                {entry.first.trim() || "That player"} isn't saved yet. {addError} What you typed is still here: try Add player again.
+              <p className="mt-3 rounded-md border border-destructive/40 bg-destructive/10 px-3 py-2 text-sm font-medium text-destructive [overflow-wrap:anywhere]" role="alert" data-testid="text-onboarding-roster-error">
+                {entry.first.trim() || "That player"} isn't saved yet. {addError} What you typed is still here.
               </p>
             )}
           </form>
@@ -236,7 +239,7 @@ export function OnboardingRosterStep({
           {!pasting && (
             <button
               type="button"
-              className="font-semibold text-primary underline underline-offset-4"
+              className="inline-flex min-h-11 shrink-0 items-center font-semibold text-primary underline underline-offset-4"
               onClick={() => setPasting(true)}
               data-testid="button-onboarding-roster-paste"
             >
@@ -245,8 +248,13 @@ export function OnboardingRosterStep({
           )}
         </div>
 
+        {listNote && !listError && (
+          <p className="rounded-md border bg-muted/50 px-3 py-2 text-sm font-medium" role="status" data-testid="text-onboarding-roster-list-note">
+            {listNote}
+          </p>
+        )}
         {listError && (
-          <p className="rounded-md border border-destructive/40 bg-destructive/10 px-3 py-2 text-sm font-medium text-destructive" role="alert" data-testid="text-onboarding-roster-list-error">
+          <p className="rounded-md border border-destructive/40 bg-destructive/10 px-3 py-2 text-sm font-medium text-destructive [overflow-wrap:anywhere]" role="alert" data-testid="text-onboarding-roster-list-error">
             {listError}
           </p>
         )}
@@ -267,11 +275,11 @@ export function OnboardingRosterStep({
               Players show up here as you add them, each one already saved.
             </p>
           ) : (
-            <ul className="grid gap-2 sm:grid-cols-2" data-testid="list-onboarding-roster">
+            <ul className="grid grid-cols-1 gap-2 sm:grid-cols-2" data-testid="list-onboarding-roster">
               {players.map((p) => (
                 <li
                   key={p.id}
-                  className={`flex min-h-12 items-center gap-2.5 rounded-lg border px-2.5 py-1.5 ${p.id === newestId ? "border-emerald-300 bg-emerald-50" : "bg-background"}`}
+                  className={`flex min-h-12 min-w-0 items-center gap-2.5 rounded-lg border px-2.5 py-1.5 ${p.id === newestId ? "border-emerald-300 bg-emerald-50" : "bg-background"}`}
                   data-testid={`row-onboarding-roster-${p.id}`}
                 >
                   <span
