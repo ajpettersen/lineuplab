@@ -3,10 +3,12 @@ import type { NextFunction, Request, Response } from "express";
 import {
   db,
   teamMembershipsTable,
+  teamSettingsTable,
   PERMISSION_RANK,
   isPermissionTier,
   type PermissionTier,
 } from "@workspace/db";
+import { noAccessMessage } from "./inviteLanding";
 
 /**
  * Read the comma-separated `MASTER_ADMIN_USER_IDS` env var into a Set
@@ -137,8 +139,19 @@ export function assertPermission(level: PermissionTier) {
         return;
       }
       if (PERMISSION_RANK[tier] < required) {
+        // Name the team: a coach who joined someone else's team is often
+        // trying to change their own, and doesn't know they're not on it.
+        const othersTeam = !(await isTeamOwnerUser(userId, ownerUserId));
+        let teamName: string | null = null;
+        if (othersTeam) {
+          const [row] = await db
+            .select({ teamName: teamSettingsTable.teamName })
+            .from(teamSettingsTable)
+            .where(eq(teamSettingsTable.userId, ownerUserId));
+          teamName = row?.teamName ?? null;
+        }
         res.status(403).json({
-          error: `This action requires '${level}' access. You have '${tier}' access.`,
+          error: noAccessMessage({ teamName, needs: level, has: tier, othersTeam }),
         });
         return;
       }

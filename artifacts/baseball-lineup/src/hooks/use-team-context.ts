@@ -35,6 +35,16 @@ export interface TeamSummary {
 }
 
 /**
+ * The reply to accepting an invite: the team joined, plus whether the
+ * coach was moved onto it. A coach with a team of their own stays on it
+ * (`switched: false`), and `activeTeam` is the team they're on now.
+ */
+export interface AcceptedInvite extends TeamSummary {
+  switched?: boolean;
+  activeTeam?: TeamSummary;
+}
+
+/**
  * Per-team profile + access info for the calling user. Populated by the
  * server based on the user's row in `team_memberships` for the active
  * team. Master admins on a foreign team get a synthesized 'full' tier
@@ -460,7 +470,7 @@ export function useAcceptInvite() {
   const qc = useQueryClient();
   return useMutation({
     mutationFn: (token: string) =>
-      fetchJson<TeamSummary>(`${BASE}/api/invites/${encodeURIComponent(token)}/accept`, {
+      fetchJson<AcceptedInvite>(`${BASE}/api/invites/${encodeURIComponent(token)}/accept`, {
         method: "POST",
       }),
     onSuccess: async () => {

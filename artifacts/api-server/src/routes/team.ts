@@ -30,6 +30,7 @@ import {
   type PermissionTier,
 } from "@workspace/db";
 import { assertPermission, getUserPermission, isMasterAdmin, isTeamOwnerUser } from "../lib/permissions";
+import { landingAfterAccept, type OwnedTeamFacts } from "../lib/inviteLanding";
 
 const router: IRouter = Router();
 
@@ -1075,6 +1076,17 @@ router.post("/invites/:token/accept", async (req, res): Promise<void> => {
     // Non-fatal — we'll fall back to userId for display.
   }
 
+  // Where the coach lands afterwards (see lib/inviteLanding.ts): a coach
+  // with a team of their own, or already working on another team, stays
+  // put; someone with only the untouched default team goes to the team
+  // they were invited to.
+  const activeBefore = req.ownerUserId ?? userId;
+  const landing = landingAfterAccept({
+    onPersonalTeam: activeBefore === userId,
+    owned: await ownedTeamFacts(userId),
+    defaultTeamName: DEFAULT_TEAM_NAME,
+  });
+
   const result = await db.transaction(async (tx) => {
     // Re-read inside the transaction so we get a row lock for the update.
     const [invite] = await tx
@@ -1135,15 +1147,18 @@ router.post("/invites/:token/accept", async (req, res): Promise<void> => {
         target: [teamMembershipsTable.ownerUserId, teamMembershipsTable.memberUserId],
       });
 
-    // Switch the active team to the just-joined one so the next page
-    // load shows the new data immediately.
-    await tx
-      .insert(userActiveTeamTable)
-      .values({ userId, activeOwnerUserId: invite.ownerUserId })
-      .onConflictDoUpdate({
-        target: userActiveTeamTable.userId,
-        set: { activeOwnerUserId: invite.ownerUserId, updatedAt: new Date() },
-      });
+    // Only someone with no team of their own is switched to the
+    // just-joined team. The default ("land here on sign-in") team is
+    // never touched.
+    if (landing === "switch") {
+      await tx
+        .insert(userActiveTeamTable)
+        .values({ userId, activeOwnerUserId: invite.ownerUserId })
+        .onConflictDoUpdate({
+          target: userActiveTeamTable.userId,
+          set: { activeOwnerUserId: invite.ownerUserId, updatedAt: new Date() },
+        });
+    }
 
     return {
       ok: true as const,
@@ -1156,12 +1171,64 @@ router.post("/invites/:token/accept", async (req, res): Promise<void> => {
     return;
   }
 
-  const labels = await fetchTeamLabels([result.ownerUserId]);
+  const switched = landing === "switch";
+  const activeNow = switched ? result.ownerUserId : activeBefore;
+  const labels = await fetchTeamLabels([result.ownerUserId, activeNow]);
   res.json({
     ownerUserId: result.ownerUserId,
     teamName: labels[result.ownerUserId]!.teamName,
     teamShortName: labels[result.ownerUserId]!.teamShortName,
+    // False when the coach was kept on the team they were already on;
+    // `activeTeam` is the team they're on now, so the page can say so.
+    switched,
+    activeTeam: {
+      ownerUserId: activeNow,
+      teamName: labels[activeNow]!.teamName,
+      teamShortName: labels[activeNow]!.teamShortName,
+    },
   });
 });
+
+/**
+ * What the coach has made of each team they own: their personal team
+ * (owner id = their own id) and any extra teams they created.
+ */
+async function ownedTeamFacts(userId: string): Promise<OwnedTeamFacts[]> {
+  const extra = await db
+    .select({ ownerUserId: teamMembershipsTable.ownerUserId })
+    .from(teamMembershipsTable)
+    .where(and(eq(teamMembershipsTable.memberUserId, userId), eq(teamMembershipsTable.isOwner, true)));
+  const ownerIds = Array.from(new Set([userId, ...extra.map((m) => m.ownerUserId)]));
+  const settings = await db
+    .select({
+      userId: teamSettingsTable.userId,
+      teamName: teamSettingsTable.teamName,
+      onboardingCompletedAt: teamSettingsTable.onboardingCompletedAt,
+    })
+    .from(teamSettingsTable)
+    .where(inArray(teamSettingsTable.userId, ownerIds));
+  return Promise.all(
+    ownerIds.map(async (ownerId) => {
+      const row = settings.find((r) => r.userId === ownerId);
+      // "Any at all" is all the rule needs, so one row is enough.
+      const [player] = await db
+        .select({ id: playersTable.id })
+        .from(playersTable)
+        .where(and(eq(playersTable.userId, ownerId), isNull(playersTable.deletedAt)))
+        .limit(1);
+      const [game] = await db
+        .select({ id: gamesTable.id })
+        .from(gamesTable)
+        .where(eq(gamesTable.userId, ownerId))
+        .limit(1);
+      return {
+        teamName: row?.teamName ?? null,
+        setupFinished: !!row?.onboardingCompletedAt,
+        players: player ? 1 : 0,
+        games: game ? 1 : 0,
+      };
+    }),
+  );
+}
 
 export default router;

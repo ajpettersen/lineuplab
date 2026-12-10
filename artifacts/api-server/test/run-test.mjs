@@ -13,6 +13,7 @@ const allowedTests = new Set([
   "pool-play-cap.test.ts",
   "scoring.test.ts",
   "player-names.test.ts",
+  "invite-landing.test.ts",
 ]);
 if (!allowedTests.has(testFile)) {
   throw new Error(`Unknown test file: ${testFile}`);

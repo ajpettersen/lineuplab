@@ -100,6 +100,8 @@ function AcceptFlow({ token }: { token: string }) {
   const [joinedTeam, setJoinedTeam] = useState<{
     teamName: string;
     teamShortName: string;
+    // Set when the coach was kept on a team of their own: its name.
+    stayedOn: string | null;
   } | null>(null);
 
   // Clear any pending-invite redirect breadcrumb now that we've made it
@@ -118,6 +120,7 @@ function AcceptFlow({ token }: { token: string }) {
         setJoinedTeam({
           teamName: team.teamName,
           teamShortName: team.teamShortName,
+          stayedOn: team.switched === false ? (team.activeTeam?.teamName ?? "your own team") : null,
         });
       },
       onError: (err) => {
@@ -129,6 +132,39 @@ function AcceptFlow({ token }: { token: string }) {
       },
     });
   };
+
+  // ── Post-accept landing, for a coach kept on their own team ─────
+  // They have a team of their own, so we don't move them off it. Say
+  // plainly that the other team was added and how to get to it.
+  if (joinedTeam?.stayedOn) {
+    return (
+      <>
+        <CardHeader className="text-center">
+          <div className="mx-auto h-14 w-14 rounded-full bg-primary/10 flex items-center justify-center mb-2">
+            <CheckCircle2 className="h-7 w-7 text-primary" />
+          </div>
+          <div className="eyebrow text-primary/70 mb-1">Team added</div>
+          <CardTitle className="font-display text-2xl" data-testid="title-joined-team-added">
+            {joinedTeam.teamName} was added
+          </CardTitle>
+          <CardDescription className="mt-2" data-testid="text-joined-stayed">
+            You&apos;re still on {joinedTeam.stayedOn}. To see {joinedTeam.teamName}, switch
+            teams from the team menu (tap the team name at the top of the app). You have
+            read-only access there until its head coach gives you more.
+          </CardDescription>
+        </CardHeader>
+        <CardContent className="flex flex-col gap-3">
+          <Button
+            onClick={() => setLocation("/")}
+            className="w-full"
+            data-testid="button-joined-back-to-own"
+          >
+            Back to {joinedTeam.stayedOn}
+          </Button>
+        </CardContent>
+      </>
+    );
+  }
 
   // ── Post-accept landing ────────────────────────────────────────
   if (joinedTeam) {
