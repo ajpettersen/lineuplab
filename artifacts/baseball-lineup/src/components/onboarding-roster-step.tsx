@@ -36,8 +36,10 @@ export function OnboardingRosterStep({
   removableIds,
   entry,
   setEntry,
+  busy,
   adding,
   addError,
+  listError,
   onAdd,
   onRemove,
   removingId,
@@ -55,9 +57,13 @@ export function OnboardingRosterStep({
   removableIds: ReadonlySet<number>;
   entry: RosterEntry;
   setEntry: (e: RosterEntry) => void;
+  /** A save, a remove or leaving the step is under way: nothing else can start. */
+  busy: boolean;
   adding: boolean;
   /** Why the last Add didn't save, if it didn't. What was typed is still in the boxes. */
   addError: string | null;
+  /** Why the last paste or remove didn't work, in full sentences. */
+  listError: string | null;
   /** Saves `entry` as a player. Resolves true if it saved. */
   onAdd: () => Promise<boolean>;
   onRemove: (p: RosterStepPlayer) => void;
@@ -74,7 +80,7 @@ export function OnboardingRosterStep({
   const count = players.length;
   const newestId = players.reduce((max, p) => (removableIds.has(p.id) && p.id > max ? p.id : max), 0);
   const pasted = rosterLines(text).length;
-  const canAdd = entry.first.trim().length > 0 && !adding;
+  const canAdd = entry.first.trim().length > 0 && !adding && !busy;
 
   const submit = async (e: FormEvent) => {
     e.preventDefault();
@@ -146,7 +152,7 @@ export function OnboardingRosterStep({
               >
                 Add one at a time instead
               </button>
-              <Button type="button" className="h-11" onClick={onImport} disabled={importing || pasted === 0} data-testid="button-onboarding-import-roster">
+              <Button type="button" className="h-11" onClick={onImport} disabled={importing || busy || pasted === 0} data-testid="button-onboarding-import-roster">
                 {importing ? <Loader2 className="mr-2 h-4 w-4 animate-spin" /> : <Plus className="mr-2 h-4 w-4" />}
                 {pasted > 0 ? `Add ${pasted} player${pasted === 1 ? "" : "s"}` : "Add players"}
               </Button>
@@ -239,6 +245,12 @@ export function OnboardingRosterStep({
           )}
         </div>
 
+        {listError && (
+          <p className="rounded-md border border-destructive/40 bg-destructive/10 px-3 py-2 text-sm font-medium text-destructive" role="alert" data-testid="text-onboarding-roster-list-error">
+            {listError}
+          </p>
+        )}
+
         <div>
           <div className="mb-2 flex items-center gap-2.5">
             <h3 className="font-display text-sm font-semibold uppercase tracking-widest">On your roster</h3>
@@ -283,7 +295,7 @@ export function OnboardingRosterStep({
                       type="button"
                       className="-mr-2 flex h-11 w-11 shrink-0 items-center justify-center rounded-md text-muted-foreground hover:bg-muted hover:text-foreground disabled:opacity-50"
                       onClick={() => onRemove(p)}
-                      disabled={removingId === p.id}
+                      disabled={busy || removingId === p.id}
                       aria-label={`Remove ${[p.firstName, p.lastName].filter(Boolean).join(" ")}`}
                       data-testid={`button-onboarding-roster-remove-${p.id}`}
                     >
@@ -301,7 +313,8 @@ export function OnboardingRosterStep({
             <button
               type="button"
               onClick={onSkip}
-              className="text-xs text-muted-foreground underline-offset-4 hover:underline"
+              disabled={busy}
+              className="text-xs text-muted-foreground underline-offset-4 hover:underline disabled:opacity-50"
               data-testid="button-onboarding-skip-roster"
             >
               Skip for now — I&apos;ll add players later
