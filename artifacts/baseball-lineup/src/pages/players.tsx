@@ -604,6 +604,19 @@ function AddPlayerDialog({
       toast({ title: "Last name is required", variant: "destructive" });
       return;
     }
+    const closeAndReset = () => {
+      onClose();
+      setFirstName("");
+      setLastName("");
+      setNumber("");
+      setPreferred([]);
+      setCanPitch(false);
+    };
+    // Offline the save waits in the sync queue and its result wouldn't
+    // arrive until reconnect, so close straight away (the sync chip shows
+    // the queued write). Online, stay open until the save succeeds, so a
+    // failed request doesn't throw away what the coach typed.
+    const online = typeof navigator === "undefined" || navigator.onLine;
     createPlayer.mutate(
       // withSync stamps a per-attempt Idempotency-Key into the mutation
       // variables so an offline-queued create replays exactly-once even
@@ -625,20 +638,12 @@ function AddPlayerDialog({
         onSuccess: () => {
           qc.invalidateQueries({ queryKey: getListPlayersQueryKey() });
           toast({ title: "Player added" });
+          if (online) closeAndReset();
         },
         onError: (err) => toastError(toast, "Failed to add player", err),
       }
     );
-    // Close + reset immediately (not in onSuccess): while offline the
-    // mutation pauses in the queue and onSuccess wouldn't fire until
-    // reconnect — the coach would be stuck staring at an open dialog.
-    // The sync chip shows the queued write; failures surface via toast.
-    onClose();
-    setFirstName("");
-    setLastName("");
-    setNumber("");
-    setPreferred([]);
-    setCanPitch(false);
+    if (!online) closeAndReset();
   };
 
   return (

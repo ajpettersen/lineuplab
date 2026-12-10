@@ -52,3 +52,14 @@ export function formatPlayerNameFull(input: NameInput): string {
   const { first, last } = resolveParts(input);
   return [first, last].filter(Boolean).join(" ");
 }
+
+/**
+ * The players in a typed or pasted roster: one per line, blank lines and
+ * stray spaces dropped. A line can be just a first name.
+ */
+export function rosterLines(text: string): string[] {
+  return text
+    .split(/\r?\n/)
+    .map((line) => line.trim().replace(/\s+/g, " "))
+    .filter(Boolean);
+}
