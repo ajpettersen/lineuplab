@@ -7,7 +7,7 @@ import {
   getGetTeamSettingsQueryKey,
   getListPlayersQueryKey,
 } from "@workspace/api-client-react";
-import { rosterLines } from "@/lib/player-name";
+import { alreadyOnRoster, rosterLines } from "@/lib/player-name";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
@@ -321,18 +321,18 @@ export default function Onboarding() {
         const body = (await resp.json().catch(() => ({}))) as { error?: string };
         throw new Error(body.error ?? `Request failed (${resp.status})`);
       }
-      const json = (await resp.json()) as { created?: unknown[] };
+      const json = (await resp.json()) as { created?: unknown[]; skipped?: { name: string }[] };
       const count = Array.isArray(json.created) ? json.created.length : lines.length;
       // Clear the box: the names are saved, and leaving them there made
       // a second press report "Added 0 players".
       setRosterText("");
       setRosterAdded((sofar) => (sofar ?? 0) + count);
       await qc.invalidateQueries({ queryKey: getListPlayersQueryKey() });
+      // Anyone left out because they were already on the roster is named.
+      const already = alreadyOnRoster(json.skipped);
       toast({
-        title:
-          count === 0
-            ? "Those players are already on your roster"
-            : `Added ${count} player${count === 1 ? "" : "s"} to your roster`,
+        title: count === 0 ? "No new players added" : `Added ${count} player${count === 1 ? "" : "s"} to your roster`,
+        description: already ? `${already}.` : undefined,
       });
       return true;
     } catch (err) {

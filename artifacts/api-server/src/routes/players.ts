@@ -19,6 +19,7 @@ import {
 } from "@workspace/db";
 import { sportPositionCodes, type SportId } from "@workspace/sport-profiles";
 import { teamSport } from "../lib/team-sport";
+import { parseRosterLine, playerNameParts, rosterKey } from "../lib/playerNames";
 import { desc } from "drizzle-orm";
 import { AI_MODEL, createChatCompletion } from "../lib/ai";
 import { chargeAiCall } from "../lib/ai-usage";
@@ -77,19 +78,21 @@ const BulkPlayerSchema = z
     notes: z.string().nullable().optional(),
   })
   .transform((p) => {
-    let firstName = (p.firstName ?? "").trim();
-    let lastName = (p.lastName ?? "").trim();
-    if (!firstName && !lastName && p.name) {
-      const tokens = p.name.trim().split(/\s+/).filter(Boolean);
-      if (tokens.length === 1) {
-        firstName = tokens[0]!;
-      } else if (tokens.length > 1) {
-        firstName = tokens.slice(0, -1).join(" ");
-        lastName = tokens[tokens.length - 1]!;
-      }
+    // One typed line (a pasted roster): read a jersey number and
+    // "Last, First" out of it. Structured names are taken as given.
+    const first = (p.firstName ?? "").trim();
+    const last = (p.lastName ?? "").trim();
+    if (!first && !last && p.name) {
+      const line = parseRosterLine(p.name);
+      return {
+        ...p,
+        firstName: line.firstName,
+        lastName: line.lastName,
+        name: line.name,
+        number: p.number ?? line.number,
+      };
     }
-    const fullName = [firstName, lastName].filter(Boolean).join(" ").trim();
-    return { ...p, firstName, lastName, name: fullName };
+    return { ...p, ...playerNameParts(p) };
   })
   .refine((p) => p.firstName.length > 0, {
     message: "Each player needs a first name",
@@ -213,7 +216,7 @@ router.post("/players/bulk", idempotent("bulkImportPlayers"), async (req, res): 
   // them. New players are inserted as before. The whole batch runs in one
   // transaction so a partial failure doesn't leave the roster half-updated.
   const KNOWN_POSITIONS = knownPositions(await teamSport(userId));
-  const { created, updated } = await db.transaction(async (tx) => {
+  const { created, updated, skipped } = await db.transaction(async (tx) => {
     const existing = await tx
       .select()
       .from(playersTable)
@@ -221,26 +224,21 @@ router.post("/players/bulk", idempotent("bulkImportPlayers"), async (req, res): 
         and(eq(playersTable.userId, userId), isNull(playersTable.deletedAt)),
       );
     type ExistingPlayer = (typeof existing)[number];
-    // Match against existing roster by case-insensitive full display name +
-    // optional jersey number. We key on the joined "first last" rather than
-    // the structured columns so legacy rows (where only `name` was set, e.g.
-    // "Brody" with empty firstName/lastName) still de-dupe correctly when
-    // re-imported with the new structured payload.
-    const keyOf = (firstName: string, lastName: string, name: string, number: number | null | undefined) => {
-      const display = [firstName.trim(), lastName.trim()].filter(Boolean).join(" ").trim() || name.trim();
-      return `${display.toLowerCase()}|${number ?? ""}`;
-    };
+    // Match against the existing roster by full name + jersey number
+    // (see rosterKey). Legacy rows where only `name` was set still match.
     const existingByKey = new Map<string, ExistingPlayer>(
-      existing.map((e) => [keyOf(e.firstName, e.lastName, e.name, e.number), e]),
+      existing.map((e) => [rosterKey(e), e]),
     );
 
     const insertRows: typeof playersTable.$inferInsert[] = [];
     const updatedRows: ExistingPlayer[] = [];
-    const seenKeysInBatch = new Set<string>();
+    const skippedRows: { name: string; reason: string }[] = [];
     for (const p of parsed.data.players) {
-      const key = keyOf(p.firstName, p.lastName, p.name, p.number);
-      if (seenKeysInBatch.has(key)) continue; // dedupe within the batch itself
-      seenKeysInBatch.add(key);
+      // Every line is a player: the same name twice in one batch is two
+      // players (two kids called Avery), never merged. Only a line that
+      // matches someone ALREADY on the roster is held back, and it is
+      // reported by name so the coach is told.
+      const key = rosterKey(p);
 
       // Eligibility is auto-derived from canPitch (see deriveEligible). The AI
       // extractor sometimes still sends `eligiblePositions` in legacy payloads,
@@ -282,7 +280,11 @@ router.post("/players/bulk", idempotent("bulkImportPlayers"), async (req, res): 
             (pos) => !existingPlayer.preferredPositions.includes(pos),
           );
         const canPitchChanged = mergedCanPitch !== existingPlayer.canPitch;
-        if (!positionsChanged && !canPitchChanged) continue;
+        if (!positionsChanged && !canPitchChanged) {
+          // Named as the roster has them, not as typed.
+          skippedRows.push({ name: existingPlayer.name, reason: "already on your roster" });
+          continue;
+        }
 
         const [row] = await tx
           .update(playersTable)
@@ -321,12 +323,12 @@ router.post("/players/bulk", idempotent("bulkImportPlayers"), async (req, res): 
       insertRows.length > 0
         ? await tx.insert(playersTable).values(insertRows).returning()
         : [];
-    return { created: createdRows, updated: updatedRows };
+    return { created: createdRows, updated: updatedRows, skipped: skippedRows };
   });
 
-  // `skipped` is kept in the response for backwards compat with any older
-  // clients (always empty now — duplicates are merged, not skipped).
-  res.status(201).json({ created, updated, skipped: [] });
+  // `skipped` names the lines that matched a player already on the roster
+  // and changed nothing, so the screen can say who wasn't added.
+  res.status(201).json({ created, updated, skipped });
 });
 
 router.get("/players", async (req, res): Promise<void> => {
@@ -349,13 +351,15 @@ router.post("/players", idempotent("createPlayer"), async (req, res): Promise<vo
     return;
   }
   const data = parsed.data;
-  const firstName = data.firstName.trim();
-  const lastName = data.lastName.trim();
+  // Only the first name is required; a last name may be left empty.
+  const { firstName, lastName, name: fullName } = playerNameParts({
+    firstName: data.firstName,
+    lastName: data.lastName,
+  });
   if (!firstName) {
     res.status(400).json({ error: "First name is required" });
     return;
   }
-  const fullName = [firstName, lastName].filter(Boolean).join(" ");
   const [player] = await db
     .insert(playersTable)
     .values({
@@ -420,15 +424,17 @@ router.patch("/players/:id", async (req, res): Promise<void> => {
   const updates: Record<string, unknown> = {};
   const d = parsed.data;
   if (d.firstName !== undefined || d.lastName !== undefined) {
-    const firstName = (d.firstName ?? "").trim();
-    const lastName = (d.lastName ?? "").trim();
+    const { firstName, lastName, name } = playerNameParts({
+      firstName: d.firstName,
+      lastName: d.lastName,
+    });
     if (!firstName) {
       res.status(400).json({ error: "First name is required" });
       return;
     }
     updates.firstName = firstName;
     updates.lastName = lastName;
-    updates.name = [firstName, lastName].filter(Boolean).join(" ");
+    updates.name = name;
   }
   if (d.number !== undefined) updates.number = d.number;
   if (d.preferredPositions !== undefined) updates.preferredPositions = d.preferredPositions;

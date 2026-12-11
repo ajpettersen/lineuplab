@@ -39,7 +39,8 @@
     "test:live-sync-engine": "node ./test/live-sync-engine.test.ts",
     "test:basketball-next-sub-time": "node ./test/basketball-next-sub-time.test.ts",
     "test:basketball-no-change-sub": "node ./test/basketball-no-change-sub.test.ts",
-    "test:roster-lines": "node ./test/roster-lines.test.ts"
+    "test:roster-lines": "node ./test/roster-lines.test.ts",
+    "test:player-names": "node ./test/player-names.test.ts"
   },
   "devDependencies": {
     "@dnd-kit/core": "^6.3.1",

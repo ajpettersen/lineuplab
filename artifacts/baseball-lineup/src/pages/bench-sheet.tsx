@@ -176,9 +176,9 @@ export default function BenchSheetPage() {
   );
   // The sheet itself goes by first names (as on the court display), so it fits a phone and one printed page.
   const sheetPlayers = useMemo(() => {
-    const short = shortNames(players);
+    const short = shortNames(players, (id) => data?.players.find((x) => String(x.id) === id)?.number ?? null);
     return players.map((p) => ({ ...p, name: short.get(p.id) ?? p.name }));
-  }, [players]);
+  }, [players, data]);
   const absentIds = useMemo(() => (draft?.gameDay.absentIds ?? []).map(String), [draft]);
   const groups = useMemo(() => (draft ? groupsFor({ ...draft.settings, groupLayout: layout }) : []), [draft, layout]);
   const queues = useMemo(

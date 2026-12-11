@@ -513,7 +513,10 @@ export default function BasketballGame() {
   // The printed sheet goes by first names (as on the court display), so it fits one page.
   const print = useMemo(() => {
     if (!setup || !lineup) return null;
-    const short = shortNames(setup.players.map((p) => ({ id: String(p.id), name: p.name })));
+    const short = shortNames(
+      setup.players.map((p) => ({ id: String(p.id), name: p.name })),
+      (id) => setup.players.find((x) => String(x.id) === id)?.number ?? null,
+    );
     const named = { ...setup, players: setup.players.map((p) => ({ ...p, name: short.get(String(p.id)) ?? p.name })) };
     return { setup: named, rotation: buildRotation(gameRotationInput(named, lineup)) };
   }, [setup, lineup]);
