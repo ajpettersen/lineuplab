@@ -40,6 +40,7 @@
     "test:basketball-stats-outbox": "node ./test/basketball-stats-outbox.test.ts",
     "test:basketball-plays": "node ./test/basketball-plays.test.ts",
     "test:basketball-live-edit": "node ./test/basketball-live-edit.test.ts",
+    "test:basketball-plan-edit": "node test/basketball-plan-edit.test.ts",
     "test:live-sync-engine": "node ./test/live-sync-engine.test.ts",
     "test:basketball-next-sub-time": "node ./test/basketball-next-sub-time.test.ts",
     "test:basketball-no-change-sub": "node ./test/basketball-no-change-sub.test.ts",
