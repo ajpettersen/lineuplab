@@ -1173,11 +1173,23 @@ router.post("/invites/:token/accept", async (req, res): Promise<void> => {
 
   const switched = landing === "switch";
   const activeNow = switched ? result.ownerUserId : activeBefore;
+  // What they can really do on the joined team. Usually 'view', but a
+  // coach who was already a member keeps the tier the head coach gave.
+  const [membership] = await db
+    .select({ permission: teamMembershipsTable.permission })
+    .from(teamMembershipsTable)
+    .where(
+      and(
+        eq(teamMembershipsTable.ownerUserId, result.ownerUserId),
+        eq(teamMembershipsTable.memberUserId, userId),
+      ),
+    );
   const labels = await fetchTeamLabels([result.ownerUserId, activeNow]);
   res.json({
     ownerUserId: result.ownerUserId,
     teamName: labels[result.ownerUserId]!.teamName,
     teamShortName: labels[result.ownerUserId]!.teamShortName,
+    permission: isPermissionTier(membership?.permission) ? membership.permission : "view",
     // False when the coach was kept on the team they were already on;
     // `activeTeam` is the team they're on now, so the page can say so.
     switched,
