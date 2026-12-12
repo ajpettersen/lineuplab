@@ -75,6 +75,42 @@ export function homeSpotOf(player: { id: string; position?: string | null }, gam
   return asCourtSpot(gameHomes?.[player.id]) ?? asCourtSpot(player.position);
 }
 
+/**
+ * Does anyone here have a home spot of their own (saved with the player)?
+ * Without one the home-spot rule is off everywhere: where the coach puts
+ * players in a game (starter spots, the fives, a move on court) works exactly
+ * as it did before there were home spots.
+ */
+export function anyOwnHome(players: readonly { position?: string | null }[]): boolean {
+  return players.some((p) => asCourtSpot(p.position) !== null);
+}
+
+/**
+ * The coach's placements that are exact in this drawing. A spot the coach
+ * gave a player (`coach`: starter spots, the fives, a move on court) is not a
+ * home with a step of slack: while the player stays on court at it, they keep
+ * it, whoever else comes on. With nothing drawn before (`previous` null: the
+ * first drawing, or a device that has just opened the game), every coach spot
+ * holds, the first player listed winning a spot two were given.
+ */
+export function coachPins(
+  ids: readonly string[],
+  coach: Readonly<Record<string, CourtSpot>> | null | undefined,
+  previous: Readonly<Record<string, CourtSpot>> | null | undefined,
+): Record<string, CourtSpot> {
+  const pins: Record<string, CourtSpot> = {};
+  if (!coach) return pins;
+  const taken = new Set<CourtSpot>();
+  for (const id of ids) {
+    const spot = asCourtSpot(coach[id]);
+    if (spot === null || taken.has(spot)) continue;
+    if (previous ? previous[id] !== spot : false) continue;
+    pins[id] = spot;
+    taken.add(spot);
+  }
+  return pins;
+}
+
 /** Steps past the allowed range for this player at this spot; 0 = in range. */
 export function stepsOver(player: PlacementPlayer, spot: CourtSpot): number {
   const home = asCourtSpot(player.home);
@@ -204,6 +240,20 @@ export function ruleCostNumber(cost: { worst: number; players: number; steps: nu
 /** One line for the coach about a player out of range: "Sam (a 2) plays the 4". */
 export function outOfRangeNote(x: OutOfRange, nameOf: (id: string) => string = (id) => id): string {
   return x.home === null ? `${nameOf(x.id)} plays the ${x.spot}` : `${nameOf(x.id)} (a ${x.home}) plays the ${x.spot}`;
+}
+
+/**
+ * The out-of-range players worth telling the coach about, by their OWN home
+ * spot: a player is only ever called "a 3" when 3 is saved with them, never
+ * because the coach stood them at the 3 in this game. Someone out of range of
+ * a game spot but within a step of their own home (or with none) isn't listed.
+ */
+export function ownOutOfRange(list: readonly OutOfRange[], ownHomeOf: (id: string) => CourtSpot | null): OutOfRange[] {
+  return list.flatMap((x) => {
+    const home = ownHomeOf(x.id);
+    const stepsOver = home === null ? 0 : Math.max(0, Math.abs(x.spot - home) - MAX_STEPS_FROM_HOME);
+    return home !== null && stepsOver > 0 ? [{ ...x, home, stepsOver }] : [];
+  });
 }
 
 /** Can every way of filling this group's spots from these home spots be arranged within the rule? */
