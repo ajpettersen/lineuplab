@@ -362,6 +362,12 @@ router.put("/basketball-games/:gameId/stats", async (req, res): Promise<void> =>
   }
   const incoming = parsed.data;
   const completed = game.status === "completed";
+  // Whose players these are is read here, before any lock is taken: nothing inside the transaction
+  // below may wait for a second connection from the pool (see lockTimeouts).
+  const scorers = (incoming.log ?? []).flatMap((e) => ("by" in e && e.by ? [Number(e.by)] : []));
+  const mentioned = [...new Set([...incoming.starterIds, ...Object.keys(incoming.playedSec).map(Number), ...scorers])];
+  const owned = new Set(await filterOwnedPlayerIds(userId, mentioned));
+  // Every query in here goes through `q`, the caller's own connection.
   const save = async (q: Db): Promise<{ ok: true } | { ok: false; kept: string }> => {
     const [existing] = await q
       .select({
@@ -380,9 +386,6 @@ router.put("/basketball-games/:gameId/stats", async (req, res): Promise<void> =>
       now: new Date(),
     });
     if (kept) return { ok: false, kept };
-    const scorers = (incoming.log ?? []).flatMap((e) => ("by" in e && e.by ? [Number(e.by)] : []));
-    const mentioned = [...new Set([...incoming.starterIds, ...Object.keys(incoming.playedSec).map(Number), ...scorers])];
-    const owned = new Set(await filterOwnedPlayerIds(userId, mentioned));
     const values = {
       userId,
       starterIds: incoming.starterIds.filter((id) => owned.has(id)),
@@ -421,12 +424,18 @@ router.put("/basketball-games/:gameId/stats", async (req, res): Promise<void> =>
   // display's late save never replaces it (it can't be told from a stray run, and it would
   // change the season's minutes with nobody watching). And once a save from a court display
   // has landed, the hand route refuses (below), so tracked minutes are never overwritten.
-  const result = await db.transaction(async (tx) => {
-    const hand = await handEntry(tx, userId, gameId, true);
-    if (hand.byHand) return { ok: false as const, kept: "final" };
-    return save(tx);
-  });
-  res.json(result);
+  try {
+    const result = await db.transaction(async (tx) => {
+      await lockTimeouts(tx);
+      const hand = await handEntry(tx, userId, gameId, true);
+      if (hand.byHand) return { ok: false as const, kept: "final" };
+      return save(tx);
+    });
+    res.json(result);
+  } catch (err) {
+    if (!gaveUpWaiting(err)) throw err;
+    res.status(503).json({ error: BUSY });
+  }
 });
 
 router.get("/basketball-games/:gameId/stats", async (req, res): Promise<void> => {
@@ -488,7 +497,31 @@ router.delete("/basketball-games/:gameId/stats", async (req, res): Promise<void>
 // "Entered by hand" and let it be edited. A game tracked on the court display
 // is never overwritten.
 
-type Db = Parameters<Parameters<typeof db.transaction>[0]>[0] | typeof db;
+type Tx = Parameters<Parameters<typeof db.transaction>[0]>[0];
+type Db = Tx | typeof db;
+
+/**
+ * For a transaction that locks the team's settings row. Two rules keep one
+ * stuck save from stopping the server for everyone:
+ * - Inside it, every query uses the transaction's own connection. A read
+ *   through the shared pool would wait for a free connection while the other
+ *   connections wait for this lock, and the database can't see that as a
+ *   deadlock.
+ * - It gives up instead of waiting for ever, for the lock or for a slow
+ *   statement, and hands its connection back. The save is answered "busy,
+ *   try again" (503).
+ */
+async function lockTimeouts(tx: Tx): Promise<void> {
+  await tx.execute(sql`select set_config('lock_timeout', '5s', true), set_config('statement_timeout', '10s', true)`);
+}
+const BUSY = "The team's settings are busy right now. Try again in a moment.";
+/** The database gave up on a lock or a statement (lockTimeouts). */
+function gaveUpWaiting(err: unknown): boolean {
+  for (let e = err as { code?: unknown; cause?: unknown } | undefined, i = 0; e && i < 5; e = e.cause as typeof e, i++) {
+    if (typeof e.code === "string" && ["55P03", "57014"].includes(e.code)) return true;
+  }
+  return false;
+}
 
 /**
  * Whether this game's minutes were entered by hand, and how long the game was
@@ -548,6 +581,8 @@ router.post("/basketball-games/:gameId/hand-minutes", idempotent("basketballHand
   const roster = await rosterFor(userId);
   const result = await db.transaction(async (tx): Promise<{ status: number; error?: string }> => {
     // Lock the team's settings row: it holds the game length and the hand-entry list.
+    // Everything in here uses `tx` (see lockTimeouts); the roster was read above.
+    await lockTimeouts(tx);
     await tx.insert(basketballRotationSettingsTable).values({ userId }).onConflictDoNothing();
     const [settings] = await tx
       .select({ halfMinutes: basketballRotationSettingsTable.halfMinutes, rules: basketballRotationSettingsTable.rules })
@@ -598,6 +633,9 @@ router.post("/basketball-games/:gameId/hand-minutes", idempotent("basketballHand
         .where(eq(basketballRotationSettingsTable.userId, userId));
     }
     return { status: 200 };
+  }).catch((err: unknown) => {
+    if (!gaveUpWaiting(err)) throw err;
+    return { status: 503, error: BUSY };
   });
   if (result.error) {
     res.status(result.status).json({ error: result.error });

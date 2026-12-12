@@ -362,6 +362,47 @@ try {
   assert.deepEqual([cleared.handMinutes!.includes(String(quarters)), cleared.handGameSec![String(quarters)]], [false, undefined]);
   assert.equal(cleared.handGameSec![String(partial)], 40 * MIN, "the others keep theirs");
 
+  // ── Many saves at once never stop the server (more than the 10 database connections) ──
+  // A save that holds the team's settings lock must not wait for a second connection: with the pool
+  // used up by saves waiting for that lock, nothing would ever move again, for any team.
+  const within = <T,>(ms: number, what: string, p: Promise<T>) =>
+    Promise.race([p, new Promise<never>((_, no) => setTimeout(() => no(new Error(`${what}: no answer in ${ms / 1000} s`)), ms))]);
+  const rush = await addGame(coach, "All At Once", today);
+  const burst = await within(20_000, "25 saves at once", Promise.all(
+    Array.from({ length: 25 }, (_, i) => (i % 2 ? save(rush, even) : call("PUT", `/basketball-games/${rush}/stats`, asCoach, late(25 * MIN)))),
+  ));
+  assert.ok(burst.every((r) => [200, 409].includes(r.status)), `all 25 answered: ${burst.map((r) => r.status).join(" ")}`);
+  const puts = burst.filter((_, i) => i % 2 === 0);
+  const posts = burst.filter((_, i) => i % 2 === 1);
+  const rushRow = await statsRow(rush);
+  if (rushRow.scoreLog.length) assert.ok(posts.every((r) => r.status === 409) && puts.every((r) => r.body!.ok), "the court display got there first: every hand entry refused");
+  else assert.ok(posts.every((r) => r.status === 200) && puts.every((r) => r.body!.ok === false), "the hand entry got there first: every court display save refused");
+  assert.equal((await within(5_000, "another team's request afterwards", call("GET", "/basketball-rotation", { user: rival }))).status, 200, "the server still answers other teams");
+  // Eleven court display saves on an untracked finished game (the case that froze the server).
+  const eleven = await addGame(coach, "Eleven Saves", today);
+  const sent = await within(20_000, "11 court display saves at once", Promise.all(Array.from({ length: 11 }, () => call("PUT", `/basketball-games/${eleven}/stats`, asCoach, late(25 * MIN)))));
+  assert.ok(sent.every((r) => r.status === 200 && r.body!.ok === true), "all 11 answered and accepted");
+  assert.equal((await within(5_000, "a request afterwards", call("GET", "/basketball-rotation", { user: rival }))).status, 200);
+  // And if the lock really is stuck somewhere, a save gives up and says so; it doesn't wait for ever.
+  let release!: () => void;
+  const gate = new Promise<void>((yes) => (release = yes));
+  let held!: () => void;
+  const holding = new Promise<void>((yes) => (held = yes));
+  const holder = db.transaction(async (tx) => {
+    await tx.select().from(basketballRotationSettingsTable).where(eq(basketballRotationSettingsTable.userId, coach)).for("update");
+    held();
+    await gate;
+  });
+  await holding;
+  const stuck = await addGame(coach, "Stuck Lock", today);
+  const [busyPut, busyPost] = await within(15_000, "saves against a held lock", Promise.all([call("PUT", `/basketball-games/${stuck}/stats`, asCoach, late(25 * MIN)), save(stuck, even)]));
+  assert.deepEqual([busyPut.status, busyPost.status], [503, 503], "both say busy, try again");
+  assert.match(busyPost.body!.error, /busy right now/);
+  release();
+  await holder;
+  assert.equal(await statsRow(stuck), undefined, "nothing was half-saved");
+  assert.equal((await save(stuck, even)).status, 200, "and it saves once the lock is free");
+
   console.log("basketball-hand-minutes: all checks passed");
 } finally {
   if (made.length) {
