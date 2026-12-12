@@ -1,12 +1,26 @@
 import { and, asc, eq, inArray, isNull } from "drizzle-orm";
-import { db, basketballGameLineupsTable, basketballGameStatsTable, gamesTable, playersTable } from "@workspace/db";
+import { db, basketballGameLineupsTable, basketballGameStatsTable, basketballRotationSettingsTable, gamesTable, playersTable } from "@workspace/db";
+
+/**
+ * How long a game was. Tracked: total player-seconds ÷ 5. Entered by hand: the
+ * length kept with the entry; one from before lengths were kept is at least as
+ * long as its longest player.
+ */
+export function gameLengthSec(totalSec: number, eachSec: number[], byHand: boolean, keptSec: number | undefined): number {
+  if (!byHand) return Math.round(totalSec / 5);
+  if (typeof keptSec === "number" && keptSec > 0) return keptSec;
+  return Math.max(Math.round(totalSec / 5), ...eachSec.map((x) => Math.round(Number(x) || 0)));
+}
 
 /**
  * Basketball playing time per active player across the season (or, with
  * `gameIds`, just those games, e.g. a tournament's). One source for the
  * Rotation Report, the player card, the dashboard and the planners.
  *
- * - A game's length is what was tracked: total player-seconds ÷ 5.
+ * - A game's length is what was tracked: total player-seconds ÷ 5. A game
+ *   whose minutes were entered by hand has its real length kept with the
+ *   entry (the coach may not hand out every minute), so nobody's share of it
+ *   can pass 100%.
  * - A player is available for a game unless that game's lineup marked them
  *   absent (no lineup: available if they played or started). Games they
  *   missed don't count against them in % of available minutes.
@@ -17,14 +31,17 @@ export async function basketballSeason(userId: string, gameIds: number[] | null 
   const statsFilter = gameIds
     ? and(eq(basketballGameStatsTable.userId, userId), inArray(basketballGameStatsTable.gameId, gameIds.length ? gameIds : [-1]))
     : eq(basketballGameStatsTable.userId, userId);
-  const [roster, stats] = await Promise.all([
+  const [roster, stats, [saved]] = await Promise.all([
     db
       .select({ id: playersTable.id, name: playersTable.name, number: playersTable.number })
       .from(playersTable)
       .where(and(eq(playersTable.userId, userId), isNull(playersTable.deletedAt), eq(playersTable.active, true)))
       .orderBy(asc(playersTable.name)),
     db.select().from(basketballGameStatsTable).where(statsFilter),
+    db.select({ rules: basketballRotationSettingsTable.rules }).from(basketballRotationSettingsTable).where(eq(basketballRotationSettingsTable.userId, userId)),
   ]);
+  const byHand = new Set(saved?.rules?.handMinutes ?? []);
+  const handSec = saved?.rules?.handGameSec ?? {};
   const ids = stats.map((s) => s.gameId);
   const [games, lineups] = ids.length
     ? await Promise.all([
@@ -49,7 +66,7 @@ export async function basketballSeason(userId: string, gameIds: number[] | null 
         gameId: s.gameId,
         date: g ? new Date(g.gameDate).toISOString() : null,
         opponent: g?.opponent ?? null,
-        gameSec: Math.round(total / 5),
+        gameSec: gameLengthSec(total, Object.values(s.playedSec), byHand.has(String(s.gameId)), handSec[String(s.gameId)]),
         stats: s,
       };
     })

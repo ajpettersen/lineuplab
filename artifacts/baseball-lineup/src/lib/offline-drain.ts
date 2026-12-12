@@ -1,4 +1,5 @@
 import {
+  ApiError,
   saveLineup,
   updateGame,
   type LineupEntry,
@@ -10,6 +11,8 @@ import {
   releaseWriteKey,
   tryClaimWriteKey,
 } from "./offline-queue";
+import { mayReplay } from "./session-gate";
+import { announceSaveRefused } from "./save-refused";
 
 /**
  * Dispatched on `window` when a queued offline write has failed to sync
@@ -172,6 +175,8 @@ async function postGamePatch(item: Extract<DrainItem, { kind: "gamePatch" }>): P
 
 async function runDrain(): Promise<void> {
   if (typeof navigator !== "undefined" && !navigator.onLine) return;
+  // Only for the coach these writes belong to, once the server has confirmed they're signed in.
+  if (!(await mayReplay())) return;
 
   const items = snapshotPending();
   if (items.length === 0) return;
@@ -240,7 +245,16 @@ async function runDrain(): Promise<void> {
         clearKey(item.storageKey);
         bumpOfflineQueueCount();
       }
-    } catch {
+    } catch (err) {
+      if (err instanceof ApiError && err.status === 403) {
+        // Refused: this coach no longer has access to the team. Trying again can't work, so
+        // this one write is dropped (the only case that is) and the coach is told.
+        clearKey(item.storageKey);
+        resetStuckState(item.storageKey);
+        bumpOfflineQueueCount();
+        announceSaveRefused();
+        continue;
+      }
       // Leave the key in localStorage for the next online flip /
       // page-level retry. Don't bump count (count is unchanged). But
       // count consecutive failures — a "poison pill" (e.g. a write
