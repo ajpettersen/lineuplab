@@ -1,5 +1,6 @@
 import { useState } from "react";
 import { createPortal } from "react-dom";
+import { useTileTap } from "@/components/basketball/use-tile-tap";
 import { DndContext, DragOverlay, MouseSensor, TouchSensor, pointerWithin, useDraggable, useDroppable, useSensor, useSensors } from "@dnd-kit/core";
 import { ArrowDown, ArrowUp } from "lucide-react";
 import { Button } from "@/components/ui/button";
@@ -14,6 +15,7 @@ function Tile({
   tone,
   picked,
   onTap,
+  touch,
 }: {
   id: string;
   name: string;
@@ -22,6 +24,7 @@ function Tile({
   tone: "plain" | "in" | "out";
   picked: boolean;
   onTap: () => void;
+  touch: (start?: Function) => object;
 }) {
   const drag = useDraggable({ id });
   const drop = useDroppable({ id });
@@ -34,6 +37,7 @@ function Tile({
         drop.setNodeRef(node);
       }}
       {...drag.listeners}
+      {...touch(drag.listeners?.onTouchStart)}
       onClick={onTap}
       aria-pressed={picked}
       className={`flex min-h-14 w-full cursor-grab touch-none select-none items-center gap-1.5 rounded-md border-2 px-2.5 py-1 text-left [-webkit-touch-callout:none] ${drag.isDragging ? "opacity-30" : ""} ${
@@ -111,12 +115,14 @@ export function ManualSubDialog({
     setPicked(null);
   };
   const tap = (id: string) => (picked === null ? setPicked(id) : picked === id ? setPicked(null) : trade(picked, id));
+  // One press is one tap, however long the finger stays down.
+  const taps = useTileTap(tap);
   const load = (next: SubPair[]) => {
     setBoard(boardFrom(onCourt, next));
     setPicked(null);
   };
   const tile = (id: string, note: string | null, tone: "plain" | "in" | "out") => (
-    <Tile key={id} id={id} name={nameOf(id)} time={timeOf(id)} note={note} tone={tone} picked={picked === id} onTap={() => tap(id)} />
+    <Tile key={id} id={id} name={nameOf(id)} time={timeOf(id)} note={note} tone={tone} picked={picked === id} onTap={() => taps.click(id)} touch={(start) => taps.touch(id, start)} />
   );
   const link = "text-primary underline underline-offset-2 py-1";
   return (
@@ -136,11 +142,14 @@ export function ManualSubDialog({
           collisionDetection={pointerWithin}
           onDragStart={(e) => {
             setDragging(String(e.active.id));
-            setPicked(null);
+            taps.dragStart();
           }}
+          onDragMove={({ delta }) => taps.dragMove(delta)}
           onDragCancel={() => setDragging(null)}
-          onDragEnd={({ active, over }) => {
+          onDragEnd={({ active, over, delta }) => {
             setDragging(null);
+            if (taps.dragEndWasTap(String(active.id), delta)) return;
+            setPicked(null);
             if (over && over.id !== active.id) trade(String(active.id), String(over.id));
           }}
         >
