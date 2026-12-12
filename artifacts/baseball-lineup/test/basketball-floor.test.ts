@@ -167,4 +167,133 @@ assert.deepEqual(at(reload(swapped)), at(swapped));
   ]);
 }
 
+// ── A saved floor that isn't one is ignored: the floor is placed as if none were saved, and nothing breaks. ──
+// (Auditor 4, PR 110: a hand-made floor naming the right five at spots 6 to 10, a 9 or words blanked the court
+// page. The app never writes one; this is for bad data from anywhere else.)
+{
+  const base = makeSub(settle(startClock(startState(input), 0), SHIFT), SHIFT);
+  const on = onCourtIds(base);
+  const good = Object.fromEntries(on.map((id, k) => [id, ((k + 2) % 5) + 1])) as Record<string, CourtSpot>;
+  const used = { ...base, floor: good, spotsSet: null };
+  assert.deepEqual(at(used), good, "a real floor is used");
+  const [a, b, c, d, e] = on;
+  const off = bench(base)[0];
+  const spots = (v: unknown[]) => Object.fromEntries(on.map((id, k) => [id, v[k]]));
+  const bad: [string, unknown][] = [
+    ["spots 6 to 10", spots([6, 7, 8, 9, 10])],
+    ["one spot of 9", spots([1, 2, 3, 4, 9])],
+    ["a spot of 0", spots([0, 1, 2, 3, 4])],
+    ["a spot of -1", spots([-1, 2, 3, 4, 5])],
+    ["a spot of 2.5", spots([1, 2.5, 3, 4, 5])],
+    ["words for spots", spots(["left", "right", "top", "post", "corner"])],
+    ["numbers as text", spots(["1", "2", "3", "4", "5"])],
+    ["a spot of null", spots([1, 2, 3, 4, null])],
+    ["a spot of true", spots([true, 2, 3, 4, 5])],
+    ["a spot that is a list", spots([[1], 2, 3, 4, 5])],
+    ["a spot of NaN", spots([NaN, 2, 3, 4, 5])],
+    ["two players at one spot", spots([1, 1, 3, 4, 5])],
+    ["all at one spot", spots([3, 3, 3, 3, 3])],
+    ["a player missing", { [a]: 1, [b]: 2, [c]: 3, [d]: 4 }],
+    ["an extra player", { ...good, [off]: 5 }],
+    ["a player not on court in place of one who is", { [a]: 1, [b]: 2, [c]: 3, [d]: 4, [off]: 5 }],
+    ["an unknown id", { [a]: 1, [b]: 2, [c]: 3, [d]: 4, nobody: 5 }],
+    ["a name every object has", { [a]: 1, [b]: 2, [c]: 3, [d]: 4, toString: 5 }],
+    ["empty", {}],
+    ["a list", [1, 2, 3, 4, 5]],
+    ["a list of pairs", on.map((id, k) => [id, k + 1])],
+    ["text", "1,2,3,4,5"],
+    ["a number", 12345],
+    ["true", true],
+  ];
+  const none = { ...base, floor: null, spotsSet: null };
+  for (const [what, floor] of bad) {
+    // As the saved floor, as the coach's moved spots (same check), and as both.
+    for (const where of ["floor", "spotsSet", "both"] as const) {
+      const s = { ...base, floor: where === "spotsSet" ? null : floor, spotsSet: where === "floor" ? null : floor } as unknown as LiveState;
+      const label = `${what} (as ${where})`;
+      assert.equal(floorNow(s), null, `${label}: not a floor`);
+      assert.deepEqual(courtSpots(s), courtSpots(none), `${label}: placed as if none were saved`);
+      assert.deepEqual(courtSpots(reload(s)), courtSpots(none), `${label}: the same after a reload`);
+      assert.ok(courtSpots(s).every((x) => x.spot !== null && Number.isInteger(x.spot) && x.spot >= 1 && x.spot <= 5), `${label}: everyone drawn at a spot 1 to 5`);
+      // Every reader and every action still works, and each leaves a real floor behind.
+      assert.doesNotThrow(() => nextSubPairs(s), label);
+      const after: LiveState[] = [
+        makeSub(settle(s, 2 * SHIFT), 2 * SHIFT),
+        takeOut(s, SHIFT + 1000, a),
+        manualSub(s, SHIFT + 1000, [b, c, d, e, off]),
+        moveOnCourt(s, SHIFT + 1000, courtSpots(s), a, 3),
+        swapPlayers(s, SHIFT + 1000, a, off),
+        undoLast(s, SHIFT + 1000),
+      ];
+      for (const [k, x] of after.entries()) {
+        const drawn = courtSpots(x);
+        assert.ok(drawn.every((p) => p.spot === null || (Number.isInteger(p.spot) && p.spot >= 1 && p.spot <= 5)), `${label}: after action ${k} the spots are 1 to 5`);
+        assert.equal(new Set(drawn.map((p) => p.spot)).size, drawn.length, `${label}: after action ${k} nobody shares a spot`);
+        assert.deepEqual(courtSpots(reload(x)), drawn, `${label}: after action ${k} a reload draws the same`);
+      }
+    }
+    // Inside a lineup Undo goes back to.
+    const held = { ...used, undo: [{ ...used.undo[used.undo.length - 1], floor }] } as unknown as LiveState;
+    const back = undoLast(held, SHIFT + 2000);
+    assert.ok(courtSpots(back).every((x) => x.spot !== null && x.spot >= 1 && x.spot <= 5), `${what}: Undo into it draws spots 1 to 5`);
+    assert.deepEqual(courtSpots(reload(back)), courtSpots(back), `${what}: Undo into it, a reload draws the same`);
+  }
+  console.log(`basketball-floor: ${bad.length} kinds of bad saved floor ignored, as the floor, as the coach's spots, and inside Undo`);
+}
+
+// ── A change before tip-off, Start, then Undo: the floor is saved again, as drawn from scratch. ──
+// (Auditor 4, PR 110: Undo went back to the lineup from before tip-off, which has no floor; the open page drew
+// from what it remembered and a device opening the page drew from scratch, two players swapped between them.)
+{
+  const page = () => {
+    let previous: Map<string, CourtSpot> | null = null;
+    return (s: LiveState) => { const drawn = courtSpots(s, previous); previous = new Map(drawn.flatMap((x) => (x.spot === null ? [] : [[x.id, x.spot] as [string, CourtSpot]]))); return drawn; };
+  };
+  const show = (x: { spot: CourtSpot | null; id: string }[]) => x.map((p) => `${p.spot} ${p.id}`).join(", ");
+  // The smallest case found: two players share home spot 5, and one of them is taken out before tip-off.
+  const homes: [string, CourtSpot][] = [["Avery", 1], ["Blake", 2], ["Emery", 5], ["Finley", 1], ["Gray", 5], ["Harper", 2], ["Indy", 3]];
+  const roster: BasketballPlayer[] = homes.map(([name, position]) => ({ id: name, name, role: "all", position }));
+  const game: RotationInput = { ...input, players: roster, order: roster.map((p) => p.id) };
+  const pre = startState(game);
+  const open = page();
+  assert.equal(show(open(pre)), "1 Avery, 2 Finley, 3 Blake, 4 Gray, 5 Emery");
+  const changed = takeOut(pre, 0, "Emery");
+  assert.equal(show(open(changed)), "1 Avery, 2 Finley, 3 Blake, 4 Harper, 5 Gray");
+  const live = startClock(changed, 1000);
+  open(live);
+  const undone = undoLast(settle(live, 4000), 4000);
+  assert.ok(floorNow(undone), "after the Undo the game has a saved floor");
+  assert.equal(show(open(undone)), "1 Avery, 2 Finley, 3 Blake, 4 Gray, 5 Emery", "the open page goes back to the floor from before the change");
+  assert.equal(show(page()(reload(undone))), "1 Avery, 2 Finley, 3 Blake, 4 Gray, 5 Emery", "and a device opening the page draws the same");
+  // Before tip-off Undo saves nothing, as before.
+  assert.equal(undoLast(changed, 500).floor ?? null, null);
+
+  // Many teams and kinds of change before tip-off.
+  let seed = 5;
+  const rnd = (n: number) => (seed = (seed * 1103515245 + 12345) % 2147483648) % n;
+  let games = 0, withSharedHomes = 0;
+  for (let g = 0; g < 1500; g++) {
+    const n = 7 + rnd(4), how = rnd(3);
+    const team: BasketballPlayer[] = NAMES.slice(0, n).map((name) => ({ id: name, name, role: "all", ...(how && rnd(how === 1 ? 3 : 2) === 0 ? { position: (1 + rnd(5)) as CourtSpot } : {}) }));
+    const start = startState({ ...input, players: team, order: team.map((p) => p.id), settings: { ...input.settings, subSize: 1 + rnd(5) } });
+    const dev = page();
+    dev(start);
+    const on = onCourtIds(start), sit = bench(start), out = on[rnd(5)], come = sit[rnd(sit.length)];
+    const kind = rnd(3);
+    let s = kind === 0 ? takeOut(start, 0, out) : kind === 1 ? manualSub(start, 0, [...on.filter((x) => x !== out), come]) : manualSub(start, 0, [...on.filter((x) => x !== out), come], [{ in: come, out }]);
+    dev(s);
+    s = startClock(s, 1000);
+    dev(s);
+    s = undoLast(settle(s, 4000), 4000);
+    games++;
+    if (new Set(team.flatMap((p) => (p.position ? [p.position] : []))).size < team.filter((p) => p.position).length) withSharedHomes++;
+    assert.ok(floorNow(s), `game ${g}: a saved floor after the Undo`);
+    assert.equal(show(dev(s)), show(page()(reload(s))), `game ${g}: open page and a fresh device agree after the Undo`);
+    assert.equal(show(dev(s)), show(courtSpots(start)), `game ${g}: and it is the floor from before the change`);
+  }
+  assert.ok(withSharedHomes > 200, `enough teams with shared home spots: ${withSharedHomes}`);
+  console.log(`basketball-floor: change before tip-off, Start, Undo: ${games} games (${withSharedHomes} with shared home spots), open page and fresh device agree`);
+}
+
+
 console.log("basketball-floor: all checks passed");
