@@ -21,6 +21,8 @@
 // Pure functions, tested in test/basketball-suggest.test.ts.
 
 import { lineupStats, type FiveLine, type GameLog } from "./basketball-lineups.ts";
+import { asCourtSpot, placeFive, type OutOfRange } from "./basketball-placement.ts";
+import type { CourtSpot } from "./basketball-rotation.ts";
 
 /** A five is shown at this much time together… */
 export const FIVE_MIN_SEC = 12 * 60;
@@ -152,6 +154,14 @@ export interface SuggestedFive extends GroupNumbers {
   pairs?: { counted: number; plusMinus: number; seconds: number };
   /** Each player's minutes in this game, when given: information only, never used to choose. */
   minutes?: SuggestedMinutes[];
+  /**
+   * Only when home spots are given and someone in the five has one: where
+   * each of the five would stand (the same placement the court uses when the
+   * five is accepted), and who would be more than a step from home. Like the
+   * minutes, information only: it never drops or reorders a five.
+   */
+  spots?: { spot: CourtSpot; id: string }[];
+  outOfRange?: OutOfRange[];
 }
 
 export interface FiveSuggestion {
@@ -194,6 +204,14 @@ export interface SuggestInput {
   minutes?: Record<string, { playedSec: number; targetSec: number }>;
   /** The five planned for the close now, for a side-by-side. */
   currentIds?: string[];
+  /**
+   * Home spots for this game (lib/basketball-live.ts homeIn: the coach's
+   * placement, else the player's own). Carried on the candidates as
+   * information; with none, nothing changes.
+   */
+  homes?: Record<string, CourtSpot | null | undefined>;
+  /** Each group's spots by role key (groupsFor), so a player with no home spot counts as fine anywhere in their group. */
+  groupSpots?: Record<string, CourtSpot[]>;
 }
 
 function numbers(line: Pick<FiveLine, "plusMinus" | "pointsFor" | "pointsAgainst" | "seconds" | "games">): GroupNumbers {
@@ -248,6 +266,15 @@ export function suggestClosingFive(input: SuggestInput): FiveSuggestion {
     [...ids].sort((a, b) => Number(role(b) === "guard") - Number(role(a) === "guard") || a.localeCompare(b));
   const minutesOf = (ids: string[]): Pick<SuggestedFive, "minutes"> =>
     input.minutes ? { minutes: ids.map((id) => ({ id, playedSec: input.minutes![id]?.playedSec ?? 0, targetSec: input.minutes![id]?.targetSec ?? 0 })) } : {};
+  // Where the five would stand under the home-spot rule, and who'd be out of range: information only.
+  const placedOf = (ids: string[]): Pick<SuggestedFive, "spots" | "outOfRange"> => {
+    if (!input.homes || !ids.some((id) => asCourtSpot(input.homes![id]) !== null)) return {};
+    const placed = placeFive({ players: ids.map((id) => ({ id, home: asCourtSpot(input.homes![id]), groupSpots: input.groupSpots?.[role(id) ?? ""] })) });
+    return {
+      spots: placed.spots.flatMap((x) => (x.spot ? [{ spot: x.spot, id: x.id }] : [])),
+      outOfRange: placed.outOfRange,
+    };
+  };
   const current =
     input.currentIds && new Set(input.currentIds).size === 5
       ? { current: { ids: ordered(input.currentIds), ...numbers(byKey.get(keyOf(input.currentIds)) ?? EMPTY) } }
@@ -290,6 +317,7 @@ export function suggestClosingFive(input: SuggestInput): FiveSuggestion {
       clear: false,
       pairs: { counted: b.counted, plusMinus: b.plusMinus, seconds: b.seconds },
       ...minutesOf(ordered(b.ids)),
+      ...placedOf(ordered(b.ids)),
     }));
   };
   const built = fromPairs();
@@ -317,6 +345,7 @@ export function suggestClosingFive(input: SuggestInput): FiveSuggestion {
         confidence: f.seconds >= SOLID_MIN_SEC && f.games >= SOLID_MIN_GAMES && n.clear ? "solid" : "early",
         ...n,
         ...minutesOf(ids),
+        ...placedOf(ids),
       };
     });
     // "ok" only when the first is better beyond luck than every other one shown,

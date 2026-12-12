@@ -5,7 +5,8 @@
 // Pure functions, tested in test/basketball-fairness.test.ts.
 
 import { pairingProblems, type PairingRules } from "./basketball-pairing.ts";
-import { groupsFor, withLayoutRoles, type BasketballPlayer, type BasketballSettings } from "./basketball-rotation.ts";
+import { groupsFor, withLayoutRoles, type BasketballPlayer, type BasketballSettings, type CourtSpot } from "./basketball-rotation.ts";
+import { anyOwnHome, homeSpotOf, ruleCost, ruleCostNumber } from "./basketball-placement.ts";
 
 export interface BestFive {
   ids: string[];
@@ -17,8 +18,9 @@ export interface BestFive {
 
 /**
  * The strongest five from `ids`: as many of the upper half as possible, then
- * the one that fits the position groups best, then whoever is owed the most
- * time (`owedSec`). A five that breaks a pairing rule is only used when every
+ * the one that fits the position groups best, then the one with the fewest
+ * players more than a step from their home spot, then whoever is owed the
+ * most time (`owedSec`). A five that breaks a pairing rule is only used when every
  * five does. Null when the coach hasn't marked an upper half.
  */
 export function bestFive(input: {
@@ -28,6 +30,8 @@ export function bestFive(input: {
   upperHalf: string[] | null | undefined;
   pairing?: PairingRules | null;
   owedSec?: Map<string, number>;
+  /** Where the coach put players in this game (their home spot for it). */
+  homes?: Record<string, CourtSpot> | null;
 }): BestFive | null {
   const upper = new Set(input.upperHalf ?? []);
   if (upper.size === 0) return null;
@@ -37,10 +41,21 @@ export function bestFive(input: {
   const available = new Set(here);
   const rules = input.pairing ?? { neverTogether: [], atLeastOne: [] };
   const misses = (five: string[]) => groups.reduce((n, g) => n + Math.max(0, g.spots.length - five.filter((id) => role.get(id) === g.key).length), 0);
-  const score = (five: string[]) => [
+  const home = new Map(input.players.map((p) => [p.id, homeSpotOf(p, input.homes)]));
+  // Only on a team with home spots of its own; the coach's spots for a game alone change nothing.
+  const homeSpots = anyOwnHome(input.players) && here.some((id) => (home.get(id) ?? null) !== null);
+  const outOfRange = (five: string[]) =>
+    homeSpots
+      ? ruleCostNumber(ruleCost({ players: five.map((id) => ({ id, home: home.get(id) ?? null, groupSpots: groups.find((g) => g.key === role.get(id))?.spots })) }))
+      : 0;
+  const first = (five: string[]) => [
     -pairingProblems(five, rules, available).length,
     five.filter((id) => upper.has(id)).length,
     -misses(five),
+  ];
+  const score = (five: string[], top = first(five)) => [
+    ...top,
+    -outOfRange(five),
     five.reduce((n, id) => n + (input.owedSec?.get(id) ?? 0), 0),
   ];
   const better = (a: number[], b: number[]) => {
@@ -50,7 +65,10 @@ export function bestFive(input: {
   let best: { ids: string[]; score: number[] } | null = null;
   const pick = (from: number, five: string[]) => {
     if (five.length === Math.min(5, here.length)) {
-      const s = score(five);
+      // The home-spot count is the slow part: only for a five that isn't already behind.
+      const top = first(five);
+      if (best && better(best.score.slice(0, top.length), top)) return;
+      const s = score(five, top);
       if (!best || better(s, best.score)) best = { ids: five, score: s };
       return;
     }
