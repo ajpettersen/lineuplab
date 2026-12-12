@@ -20,6 +20,7 @@
     "test:basketball-suggest": "node test/basketball-suggest.test.ts",
     "test:basketball-suggest-games": "node test/basketball-suggest-games.test.ts",
     "test:basketball-upcoming-subs": "node test/basketball-upcoming-subs.test.ts",
+    "test:basketball-bench-board": "node test/basketball-bench-board.test.ts",
     "test:basketball-live-sync": "node test/basketball-live-sync.test.ts",
     "test:basketball-flex": "node test/basketball-flex.test.ts",
     "test:basketball-fairness": "node test/basketball-fairness.test.ts",
