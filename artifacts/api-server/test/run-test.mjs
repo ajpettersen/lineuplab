@@ -15,6 +15,7 @@ const allowedTests = new Set([
   "scoring.test.ts",
   "player-names.test.ts",
   "invite-landing.test.ts",
+  "invite-preview.test.ts",
   "plan-marks.test.ts",
 ]);
 if (!allowedTests.has(testFile)) {

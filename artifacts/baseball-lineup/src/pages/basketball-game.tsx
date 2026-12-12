@@ -46,6 +46,7 @@ import { usePermission } from "@/hooks/use-permission";
 import { useTeamSettings } from "@/hooks/use-team-settings";
 import { toastError } from "@/lib/toast-error";
 import { QuickScoreDialog } from "@/components/quick-score-dialog";
+import { LimitWarning } from "@/components/basketball/limit-warning";
 import { SeasonPriorityButton, SeasonPriorityNotes, useSeasonPriority } from "@/components/basketball/season-priority";
 import { FlexFiveDialog, FlexLengthField, type FlexChoice } from "@/components/basketball/flex-controls";
 import { ResetGame } from "@/components/basketball/reset-game";
@@ -363,7 +364,7 @@ function SetLineupDialog({
                   ))}
                 </div>
                 <p className="mt-2 text-xs text-muted-foreground">
-                  The starters show where they play. Pick another spot and whoever has it trades with them. Use the arrows (or drag) to change who starts. Everyone below the starters comes in, in this order, for a player in the same group.
+                  The starters show where they play. Pick another spot and whoever has it trades with them. To change who starts, tap two players in the same column and they trade places, hold and drag one, or use the arrows. Everyone below the starters comes in, in this order, for a player in the same group.
                 </p>
                 {!keepPlan && <SeasonPriorityNotes notes={priority.notes} />}
               </>
@@ -830,6 +831,7 @@ export default function BasketballGame() {
                       </AlertDescription>
                     </Alert>
                   )}
+                  <LimitWarning className="mb-4" rules={setup.rules} result={rotation} input={gameRotationInput(setup, lineup)} />
                   <div className="overflow-x-auto">
                     <table className="w-full min-w-[760px] text-sm">
                       <thead>
