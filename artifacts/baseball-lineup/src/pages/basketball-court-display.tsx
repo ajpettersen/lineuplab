@@ -71,6 +71,8 @@ import {
   fetchBasketballSetup,
   fetchGameLineup,
   saveGameLineup,
+  LineupChanged,
+  LINEUP_CHANGED,
   timeoutRuleFor,
   type GameLineup,
   normalizeLineup,
@@ -1341,8 +1343,10 @@ export default function BasketballCourtDisplay({ framed = false }: { /** Already
           ids: ids ? ids.filter((id) => /^\d+$/.test(id)).map(Number) : gameLineup.flex?.ids ?? [],
         },
       };
+      const save = saveGameLineup(qc, gameId, next);
       qc.setQueryData(gameLineupKey(gameId), next);
-      saveGameLineup(gameId, next).catch((err) => {
+      save.catch((err) => {
+        if (err instanceof LineupChanged) return void toast({ variant: "destructive", ...LINEUP_CHANGED, duration: 12000 });
         toastError(toast, "Couldn't save the flex", err);
         void qc.invalidateQueries({ queryKey: gameLineupKey(gameId) });
       });

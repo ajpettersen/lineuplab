@@ -9,6 +9,7 @@
     "start": "node --enable-source-maps ./dist/index.mjs",
     "typecheck": "tsc -p tsconfig.json --noEmit",
     "test:basketball-stats": "node ./test/run-test.mjs basketball-stats.test.ts",
+    "test:lineup-save-409": "NODE_ENV=production node ./test/run-test.mjs lineup-save-409.test.ts",
     "test:basketball-watch": "node ./test/run-test.mjs basketball-watch.test.ts",
     "test:basketball-hand-minutes": "NODE_ENV=production node ./test/run-test.mjs basketball-hand-minutes.test.ts",
     "test:watch-route": "node ./test/run-test.mjs watch-route.test.ts",
