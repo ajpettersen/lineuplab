@@ -118,11 +118,9 @@ for (let i = 0; i < 400; i++) {
   results.rebalance.push(rebalanceCase());
 }
 
-// Not here on purpose: moving a player on court by hand. That is the coach
-// placing someone, and from then on the rule keeps that player within a step
-// of where the coach put them for the rest of the game (tested in
-// basketball-home-spots). Main only remembered the move while placing the
-// five; it didn't steer who comes in for whom or Rebalance.
+// The coach's own placements (the two fives, a trade between them, starter
+// spots, a move on court) are compared with main the same way in
+// basketball-coach-spots.
 // The cases really do include what they're here for.
 assert.ok(results.sheets.length === 400 && results.rebalance.length === 400);
 

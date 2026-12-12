@@ -6,7 +6,7 @@
 
 import { pairingProblems, type PairingRules } from "./basketball-pairing.ts";
 import { groupsFor, withLayoutRoles, type BasketballPlayer, type BasketballSettings, type CourtSpot } from "./basketball-rotation.ts";
-import { homeSpotOf, ruleCost, ruleCostNumber } from "./basketball-placement.ts";
+import { anyOwnHome, homeSpotOf, ruleCost, ruleCostNumber } from "./basketball-placement.ts";
 
 export interface BestFive {
   ids: string[];
@@ -42,7 +42,8 @@ export function bestFive(input: {
   const rules = input.pairing ?? { neverTogether: [], atLeastOne: [] };
   const misses = (five: string[]) => groups.reduce((n, g) => n + Math.max(0, g.spots.length - five.filter((id) => role.get(id) === g.key).length), 0);
   const home = new Map(input.players.map((p) => [p.id, homeSpotOf(p, input.homes)]));
-  const homeSpots = here.some((id) => (home.get(id) ?? null) !== null);
+  // Only on a team with home spots of its own; the coach's spots for a game alone change nothing.
+  const homeSpots = anyOwnHome(input.players) && here.some((id) => (home.get(id) ?? null) !== null);
   const outOfRange = (five: string[]) =>
     homeSpots
       ? ruleCostNumber(ruleCost({ players: five.map((id) => ({ id, home: home.get(id) ?? null, groupSpots: groups.find((g) => g.key === role.get(id))?.spots })) }))

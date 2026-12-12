@@ -18,7 +18,7 @@
 
 import type { BasketballRole, CourtSpot, PositionGroup } from "./basketball-rotation.ts";
 import { pairingProblem } from "./basketball-pairing.ts";
-import { outOfRangeNote, placeFive, ruleCost, ruleCostNumber, type OutOfRange, type PlacementPlayer } from "./basketball-placement.ts";
+import { coachPins, outOfRangeNote, ownOutOfRange, placeFive, ruleCost, ruleCostNumber, type OutOfRange, type PlacementPlayer } from "./basketball-placement.ts";
 
 export { pairingProblem } from "./basketball-pairing.ts";
 
@@ -52,6 +52,10 @@ export interface RebalancePlayer {
   stintSec: number;
   /** Home spot for this game (the coach's placement, else the player's own); none = free within the group. */
   home?: CourtSpot | null;
+  /** Where the coach put them in this game. While they stay on court at it, they keep it exactly. */
+  coachSpot?: CourtSpot | null;
+  /** The home spot saved with the player (what a warning calls them: "a 3"). Left out = `home`. */
+  ownHome?: CourtSpot | null;
 }
 
 export interface RebalanceInput {
@@ -161,10 +165,13 @@ export function placeByRule(
   groups: PositionGroup[],
   groupOf: (id: string) => BasketballRole | null,
   homeOf: (id: string) => CourtSpot | null,
+  coachSpotOf?: (id: string) => CourtSpot | null,
 ): { ids: string[]; outOfRange: OutOfRange[] } | null {
   if (!five.some((id) => homeOf(id) !== null)) return null;
   const was = Object.fromEntries(previous.slice(0, ON_COURT).flatMap((id, i) => (five.includes(id) ? [[id, (i + 1) as CourtSpot]] : [])));
-  const placed = placeFive({ players: placementPlayers(five, groups, groupOf, homeOf), previous: was });
+  // A player still standing where the coach put them stays there (previous is never null here: `{}` = nobody stays).
+  const coach = coachSpotOf ? Object.fromEntries(five.flatMap((id) => { const spot = coachSpotOf(id); return spot ? [[id, spot]] : []; })) : null;
+  const placed = placeFive({ players: placementPlayers(five, groups, groupOf, homeOf), previous: was, pinned: coachPins(five, coach, was) });
   return { ids: placed.spots.map((x) => x.id), outOfRange: placed.outOfRange };
 }
 
@@ -178,8 +185,9 @@ export function placeInSpots(
   groups: PositionGroup[],
   groupOf: (id: string) => BasketballRole | null,
   homeOf?: (id: string) => CourtSpot | null,
+  coachSpotOf?: (id: string) => CourtSpot | null,
 ): string[] {
-  const byRule = homeOf ? placeByRule(previous, five, groups, groupOf, homeOf) : null;
+  const byRule = homeOf ? placeByRule(previous, five, groups, groupOf, homeOf, coachSpotOf) : null;
   if (byRule) return byRule.ids;
   const out: (string | null)[] = [null, null, null, null, null];
   previous.forEach((id, i) => {
@@ -203,6 +211,8 @@ export function rebalance(input: RebalanceInput, nameOf: (id: string) => string 
   const available = new Set(ids);
   const groupOf = (id: string) => byId.get(id)?.group ?? null;
   const homeOf = (id: string) => byId.get(id)?.home ?? null;
+  // What a warning calls a player ("a 3"): the spot saved with them. Left out = `home` is that spot.
+  const ownHomeOf = (id: string) => { const p = byId.get(id); return (p?.ownHome !== undefined ? p.ownHome : p?.home) ?? null; };
   // Without a single home spot nothing below changes from before there were any.
   const homeSpots = ids.some((id) => homeOf(id) !== null);
   const fitsRule = homeSpots
@@ -270,9 +280,9 @@ export function rebalance(input: RebalanceInput, nameOf: (id: string) => string 
         }
       }
     }
-    const byRule = homeSpots ? placeByRule(previous, five, input.groups, groupOf, homeOf) : null;
+    const byRule = homeSpots ? placeByRule(previous, five, input.groups, groupOf, homeOf, (id) => byId.get(id)?.coachSpot ?? null) : null;
     const placed = byRule?.ids ?? placeInSpots(previous, five, input.groups, groupOf);
-    for (const x of byRule?.outOfRange ?? []) {
+    for (const x of ownOutOfRange(byRule?.outOfRange ?? [], ownHomeOf)) {
       warnings.push(`Shift ${k + 1}: ${outOfRangeNote(x, nameOf)}. Nobody nearer that spot could play within your limits.`);
     }
     shifts.push(placed);
