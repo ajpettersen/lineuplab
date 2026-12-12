@@ -61,8 +61,11 @@ assert.deepEqual(plan({ prev: null, next: "a", owner: null, hasQueue: true }), f
 // --- Opened with no connection and nobody to go by; then the server answers.
 // The owner of what's here was signed in all along: not a new sign-in.
 assert.deepEqual(plan({ prev: null, prevUnknown: true, next: "a", owner: "a" }), { ...NOTHING, remember: true, replay: true });
-// Unknown owner (data from before this version), or someone else: treated as a new sign-in, as it always was.
-assert.deepEqual(plan({ prev: null, prevUnknown: true, next: "a", owner: null }), fresh);
+// Unknown owner (a device signed in before the app kept that note, first opened with no connection): what's here
+// still goes, since it can't be told whose it is, but the coach is NOT sent to their default team. Nobody signed in.
+assert.deepEqual(plan({ prev: null, prevUnknown: true, next: "a", owner: null }), { ...fresh, resetTeam: false });
+assert.deepEqual(plan({ prev: null, prevUnknown: true, next: "a", owner: null, hasQueue: true }), { ...fresh, resetTeam: false });
+// Someone else's: a new sign-in, as it always was.
 assert.deepEqual(plan({ prev: null, prevUnknown: true, next: "b", owner: "a" }), { ...fresh, dropDeviceData: true });
 
 // --- Nobody signed in, nothing changes.

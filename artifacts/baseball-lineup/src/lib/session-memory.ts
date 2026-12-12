@@ -135,6 +135,19 @@ export function hasWaitingDeviceSaves(store: Store | null = local()): boolean {
   return keysWith(WAITING_PREFIXES, store).length > 0;
 }
 
+/** Drop the saves waiting on this device outside the query cache (the coach lost the team they were for). Returns how many. */
+export function dropWaitingDeviceSaves(store: Store | null = local()): number {
+  const keys = keysWith(WAITING_PREFIXES, store);
+  for (const k of keys) {
+    try {
+      store?.removeItem(k);
+    } catch {
+      // ignore
+    }
+  }
+  return keys.length;
+}
+
 /**
  * A different coach is taking over this device: drop the last coach's games,
  * lineups and waiting saves kept outside the query cache, so none of it is

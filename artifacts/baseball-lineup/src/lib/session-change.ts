@@ -86,6 +86,10 @@ export function planSessionChange(c: SessionChange): SessionPlan {
     // The app opened with no connection and nobody to go by, and it turns out the coach who owns
     // what's here was signed in all along: not a new sign-in.
     if (c.prevUnknown && owner === next) return { ...NOTHING, remember: true, replay: true };
+    // The same, on a device that has never noted an owner (it was signed in before the app kept that note, and
+    // this is its first answer from the server). Nothing here can be told apart from another coach's, so it all
+    // goes, as before; but nobody chose to sign in just now, so the coach is NOT moved to their default team.
+    if (c.prevUnknown && owner === null) return { remember: true, forgetHint: false, wipe: "all", dropDeviceData: false, resetTeam: false, replay: false };
     // Someone just signed in on the sign-in page.
     if (stranger) return { remember: true, forgetHint: false, wipe: "all", dropDeviceData: true, resetTeam: true, replay: false };
     // The same coach back after their sign-in ran out, with saves still waiting: those were made on the team they

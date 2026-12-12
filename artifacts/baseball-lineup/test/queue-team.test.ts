@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
-import { createTeamCheck, heldMessage, noteActiveTeam, readQueueTeam, QUEUE_TEAM_KEY } from "../src/lib/queue-team.ts";
+import { blockedMessage, createTeamCheck, forgetQueueTeam, heldFor, heldMessage, lostTheTeam, noteActiveTeam, readQueueTeam, QUEUE_TEAM_KEY } from "../src/lib/queue-team.ts";
 import { mayReplay, setReplayGate, setTeamGate } from "../src/lib/session-gate.ts";
-import { clearDeviceTeamData } from "../src/lib/session-memory.ts";
+import { clearDeviceTeamData, dropWaitingDeviceSaves, hasWaitingDeviceSaves } from "../src/lib/session-memory.ts";
 
 function fakeStore(init: Record<string, string> = {}) {
   const m = new Map(Object.entries(init));
@@ -74,17 +74,18 @@ function setup(active: string | null, waiting = true) {
   check.reset();
   assert.equal(await check.allows(), true);
 }
-// Still on Hoops: they go, and the server isn't asked again until the connection or sign-in is next in doubt.
+// Still on Hoops: they go, and the server is asked again before EVERY waiting save. A pass is never remembered.
 {
   const { s, check } = setup("team_hoops");
   assert.equal(await check.allows(), true);
   assert.equal(await check.allows(), true);
-  assert.equal(s.asked, 1);
-  // The connection dropped and came back; meanwhile another device moved the coach to Mine.
-  check.reset();
-  s.active = "team_mine";
-  assert.equal(await check.allows(), false, "a pass is never carried across a spell without a connection");
   assert.equal(s.asked, 2);
+  // Auditor 1's case: two saves waiting, the first is slow, and during it another device moves the coach to Mine.
+  // The second save asks again and is held, with no reset in between.
+  s.active = "team_mine";
+  assert.equal(await check.allows(), false, "the second save is not sent on the strength of the first one's check");
+  assert.equal(s.asked, 3);
+  assert.deepEqual(s.held, ["Hoops"]);
 }
 // Couldn't ask which team is active: nothing goes (and no message: nothing is known to be wrong).
 {
@@ -130,6 +131,52 @@ function setup(active: string | null, waiting = true) {
   setReplayGate(null);
   setTeamGate(null);
   assert.equal(await mayReplay(), true);
+}
+
+// --- Auditor 1, fault 1: saves wait for Hoops, another device made Mine active. A new save must not join the queue.
+{
+  const store = fakeStore();
+  noteActiveTeam(HOOPS, false, store);
+  // Nothing waiting, or still on Hoops: nothing is held.
+  assert.equal(heldFor("team_mine", false, store), null);
+  assert.equal(heldFor("team_hoops", true, store), null);
+  assert.equal(heldFor(null, true, store), null, "active team not known: not held");
+  // Waiting for Hoops, Mine is active: held, and the note stays on Hoops however often Mine is seen.
+  assert.equal(noteActiveTeam(MINE, true, store), false);
+  assert.deepEqual(heldFor("team_mine", true, store), HOOPS);
+  assert.equal(blockedMessage(HOOPS), "Changes you made on Hoops are still waiting on this device. Switch back to Hoops to save them first.");
+  assert.match(blockedMessage({ ownerUserId: "x", teamName: null }), /your other team/);
+  // Back on Hoops: nothing held; once sent, the note follows the active team again.
+  assert.equal(heldFor("team_hoops", true, store), null);
+  assert.equal(noteActiveTeam(MINE, false, store), true);
+  assert.equal(heldFor("team_mine", false, store), null);
+}
+
+// --- Auditor 1, fault 2: removed from Hoops while a save waits. The server's team list no longer has it.
+{
+  assert.equal(lostTheTeam(HOOPS, "team_mine", ["team_mine"], false), true);
+  assert.equal(lostTheTeam(HOOPS, "team_mine", ["team_mine", "team_hoops"], false), false, "still a member: held, not dropped");
+  assert.equal(lostTheTeam(HOOPS, "team_hoops", ["team_mine"], false), false, "it is the active team");
+  assert.equal(lostTheTeam(HOOPS, "team_mine", ["team_mine"], true), false, "a master admin visits teams in no list");
+  assert.equal(lostTheTeam(null, "team_mine", ["team_mine"], false), false);
+  // Dropping: the waiting saves go, the saved games and the display's settings stay.
+  const store = fakeStore({
+    [QUEUE_TEAM_KEY]: JSON.stringify(HOOPS),
+    "fd-pending-save-v1:12": "{}",
+    "lineuplab:basketball-stats-pending:7": "{}",
+    "fd-game-cache-v1:12": "{}",
+    "lineuplab:brightness": "80",
+  });
+  assert.equal(hasWaitingDeviceSaves(store), true);
+  assert.equal(dropWaitingDeviceSaves(store), 2);
+  assert.equal(hasWaitingDeviceSaves(store), false);
+  assert.equal(store.getItem("fd-game-cache-v1:12"), "{}");
+  assert.equal(store.getItem("lineuplab:brightness"), "80");
+  forgetQueueTeam(store);
+  assert.equal(readQueueTeam(store), null);
+  // With the note gone, the next team seen is noted as usual.
+  assert.equal(noteActiveTeam(MINE, false, store), true);
+  assert.deepEqual(readQueueTeam(store), MINE);
 }
 
 console.log("queue-team: ok");

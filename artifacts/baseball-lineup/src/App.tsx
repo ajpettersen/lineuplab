@@ -17,12 +17,13 @@ import {
 } from "@/lib/query-persister";
 import { wipeQueryCache, wipeSavedDataKeepQueue } from "@/lib/query-wipe";
 import { OfflineFallbackContext, useIsOffline } from "@/lib/offline-session";
-import { clearDeviceTeamData, deviceOwner, forgetSignedIn, hasWaitingDeviceSaves, rememberSignedIn } from "@/lib/session-memory";
+import { clearDeviceTeamData, deviceOwner, dropWaitingDeviceSaves, forgetSignedIn, hasWaitingDeviceSaves, rememberSignedIn } from "@/lib/session-memory";
+import { saveRefusedMessage } from "@/lib/save-refused";
 import { planSessionChange } from "@/lib/session-change";
 import { markSessionSettled } from "@/lib/session-gate";
 import { GatedQueryClient } from "@/lib/gated-query-client";
 import { shouldKeepSave } from "@/lib/interrupted-saves";
-import { createTeamCheck, heldMessage, noteActiveTeam, SAVES_HELD_EVENT, type QueueTeam } from "@/lib/queue-team";
+import { blockedMessage, createTeamCheck, forgetQueueTeam, heldFor, heldMessage, lostTheTeam, noteActiveTeam, readQueueTeam, SAVE_BLOCKED_EVENT, SAVES_HELD_EVENT, type QueueTeam } from "@/lib/queue-team";
 import { setTeamGate } from "@/lib/session-gate";
 import { teamContextQueryKey, type TeamContext } from "@/hooks/use-team-context";
 import { useToast } from "@/hooks/use-toast";
@@ -194,7 +195,19 @@ const cacheRestored = new Promise<void>((resolve) => {
 });
 
 const queryClient = new GatedQueryClient({
-  mutationCache: new SyncAwareMutationCache(),
+  mutationCache: new SyncAwareMutationCache({
+    // Saves made on one team are waiting and another team is active: a new save that would have to wait too
+    // is refused here, before it is queued, or it would go out with the others to the wrong team
+    // (lib/queue-team.ts). With a connection it goes straight to the active team, so it is let through.
+    onMutate: () => {
+      if (onlineManager.isOnline()) return;
+      const active = queryClient.getQueryData<TeamContext>(teamContextQueryKey)?.activeOwnerUserId;
+      const held = heldFor(active, hasWaitingSaves(queryClient));
+      if (!held) return;
+      window.dispatchEvent(new CustomEvent<QueueTeam>(SAVE_BLOCKED_EVENT, { detail: held }));
+      throw new Error(blockedMessage(held));
+    },
+  }),
   defaultOptions: {
     queries: {
       gcTime: PERSIST_MAX_AGE,
@@ -421,23 +434,52 @@ function QueueTeamGuard() {
     window.addEventListener("online", doubt);
 
     let lastToldAt = 0;
-    const told = (e: Event) => {
+    const told = async (e: Event) => {
       if (Date.now() - lastToldAt < 30_000) return;
       lastToldAt = Date.now();
+      // First learn whether the coach still has that team: if not, the saves are dropped (see below) and
+      // "switch back" would be the wrong thing to say.
+      await qc.refetchQueries({ queryKey: teamContextQueryKey }).catch(() => {});
+      await new Promise((r) => setTimeout(r, 50));
+      if (!hasWaitingSaves(qc)) return;
       toast({ title: "Changes waiting", description: heldMessage((e as CustomEvent<QueueTeam>).detail), duration: 20000 });
       // Show what the server has for the team that IS active, so the screen and the message agree.
       void qc.invalidateQueries();
     };
     window.addEventListener(SAVES_HELD_EVENT, told);
+    let lastBlockedAt = 0;
+    const blocked = (e: Event) => {
+      if (Date.now() - lastBlockedAt < 3_000) return;
+      lastBlockedAt = Date.now();
+      const team = (e as CustomEvent<QueueTeam>).detail;
+      // A moment later: the page's own "couldn't save" message comes first and only one message shows at a
+      // time. This one says why, so it is the one that should stay.
+      setTimeout(() => toast({ variant: "destructive", title: "Not saved", description: blockedMessage(team), duration: 20000 }), 250);
+    };
+    window.addEventListener(SAVE_BLOCKED_EVENT, blocked);
 
     // Note the active team whenever the app learns it; when it becomes the team the waiting saves
     // were made on (the coach switched back), send them.
-    const see = () => {
+    const see = (fromServer = false) => {
       const ctx = qc.getQueryData<TeamContext>(teamContextQueryKey);
       if (!ctx?.activeOwnerUserId) return;
       const all = [ctx.ownedTeam, ...(ctx.ownedTeams ?? []), ...(ctx.archivedTeams ?? []), ...(ctx.memberOf ?? [])];
       const teamName = all.find((t) => t?.ownerUserId === ctx.activeOwnerUserId)?.teamName ?? null;
-      const waiting = hasWaitingSaves(qc);
+      let waiting = hasWaitingSaves(qc);
+      // The coach no longer has the team the waiting saves were made on (removed while they waited): they can
+      // never be sent, and "switch back" can't be done. Drop them and say so. Only on the server's own answer,
+      // never on the copy of the team list kept on the device.
+      const noted = readQueueTeam();
+      if (fromServer && waiting && Array.isArray(ctx.memberOf) && lostTheTeam(noted, ctx.activeOwnerUserId, all.flatMap((t) => (t?.ownerUserId ? [t.ownerUserId] : [])), !!ctx.currentUser?.isMasterAdmin)) {
+        const cache = qc.getMutationCache();
+        for (const m of cache.getAll()) if (m.state.isPaused) cache.remove(m);
+        dropWaitingDeviceSaves();
+        forgetQueueTeam();
+        bumpOfflineQueueCount();
+        waiting = hasWaitingSaves(qc);
+        toast({ variant: "destructive", title: "Changes not saved", description: saveRefusedMessage(noted?.teamName), duration: 20000 });
+        void qc.invalidateQueries();
+      }
       const same = noteActiveTeam({ ownerUserId: ctx.activeOwnerUserId, teamName }, waiting);
       if (waiting && same && lastSeen !== ctx.activeOwnerUserId && navigator.onLine !== false) {
         check.reset();
@@ -448,7 +490,7 @@ function QueueTeamGuard() {
     let lastSeen: string | null = null;
     see();
     const unsubscribe = qc.getQueryCache().subscribe((event) => {
-      if (event.type === "updated" && event.action.type === "success" && event.query.queryKey[0] === teamContextQueryKey[0] && event.query.queryKey[1] === teamContextQueryKey[1]) see();
+      if (event.type === "updated" && event.action.type === "success" && event.query.queryKey[0] === teamContextQueryKey[0] && event.query.queryKey[1] === teamContextQueryKey[1]) see(true);
     });
     return () => {
       setTeamGate(null);
@@ -456,6 +498,7 @@ function QueueTeamGuard() {
       window.removeEventListener("offline", doubt);
       window.removeEventListener("online", doubt);
       window.removeEventListener(SAVES_HELD_EVENT, told);
+      window.removeEventListener(SAVE_BLOCKED_EVENT, blocked);
       unsubscribe();
     };
   }, [qc, toast]);
