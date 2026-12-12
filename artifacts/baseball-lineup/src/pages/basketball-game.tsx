@@ -57,6 +57,8 @@ import { WhoPlayed } from "@/components/basketball/who-played";
 import { LiveSubs } from "@/components/basketball/live-subs";
 import { DeleteGameButton } from "@/components/delete-game-button";
 import { hasPlay, liveQueryFn, liveQueryKey } from "@/lib/basketball-reset";
+import { planOffNote } from "@/lib/basketball-plan-off";
+import { startedWithoutPlay } from "@/lib/basketball-live";
 import { BASKETBALL_SEASON_KEY } from "@/lib/basketball-season";
 import { ShareGameDialog } from "@/components/basketball/share-game-dialog";
 import { FixOrderForRules } from "@/components/basketball/fix-order-button";
@@ -505,7 +507,8 @@ export default function BasketballGame() {
     },
     onError: (err) => {
       // Changed on another device: the page now shows that plan, and nothing of this change was stored.
-      if (err instanceof LineupChanged) return void toast({ variant: "destructive", ...LINEUP_CHANGED, duration: 12000 });
+      // A change that was waiting behind the refused one was dropped unsent: the coach has been told once.
+      if (err instanceof LineupChanged) return void (err.behindRefusal || toast({ variant: "destructive", ...LINEUP_CHANGED, duration: 12000 }));
       toastError(toast, "Couldn't save the change", err);
       void qc.invalidateQueries({ queryKey: gameLineupKey(id) });
     },
@@ -521,7 +524,7 @@ export default function BasketballGame() {
       if (err instanceof LineupChanged) {
         // What was being edited was made on a lineup that is gone: close it and show the one saved now.
         setLineupOpen(false);
-        return void toast({ variant: "destructive", ...LINEUP_CHANGED, duration: 12000 });
+        return void (err.behindRefusal || toast({ variant: "destructive", ...LINEUP_CHANGED, duration: 12000 }));
       }
       toastError(toast, "Couldn't save the lineup", err);
     },
@@ -918,10 +921,10 @@ export default function BasketballGame() {
                     />
                   </div>
                   {quickSave.isPending && <Loader2 className="h-4 w-4 animate-spin text-muted-foreground" />}
-                  {/* Like the trades below: once there has been play, the game is run from the court display's own copy. */}
+                  {/* Once started, the game is run from the court display's own copy. Said once, here, for these controls and the trades below. */}
                   {started && (
                     <p className="basis-full text-sm text-muted-foreground" data-testid="plan-controls-off">
-                      The game has started, so the plan can't be changed here. Changes are made on the court display.
+                      {planOffNote({ finished: game.status === "completed", noRealPlay: !!live?.state && startedWithoutPlay(live.state) })}
                     </p>
                   )}
                 </div>
@@ -966,9 +969,7 @@ export default function BasketballGame() {
                         </p>
                       )}
                     </div>
-                  ) : canEdit && started && game.status !== "completed" ? (
-                    <p className="mb-2 rounded-md bg-muted px-3 py-2 text-sm" data-testid="trade-hint">The game has started, so the plan can't be changed here. Changes are made on the court display.</p>
-                  ) : canEdit && editProblem && game.status !== "completed" ? (
+                  ) : canEdit && !started && editProblem && game.status !== "completed" ? (
                     <p className="mb-2 rounded-md bg-muted px-3 py-2 text-sm" data-testid="trade-hint">{editProblem}</p>
                   ) : null}
                   <div className="overflow-x-auto">

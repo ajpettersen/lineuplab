@@ -1346,7 +1346,7 @@ export default function BasketballCourtDisplay({ framed = false }: { /** Already
       const save = saveGameLineup(qc, gameId, next);
       qc.setQueryData(gameLineupKey(gameId), next);
       save.catch((err) => {
-        if (err instanceof LineupChanged) return void toast({ variant: "destructive", ...LINEUP_CHANGED, duration: 12000 });
+        if (err instanceof LineupChanged) return void (err.behindRefusal || toast({ variant: "destructive", ...LINEUP_CHANGED, duration: 12000 }));
         toastError(toast, "Couldn't save the flex", err);
         void qc.invalidateQueries({ queryKey: gameLineupKey(gameId) });
       });
