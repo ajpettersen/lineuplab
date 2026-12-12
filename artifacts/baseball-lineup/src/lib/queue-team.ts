@@ -13,6 +13,16 @@
  * coach is told to switch back. They go out when the active team is that
  * team again.
  *
+ * While saves made on one team wait and another team is active, a NEW save
+ * that would have to wait too (no connection) is refused with words: the
+ * queue has one team note, so a save for a second team must never join it.
+ * (With a connection the new save goes straight to the active team, which
+ * is the team it was made on.)
+ *
+ * And when the coach no longer has the noted team at all (removed while a
+ * save waited), switching back is impossible: the waiting saves are dropped
+ * and the coach is told, the same ending as a save the server refuses.
+ *
  * What this can't cover: another device switching teams in the instant
  * between that check and the send. Closing that needs the server to refuse
  * a save that names a different team than the active one.
@@ -63,6 +73,43 @@ export function noteActiveTeam(team: QueueTeam, hasWaiting: boolean, store: Stor
     }
   }
   return true;
+}
+
+/** Forget the note (the waiting saves it was for are gone). */
+export function forgetQueueTeam(store: Store | null = local()): void {
+  try {
+    store?.removeItem(QUEUE_TEAM_KEY);
+  } catch {
+    // ignore
+  }
+}
+
+/**
+ * The team that saves are waiting for, when the device knows a DIFFERENT team is active now; else null.
+ * While this is set, nothing new may join the queue.
+ */
+export function heldFor(activeOwnerUserId: string | null | undefined, hasWaiting: boolean, store: Store | null = local()): QueueTeam | null {
+  if (!hasWaiting || !activeOwnerUserId) return null;
+  const noted = readQueueTeam(store);
+  return noted && noted.ownerUserId !== activeOwnerUserId ? noted : null;
+}
+
+export const SAVE_BLOCKED_EVENT = "ll:save-blocked-for-team";
+
+/** What the coach is told when a new save is refused because another team's saves are waiting. */
+export function blockedMessage(team: QueueTeam): string {
+  const name = team.teamName?.trim() || "your other team";
+  return `Changes you made on ${name} are still waiting on this device. Switch back to ${name} to save them first.`;
+}
+
+/**
+ * True when the team the waiting saves were made on is no longer one of the coach's teams, by the server's
+ * own list. `teamIds`: every team the coach can open now. A master admin visits teams that are in no list,
+ * so for them this is never true.
+ */
+export function lostTheTeam(noted: QueueTeam | null, activeOwnerUserId: string, teamIds: readonly string[], isMasterAdmin: boolean): boolean {
+  if (!noted || isMasterAdmin) return false;
+  return noted.ownerUserId !== activeOwnerUserId && !teamIds.includes(noted.ownerUserId);
 }
 
 export function heldMessage(team: QueueTeam): string {
