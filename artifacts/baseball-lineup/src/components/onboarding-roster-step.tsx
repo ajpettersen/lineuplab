@@ -288,7 +288,8 @@ export function OnboardingRosterStep({
                   >
                     {p.number ?? "–"}
                   </span>
-                  <span className="min-w-0 flex-1 truncate font-semibold">
+                  {/* `relative` keeps the hidden ", number 12" text inside this clipped box; without it a long name pushed the page sideways. */}
+                  <span className="relative min-w-0 flex-1 truncate font-semibold">
                     {p.firstName}
                     {p.lastName && <span className="font-medium text-muted-foreground"> {p.lastName}</span>}
                     {p.number != null && <span className="sr-only">, number {p.number}</span>}
