@@ -156,14 +156,20 @@ const pick = <T,>(xs: readonly T[]) => xs[Math.floor(rnd() * xs.length)];
 }
 
 // ── A team with no home spots: the same as main, whatever the coach set in Set Lineup or moved on court ──
+// The Bench Sheet digests are as recorded before. The game digests were recorded again from main
+// (7e32cca) with this file's own game(), when the court spots fix took the from-scratch spots out of them.
 const RECORDED: Record<string, string> = {
   "fivesSheets": "3b2793d64e35594f",
-  "fivesGames": "f347b23a1ec0ca81",
+  "fivesGames": "1bb5dc5fa4410bf3",
+  "fivesRebalanceGames": "e1457e8fe99e7768",
   "tradedSheets": "29a22eba79e2c4e1",
-  "tradedGames": "d349e38f9c2c9582",
+  "tradedGames": "c9754fc72e80d33c",
+  "tradedRebalanceGames": "253dbacff4c4e2fd",
   "starterSheets": "1f112612eb1d6221",
-  "starterGames": "b6b85b6a7050ebd0",
-  "movedGames": "298af98f14fef8ae",
+  "starterGames": "0df10a293408fc00",
+  "starterRebalanceGames": "4f02b8c1ada67c5e",
+  "movedGames": "189a3d0d3c14337f",
+  "movedRebalanceGames": "4f02b8c1ada67c5e",
 };
 const text = (x: unknown) => JSON.stringify(x, (_k, v) => (v instanceof Map ? [...v] : v));
 const digest = (x: unknown) => createHash("sha256").update(text(x)).digest("hex").slice(0, 16);
@@ -211,55 +217,90 @@ function sheet(input: Any) {
   return [built.halves, built.minutes, built.warnings, spots];
 }
 
-/** A live game as the court page plays it, the coach moving players on court now and then. */
-function game(input: Any, steps: number[]) {
+const sorted = (ids: string[]) => [...ids].sort();
+/** The line as far as who plays goes. Following a full plan the line's order is the spots, so only who is on and who is off. */
+const inLine = (s: Any) => (s.script ? [sorted((s.queues[0] ?? []).slice(0, 5)), sorted((s.queues[0] ?? []).slice(5))] : s.queues);
+
+/**
+ * A live game as the court page plays it. `acts` says which kinds of thing
+ * the coach does (the rest are planned subs); the coach picks people, not
+ * places in a list (by id).
+ *
+ * Returns who plays, never where: who is on court after every action, the
+ * line, who the next sub brings on and takes off, the closing five, every
+ * sub to come, and each Rebalance's fives, warnings and projected minutes.
+ * That must be the same as main for a team with no home spots.
+ *
+ * Where each player stands is not in here. Since the court spots fix (the
+ * floor saved in the live game) the spots a reload shows, the pairs' spots,
+ * the Subs page's order and the Rebalance preview's order follow the floor as
+ * drawn instead of being laid out from scratch as on main: that is held to
+ * "the same as the game page and the floor as drawn" by basketball-spots-agree,
+ * and a coach's own placements by the checks above.
+ */
+function game(input: Any, steps: number[], acts: readonly number[]) {
   const out: unknown[] = [];
   const p = page(live.startClock(live.startState(input), 0));
   let t = 0;
   for (const k of steps) {
     t += 45_000 + (k % 7) * 20_000;
     let s: Any = live.settle(p.state, t);
-    const on = live.onCourtIds(s);
-    const bench = live.bench(s);
-    const act = k % 10;
+    const on = sorted(live.onCourtIds(s));
+    const bench = sorted(live.bench(s));
+    const act = acts.includes(k % 10) ? k % 10 : 8;
     if (act === 0 && live.subDue(s)) s = live.makeSub(s, t);
     else if (act === 1 && bench.length) s = live.swapPlayers(s, t, on[k % on.length], bench[k % bench.length]);
     else if (act === 2 && on.length > 3) s = live.takeOut(s, t, on[k % on.length]);
     else if (act === 3 && live.openSpots(s) > 0 && bench.length) s = live.addToCourt(s, t, bench[k % bench.length]);
     else if (act === 4 || act === 7) {
+      // The coach moves a player to another spot (the players by id; whoever stands there trades).
       const placed = p.drawn.filter((x) => x.spot !== null);
-      if (placed.length) s = live.moveOnCourt(s, t, p.drawn, placed[k % placed.length].id, ((k % 5) + 1) as Spot);
+      if (placed.length) s = live.moveOnCourt(s, t, p.drawn, sorted(placed.map((x) => x.id))[k % placed.length], ((k % 5) + 1) as Spot);
     } else if (act === 5) s = live.setFlexIds(s, [...on, ...bench].filter((_, i) => (i + k) % 3 === 0).slice(0, 5));
     else if (act === 6 || act === 9) {
       const ids = s.players.filter((x: Any) => !s.outIds.includes(x.id)).map((x: Any) => x.id);
       const plan = live.planRebalance(s, minuteTargets(ids, rot.gameLength(s.settings) * 60), reb.DEFAULT_REBALANCE_RULES);
-      out.push(plan.shifts, plan.warnings, [...plan.projectedSec]);
+      out.push(plan.shifts.map(sorted), plan.warnings, [...plan.projectedSec]);
       if (k % 2) s = live.applyRebalance(s, t, plan);
     } else if (live.subDue(s)) s = live.makeSub(s, t);
     p.do(s);
-    const after = live.onCourtIds(s);
-    // `homes` is in here on purpose: what the game remembers of the coach's spots is the same too.
-    out.push(p.drawn, live.courtSpots(s), live.nextSubPairs(s), live.flexFive(s), live.pairsForFive(s, [...live.bench(s).slice(0, 2), ...after.slice(0, 3)]), live.upcomingSubs(s).map((x) => [x.shift, x.five, x.pairs]), s.queues, s.homes ?? null);
+    const next = live.nextSub(s);
+    out.push(sorted(live.onCourtIds(s)), inLine(s), sorted(next.in), sorted(next.out), sorted(live.flexFive(s)), live.upcomingSubs(s).map((x) => [x.shift, sorted(x.five)]));
   }
   return out;
 }
+/** Planned subs, bench ↔ court swaps, players taken out and added, closing fives. */
+const STEADY = [0, 1, 2, 3, 5, 8];
+/** The same with the coach moving players on court now and then. */
+const MOVING = [0, 1, 2, 3, 4, 5, 7, 8];
+/** Planned subs and Rebalance (looked at, and applied half the time). */
+const REBALANCED = [0, 6, 8, 9];
 
-const results: Record<string, unknown[]> = { fivesSheets: [], fivesGames: [], tradedSheets: [], tradedGames: [], starterSheets: [], starterGames: [], movedGames: [] };
+const results: Record<string, unknown[]> = {
+  fivesSheets: [], fivesGames: [], fivesRebalanceGames: [],
+  tradedSheets: [], tradedGames: [], tradedRebalanceGames: [],
+  starterSheets: [], starterGames: [], starterRebalanceGames: [],
+  movedGames: [], movedRebalanceGames: [],
+};
 for (let i = 0; i < 250; i++) {
   const r = roster();
   const steps = Array.from({ length: 30 }, () => Math.floor(rnd() * 1000));
   const untouched = withFives(r, 0);
   results.fivesSheets.push(sheet(untouched));
-  results.fivesGames.push(game(untouched, steps));
+  results.fivesGames.push(game(untouched, steps, STEADY));
+  results.fivesRebalanceGames.push(game(untouched, steps, REBALANCED));
   const traded = withFives(r, 1 + Math.floor(rnd() * 3));
   results.tradedSheets.push(sheet(traded));
-  results.tradedGames.push(game(traded, steps));
+  results.tradedGames.push(game(traded, steps, STEADY));
+  results.tradedRebalanceGames.push(game(traded, steps, REBALANCED));
   const starters = withStarterSpots(r);
   if (starters) {
     results.starterSheets.push(sheet(starters));
-    results.starterGames.push(game(starters, steps));
+    results.starterGames.push(game(starters, steps, STEADY));
+    results.starterRebalanceGames.push(game(starters, steps, REBALANCED));
   }
-  results.movedGames.push(game(r, steps));
+  results.movedGames.push(game(r, steps, MOVING));
+  results.movedRebalanceGames.push(game(r, steps, REBALANCED));
 }
 assert.ok(results.starterSheets.length > 200);
 // No "Home spots" line, and nobody called "a 3", on a team with no home spots.
