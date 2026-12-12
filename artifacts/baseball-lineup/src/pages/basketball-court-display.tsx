@@ -690,14 +690,17 @@ export default function BasketballCourtDisplay({ framed = false }: { /** Already
   const previousSpots = useRef<Map<string, CourtSpot> | null>(null);
   const onCourtKey = view ? onCourt(view).map((g) => g.join(",")).join("|") : "";
   const spotsKey = view ? JSON.stringify(spotsNow(view)) : "";
+  // Following a plan, the plan says who stands where, and that can change at a sub time that changes nobody
+  // (the same five, other spots): the drawing follows whatever courtSpots gives.
+  const planFloorKey = view?.script ? courtSpots(view).map((x) => x.id).join(",") : "";
   const spots = useMemo(() => {
     if (!view) return [];
     const next = courtSpots(view, previousSpots.current);
     previousSpots.current = new Map(next.filter((x) => x.spot !== null).map((x) => [x.id, x.spot as CourtSpot]));
     return next;
-    // Only when who's on court changes, or the coach moves someone.
+    // Only when who's on court changes, the coach moves someone, or the plan moves its five between spots.
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [onCourtKey, spotsKey]);
+  }, [onCourtKey, spotsKey, planFloorKey]);
 
   // First names (plus an initial when two match): quick to read and fits a phone.
   const roster = view?.players;

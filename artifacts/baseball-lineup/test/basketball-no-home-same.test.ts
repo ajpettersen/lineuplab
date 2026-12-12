@@ -8,6 +8,7 @@
 // main at 870d383, before home spots existed. If one of these differs, a team
 // that never set a home spot would see a different lineup: that's a bug here,
 // not a number to update. (To record again on purpose: RECORD=1.)
+// One part is recorded apart from main: the ORDER of the spots while a game follows a plan (see floorPinned).
 import assert from "node:assert/strict";
 import { createHash } from "node:crypto";
 import * as rot from "../src/lib/basketball-rotation.ts";
@@ -17,7 +18,15 @@ import { minuteTargets } from "../src/lib/basketball-targets.ts";
 
 const RECORDED: Record<string, string> = {
   sheets: "a13744ef8fcd3a52",
-  games: "088e01bd2e2832b7",
+  // Who is on the floor, the queues, next-sub pairs, closing fives, Rebalance's plans, warnings and minutes; and,
+  // with no plan, the floor's spots. Recorded on PR 97 at 5999688, where the earlier whole-game fingerprint
+  // (088e01bd2e2832b7, from main at 870d383) also passed: the same data, with plan spot order taken out.
+  games: "31f196f5e7f8dd53",
+  // The order of the spots while following a plan. Before the hand-move change: 61ca029d70991467 (5999688).
+  // After: the plan's spots show from the moment a shift's time comes. 30 of 12,211 such floors differ, in 15 of
+  // 400 games, each time the same five in another order. The behaviour is tested by name in basketball-plan-edit
+  // ("the floor takes the plan's spots").
+  gamesPlanSpots: "a457f96cc9006925",
   rebalance: "4acf7242a6d17e54",
 };
 
@@ -59,6 +68,18 @@ function sheet(r: ReturnType<typeof roster>) {
   return [built.halves, built.minutes, built.warnings, spots];
 }
 
+// The floor, split in two. While the game follows a plan (the coach's own, or after Rebalance), WHO is on the
+// floor goes into the fingerprint that is pinned to main, and the ORDER of their spots goes into a fingerprint
+// of its own ("…PlanSpots"). Since the hand-move change the court display shows a plan's spots for a shift from
+// the moment its time comes, where main showed them at the next lineup action, so only that second fingerprint
+// was recorded again. Without a plan the whole floor, spots included, stays in the pinned one.
+const planSpots: unknown[] = [];
+const floorPinned = (s: Any, spots: { spot: unknown; id: string }[]) => {
+  if (!s.script) return spots;
+  planSpots.push(spots);
+  return spots.map((x) => x.id).sort();
+};
+
 function game(r: ReturnType<typeof roster>, steps: number[]) {
   const out: unknown[] = [];
   let s: Any = live.startClock(live.startState(r as Any), 0);
@@ -82,7 +103,7 @@ function game(r: ReturnType<typeof roster>, steps: number[]) {
       if (k % 2) s = live.applyRebalance(s, t, plan);
     } else if (live.subDue(s)) s = live.makeSub(s, t);
     const after = live.onCourtIds(s);
-    out.push(live.courtSpots(s), live.nextSubPairs(s), live.flexFive(s), live.pairsForFive(s, [...live.bench(s).slice(0, 2), ...after.slice(0, 3)]), s.queues);
+    out.push(floorPinned(s, live.courtSpots(s)), live.nextSubPairs(s), live.flexFive(s), live.pairsForFive(s, [...live.bench(s).slice(0, 2), ...after.slice(0, 3)]), s.queues);
   }
   return out;
 }
@@ -109,12 +130,13 @@ function rebalanceCase() {
   return [result.shifts, result.warnings, [...result.projectedSec]];
 }
 
-const results: Record<string, unknown[]> = { sheets: [], games: [], rebalance: [] };
+const results: Record<string, unknown[]> = { sheets: [], games: [], gamesPlanSpots: [], rebalance: [] };
 for (let i = 0; i < 400; i++) {
   const r = roster();
   results.sheets.push(sheet(r));
   const steps = Array.from({ length: 40 }, () => Math.floor(rnd() * 1000));
   results.games.push(game(r, steps));
+  results.gamesPlanSpots.push(planSpots.splice(0));
   results.rebalance.push(rebalanceCase());
 }
 
