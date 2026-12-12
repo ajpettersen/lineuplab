@@ -10,7 +10,22 @@ export interface FloorTile {
   note?: string;
   /** At the first sub: comes off, or stays on. */
   mark?: "out" | "stays";
+  /** The coach put this player here by hand. */
+  yourMove?: boolean;
 }
+
+/** Other words for the two columns, when they show one shift of the plan and not the start of the game. */
+export interface ColumnLabels {
+  floor: string;
+  floorNote?: string;
+  bench: string;
+  /** "starting" / "playing": read out with the player's spot. */
+  floorWord: string;
+  /** "on the bench" / "sitting this shift". */
+  benchWord: string;
+  empty: string;
+}
+const START_LABELS: ColumnLabels = { floor: "Starting five", floorNote: "Spots 1 to 5", bench: "Bench", floorWord: "starting", benchWord: "on the bench", empty: "Nobody on the bench." };
 
 export interface BenchTile {
   id: string;
@@ -25,6 +40,7 @@ export interface BenchTile {
 
 const OUT = "rounded border border-red-300 bg-red-50 px-1.5 py-0.5 text-[10px] font-extrabold tracking-wide text-red-800 sm:text-[11px]";
 const IN = "rounded border border-emerald-400 bg-emerald-50 px-1.5 py-0.5 text-[10px] font-extrabold tracking-wide text-emerald-900 sm:text-[11px]";
+const YOURS = "rounded border border-amber-400 bg-amber-100 px-1.5 py-0.5 text-[10px] font-bold text-amber-900 sm:text-[11px]";
 const STAYS = "rounded bg-muted px-1.5 py-0.5 text-[10px] font-bold tracking-wide text-muted-foreground sm:text-[11px]";
 
 /** One player. Tap to pick, tap another to trade places, or hold and drag onto another. */
@@ -80,7 +96,7 @@ const Name = ({ name, note }: { name: string; note?: string }) => (
  * hold and drag one onto the other (mouse or finger, as on the baseball
  * lineup board).
  */
-export function LineupColumns({ starters, bench, canTrade, onTrade, tradeHint, locked = false, benchNote }: { starters: (FloorTile | null)[]; bench: BenchTile[]; canTrade: (a: string, b: string) => boolean; onTrade: (a: string, b: string) => void; tradeHint: (id: string) => string; locked?: boolean; benchNote: string }) {
+export function LineupColumns({ starters, bench, canTrade, onTrade, tradeHint, locked = false, benchNote, labels = START_LABELS }: { starters: (FloorTile | null)[]; bench: BenchTile[]; canTrade: (a: string, b: string) => boolean; onTrade: (a: string, b: string) => void; tradeHint: (id: string) => string; locked?: boolean; benchNote: string; labels?: ColumnLabels }) {
   const [picked, setPicked] = useState<string | null>(null);
   const [dragging, setDragging] = useState<string | null>(null);
   // Touch needs a brief hold, so the window still scrolls under a finger.
@@ -135,10 +151,10 @@ export function LineupColumns({ starters, bench, canTrade, onTrade, tradeHint, l
         </div>
       )}
       <div className="grid grid-cols-[minmax(0,1fr)_minmax(0,1fr)] gap-2 sm:gap-3">
-        <section aria-label="Starting five" className="min-w-0">
+        <section aria-label={labels.floor} className="min-w-0">
           <div className="mb-1.5 flex items-baseline gap-2 overflow-hidden whitespace-nowrap">
-            <h4 className="eyebrow">Starting five</h4>
-            <span className="hidden truncate text-xs text-muted-foreground sm:inline">Spots 1 to 5</span>
+            <h4 className="eyebrow">{labels.floor}</h4>
+            <span className="hidden truncate text-xs text-muted-foreground sm:inline">{labels.floorNote}</span>
           </div>
           <ol className="space-y-1.5">
             {starters.map((t, k) => {
@@ -159,10 +175,10 @@ export function LineupColumns({ starters, bench, canTrade, onTrade, tradeHint, l
                 <Tile
                   key={t.id}
                   id={t.id}
-                  label={`${t.name}, starting at ${spot} ${SPOT_CODES[spot]}${t.mark === "out" ? ", out at the first sub" : ""}. Tap, then tap another player to trade places, or hold and drag.`}
+                  label={`${t.name}, ${labels.floorWord} at ${spot} ${SPOT_CODES[spot]}${t.mark === "out" ? ", out at the first sub" : ""}${t.yourMove ? ", your move" : ""}. Tap, then tap another player to trade places, or hold and drag.`}
                   {...state(t.id)}
                   lead={badge}
-                  after={t.mark === "out" ? <span className={OUT}>OUT</span> : t.mark === "stays" ? <span className={STAYS}>STAYS</span> : undefined}
+                  after={t.yourMove ? <span className={YOURS}>Your move</span> : t.mark === "out" ? <span className={OUT}>OUT</span> : t.mark === "stays" ? <span className={STAYS}>STAYS</span> : undefined}
                 >
                   <Name name={t.name} note={t.note} />
                 </Tile>
@@ -170,20 +186,20 @@ export function LineupColumns({ starters, bench, canTrade, onTrade, tradeHint, l
             })}
           </ol>
         </section>
-        <section aria-label="Bench" className="min-w-0">
+        <section aria-label={labels.bench} className="min-w-0">
           <div className="mb-1.5 flex items-baseline gap-2 overflow-hidden whitespace-nowrap">
-            <h4 className="eyebrow">Bench</h4>
+            <h4 className="eyebrow">{labels.bench}</h4>
             <span className="hidden truncate text-xs text-muted-foreground sm:inline">{benchNote}</span>
           </div>
           {bench.length === 0 ? (
-            <p className="rounded-lg border border-dashed p-3 text-sm text-muted-foreground">Nobody on the bench.</p>
+            <p className="rounded-lg border border-dashed p-3 text-sm text-muted-foreground">{labels.empty}</p>
           ) : (
             <ol className="space-y-1.5">
               {bench.map((t, k) => (
                 <Tile
                   key={t.id}
                   id={t.id}
-                  label={`${t.name}, on the bench${t.inSpot ? `, in at the first sub at ${t.inSpot} ${SPOT_CODES[t.inSpot]}` : ""}. Tap, then tap another player to trade places, or hold and drag.`}
+                  label={`${t.name}, ${labels.benchWord}${t.inSpot ? `, in at the first sub at ${t.inSpot} ${SPOT_CODES[t.inSpot]}` : ""}. Tap, then tap another player to trade places, or hold and drag.`}
                   {...state(t.id)}
                   lead={
                     <span className={`h-8 w-8 shrink-0 items-center justify-center rounded-md bg-muted font-display text-sm font-semibold text-muted-foreground ${t.spot && t.onSpot ? "hidden sm:flex" : "flex"}`} aria-hidden="true">
