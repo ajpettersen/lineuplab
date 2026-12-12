@@ -148,7 +148,7 @@ export function liveAlerts(s: LiveState, input: { rule: FairnessRule; upperHalf?
   }
 
   if (firstFlexShift(s) !== null && !flexDone(s)) {
-    const best = bestFive({ ids: here, players: s.players, settings: s.settings, upperHalf, pairing: input.pairing, owedSec: new Map(here.map((id) => [id, -(sec[id] ?? 0)])) });
+    const best = bestFive({ ids: here, players: s.players, settings: s.settings, upperHalf, pairing: input.pairing, homes: s.homes, owedSec: new Map(here.map((id) => [id, -(sec[id] ?? 0)])) });
     const picked = flexFive(s);
     const until = (flexAtSec ?? Infinity) - elapsedGameSec(s);
     const same = best && picked.length > 0 && best.ids.every((id) => picked.includes(id));

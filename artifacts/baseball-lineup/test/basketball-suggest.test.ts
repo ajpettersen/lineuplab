@@ -249,4 +249,32 @@ assert.ok(Math.abs(luckMargin(12) - 5.2) < 0.1);
   assert.deepEqual(after, before, "nothing else in the game changed");
 }
 
+// Home spots: carried as information (where the five would stand, who'd be out of range). Never drops or reorders a five.
+{
+  const games = [game(1, [{ on: A, min: 8, us: 12, them: 4 }, { on: B, min: 8, us: 4, them: 4 }]), game(2, [{ on: A, min: 8, us: 6, them: 2 }, { on: B, min: 8 }])];
+  const plain = suggest(games);
+  assert.equal(plain.candidates[0].spots, undefined, "no home spots: nothing added");
+  assert.equal(plain.candidates[0].outOfRange, undefined);
+  // Nobody in the five has a home spot: still nothing added.
+  assert.deepEqual(suggest(games, ALL, { homes: { f: 1 } }), plain);
+  // A five that fits: each at home, nobody out of range.
+  const fits = suggest(games, ALL, { homes: { a: 5, b: 4, c: 3, d: 2, e: 1 } });
+  assert.deepEqual(fits.candidates[0].spots, [{ spot: 1, id: "e" }, { spot: 2, id: "d" }, { spot: 3, id: "c" }, { spot: 4, id: "b" }, { spot: 5, id: "a" }]);
+  assert.deepEqual(fits.candidates[0].outOfRange, []);
+  // A five that can't fit (three 1s, two 3s) is still suggested, with the same numbers, and says who is out of range.
+  const tight = suggest(games, ALL, { homes: { a: 1, b: 1, c: 1, d: 3, e: 3 } });
+  const { spots: _s, outOfRange, ...rest } = tight.candidates[0];
+  assert.deepEqual(rest, plain.candidates[0], "same five, same numbers, same order");
+  assert.deepEqual(outOfRange, [{ id: "c", home: 1, spot: 3, stepsOver: 1 }, { id: "e", home: 3, spot: 5, stepsOver: 1 }]);
+  assert.equal(tight.status, plain.status);
+  // A player with no home spot is fine anywhere in their own group's spots.
+  const grouped = suggest(games, ALL, {
+    roles: { a: "guard", b: "guard", c: "front", d: "front", e: "front" },
+    homes: { a: 1, b: 2, c: 3, d: 4 },
+    groupSpots: { guard: [1, 2], front: [3, 4, 5] },
+  });
+  assert.deepEqual(grouped.candidates[0].spots?.find((x) => x.id === "e"), { spot: 5, id: "e" });
+  assert.deepEqual(grouped.candidates[0].outOfRange, []);
+}
+
 console.log("basketball-suggest: ok");
