@@ -78,15 +78,19 @@ export function QueueList({ title, players, onReorder, spots, onSpot, disabled =
   };
   // The picked player left this list (marked away, or moved to another group).
   const pickedPlayer = players.find((p) => p.id === picked) ?? null;
+  const longestName = players.reduce((longest, p) => (p.name.length > longest.length ? p.name : longest), "");
   const nameOf = (id: string) => players.find((p) => p.id === id)?.name ?? "";
 
   return (
     <div>
       <div className="eyebrow mb-2 text-muted-foreground">{title}</div>
-      {pickedPlayer && (
-        <p className="mb-1.5 rounded-md bg-primary px-2.5 py-1.5 text-sm font-semibold text-primary-foreground" aria-live="polite">
-          Now tap who {pickedPlayer.name} trades places with.
-        </p>
+      {players.length > 1 && !disabled && (
+        // Always here and always the height of its longest wording (the three lines share one grid cell), so no tile moves when a player is picked.
+        <div className="mb-1.5 grid text-sm" aria-live="polite">
+          <p aria-hidden="true" className="invisible col-start-1 row-start-1 px-2.5 py-1.5 font-semibold">Now tap who {longestName} trades places with.</p>
+          <p aria-hidden={pickedPlayer !== null} className={`col-start-1 row-start-1 px-2.5 py-1.5 text-muted-foreground ${pickedPlayer ? "invisible" : ""}`}>Tap a player, then another, to trade places.</p>
+          {pickedPlayer && <p className="col-start-1 row-start-1 rounded-md bg-primary px-2.5 py-1.5 font-semibold text-primary-foreground">Now tap who {pickedPlayer.name} trades places with.</p>}
+        </div>
       )}
       {players.length === 0 ? (
         <p className="rounded-md border border-dashed p-3 text-sm text-muted-foreground">Nobody here.</p>
