@@ -8,11 +8,11 @@ import {
 import { DEFAULT_REBALANCE_RULES } from "../src/lib/basketball-rebalance.ts";
 import {
   applyLockChanges, editShift, lineupPatch, lockChanges, lockPeriod, lockShift, planMinutes, planOf, planRows, plannedShifts,
-  notesAdded, rebalanceLineup, shiftNotes, startWithFive, withPlan,
+  notesAdded, rebalanceLineup, shiftNotes, startWithFive, takeOwnPlan, withPlan,
 } from "../src/lib/basketball-locks.ts";
 
 import {
-  applyRebalance, courtSpots, editAhead, lockAhead, makeSub, planRebalance, settle, shiftsAhead, startClock, startState, subDue, upcomingPlan,
+  applyRebalance, courtSpots, editAhead, livePlanRows, lockAhead, lockPeriodAhead, makeSub, manualSub, rebalanceSummary, takeOut, planRebalance, settle, shiftsAhead, startClock, startState, subDue, upcomingPlan,
 } from "../src/lib/basketball-live.ts";
 import { minuteTargets } from "../src/lib/basketball-targets.ts";
 
@@ -46,9 +46,19 @@ const spotsOf = (input: RotationInput) =>
   assert.deepEqual(half.lockedShifts, [0, 1, 2, 3, 4, 5, 6, 7]);
   assert.equal(JSON.stringify(half.customShifts), JSON.stringify(patch.customShifts));
   const none = lockPeriod({ input: withPlan(base, half), period: 1, locked: false });
-  assert.deepEqual(none.lockedShifts, []);
-  assert.equal(JSON.stringify(none.customShifts), JSON.stringify(patch.customShifts));
-  assert.equal(none.planSource, "app");
+  // Everything unlocked again and the plan is just what the app generates: it isn't a saved plan any more, nothing is stored.
+  assert.deepEqual(none, { customShifts: null, lockedShifts: [], handMoves: [], planSource: null });
+  assert.deepEqual(lineupPatch(none), { customShifts: null, lockedShifts: [], handMoves: [], planSource: null });
+  // But a plan Rebalance has changed stays as it is on screen when its last lock goes: unlocking never moves a player.
+  const rebalanced = withPlan(base, rebalanceLineup({ input: withPlan(base, patch), rules }));
+  const open = lockShift({ input: rebalanced, shift: 3, locked: false });
+  assert.deepEqual(open.customShifts, plannedShifts(rebalanced));
+  assert.deepEqual([open.lockedShifts, open.handMoves, open.planSource], [[], [], "app"]);
+  // "Follow my own plan" on a pinned plan: it's the coach's sheet from then on, marks kept, and unlocking all of it keeps it.
+  const mine = takeOwnPlan(pinned);
+  assert.deepEqual(mine, { ...patch, planSource: "own" });
+  const mineOpen = lockShift({ input: withPlan(base, mine), shift: 3, locked: false });
+  assert.deepEqual([mineOpen.customShifts, mineOpen.planSource], [shown, "own"]);
   // The coach's own sheet stays the coach's own.
   const own = lockShift({ input: { ...base, customShifts: shown }, shift: 1, locked: true });
   assert.equal(own.planSource, "own");
@@ -334,6 +344,40 @@ const spotsOf = (input: RotationInput) =>
   assert.equal(lockAhead(locked, 60_000, 5, true), locked, "already locked");
   assert.equal(lockAhead(s, 60_000, 0, true), s, "a shift already being played");
   assert.equal(lockAhead(s, 60_000, 15, true), s, "the flex");
+  assert.equal(editAhead(s, 60_000, 0, ahead.shifts[0][0], ahead.shifts[0][1]), s, "the shift on the floor is fixed");
+  // The rest of this period in one go: only shifts still ahead.
+  const restOfHalf = lockPeriodAhead(s, 60_000, 1, true);
+  assert.deepEqual(restOfHalf.lockedShifts, [1, 2, 3, 4, 5, 6, 7]);
+  assert.deepEqual(upcomingPlan(restOfHalf), ahead);
+  assert.equal(lockPeriodAhead(restOfHalf, 60_000, 1, false).lockedShifts, undefined);
+  // The plan table for a game in progress.
+  const table = livePlanRows(restOfHalf);
+  assert.deepEqual(table.map((r) => r.when), ["now", ...Array(15).fill("coming")]);
+  assert.deepEqual(table[0].five.map((x) => ({ spot: x.spot, id: x.playerId })), courtSpots(s));
+  assert.equal(table[0].locked, false, "the shift on the floor shows no lock");
+  assert.deepEqual(table.filter((r) => r.locked).map((r) => r.shift), [1, 2, 3, 4, 5, 6, 7]);
+  table.slice(0, 15).forEach((r, k) => {
+    if (k > 0) assert.deepEqual(r.five.map((x) => x.playerId), ahead.shifts[k - 1]);
+    assert.deepEqual([...r.five.map((x) => x.playerId), ...r.sitting].sort(), players.map((p) => p.id).sort());
+  });
+  assert.deepEqual([table[15].flex, table[15].five, table[15].sitting], [true, [], []]);
+  // An unplanned sub doesn't touch the lock list, and the locked shifts ahead stay as written.
+  const on = courtSpots(restOfHalf).map((x) => x.id);
+  const off = players.map((p) => p.id).filter((id) => !on.includes(id));
+  const swapped = manualSub(restOfHalf, 70_000, [...on.slice(0, 4), off[0]]);
+  assert.deepEqual(swapped.lockedShifts, restOfHalf.lockedShifts);
+  assert.deepEqual(upcomingPlan(swapped).shifts.slice(0, 7), ahead.shifts.slice(0, 7));
+  // A locked player taken out of the game: Rebalance fills just that place and says who.
+  const lost = ahead.shifts[2].find((id) => !courtSpots(swapped).some((x) => x.id === id))!;
+  const without = takeOut(swapped, 80_000, lost);
+  const refit = planRebalance(without, targets, rules, (id) => `P${id}`);
+  assert.deepEqual(refit.shifts[2].filter((id, k) => ahead.shifts[2][k] !== lost).length, 4);
+  assert.deepEqual(refit.shifts[2].map((id, k) => (ahead.shifts[2][k] === lost ? "x" : id)), ahead.shifts[2].map((id) => (id === lost ? "x" : id)), "the other four keep their spots");
+  // Before Rebalance the table already says who stands in, on every coming shift that had the player.
+  const standIn = livePlanRows(without).filter((r) => r.filled.length);
+  assert.ok(standIn.some((r) => r.shift === 3) && standIn.every((r) => r.filled.every((f) => f.outId === lost)));
+  assert.deepEqual(livePlanRows(restOfHalf).flatMap((r) => r.filled), []);
+  assert.ok(refit.warnings.some((w) => w.includes(`is locked, but P${lost} can't play:`)));
   // A hand move in a shift ahead: that shift only, locked, remembered.
   const five = ahead.shifts[3]; // shift 4
   const sitting = players.map((p) => p.id).filter((id) => !five.includes(id));
@@ -347,6 +391,10 @@ const spotsOf = (input: RotationInput) =>
   assert.equal(editAhead(edited, 60_000, 0, five[0], five[1]), edited, "not ahead");
   // Rebalance keeps both; the game then plays them.
   const plan = planRebalance(edited, targets, rules);
+  const line = rebalanceSummary(edited, plan);
+  assert.equal(line.changedShifts, plan.shifts.filter((five, k) => [...five].sort().join() !== [...now.shifts[k]].sort().join()).length);
+  assert.ok(line.changedShifts <= 12, "never the two locked shifts");
+  assert.deepEqual([line.minSec, line.maxSec], [Math.min(...plan.projectedSec.values()), Math.max(...plan.projectedSec.values())]);
   assert.deepEqual(plan.shifts[3], now.shifts[3]);
   assert.deepEqual(plan.shifts[4], now.shifts[4]);
   s = applyRebalance(edited, 60_000, plan);
@@ -363,6 +411,9 @@ const spotsOf = (input: RotationInput) =>
   assert.deepEqual(freed.lockedShifts, [5]);
   assert.equal(freed.handMoves, undefined);
   assert.equal(lockAhead(s, 4 * 150_000, 3, true), s);
+  assert.equal(lockAhead(s, 4 * 150_000, 4, true), s, "the shift now on the floor");
+  assert.deepEqual(livePlanRows(s).slice(0, 6).map((r) => r.when), ["played", "played", "played", "played", "now", "coming"]);
+  assert.equal(livePlanRows(s)[5].locked, true);
   // Locks and hand moves made before the game come into it.
   const pre = withPlan(base, editShift({ input: base, shift: 6, a: plannedShifts(base)[6][0], b: plannedShifts(base)[6][1] })!);
   const started = startState(pre);

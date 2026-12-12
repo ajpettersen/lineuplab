@@ -1436,7 +1436,8 @@ export function planRebalance(
   // Locked shifts still to come keep the five the plan has for them now.
   const plannedAt = shiftSlots(s.settings).flatMap((x, i) => (i >= first && !x.flex ? [i] : []));
   const kept = s.lockedShifts?.some((i) => plannedAt.includes(i)) ? upcomingPlan(s).shifts : [];
-  const locked = plannedAt.map((i, j) => (s.lockedShifts?.includes(i) && kept[j]?.length ? kept[j] : null));
+  // As written, where the game follows a written plan: a locked player who's out then leaves a place to fill, and Rebalance says who took it.
+  const locked = plannedAt.map((i, j) => (s.lockedShifts?.includes(i) && kept[j]?.length ? (s.script?.[i]?.length === 5 ? s.script[i] : kept[j]) : null));
   const on = new Set(onCourtIds(s));
   // One queue (a plan or the coach's fives): go by the players' own groups.
   const ownRoles = !!s.script || (s.groups.length === 1 && s.groups[0].key === CUSTOM_GROUP.key);
@@ -1537,6 +1538,81 @@ export function lockAhead(s: LiveState, now: number, shift: number, locked: bool
   const handMoves = locked ? pinned.handMoves : pinned.handMoves?.filter((m) => m.shift !== shift);
   const { lockedShifts: _l, handMoves: _h, ...rest } = pinned;
   return { ...rest, ...(lockedShifts.length ? { lockedShifts } : {}), ...(handMoves?.length ? { handMoves } : {}) };
+}
+
+/** During the game: lock or unlock every shift still ahead in one period (the one being played: what's left of it). */
+export function lockPeriodAhead(s: LiveState, now: number, period: number, locked: boolean): LiveState {
+  const slots = shiftSlots(s.settings);
+  return shiftsAhead(settle(s, now))
+    .filter((i) => slots[i].period === period)
+    .reduce((x, shift) => lockAhead(x, now, shift, locked), s);
+}
+
+export interface LivePlanRow {
+  shift: number;
+  period: number;
+  /** What the clock reads when the shift starts (seconds left in the period). */
+  startClockSec: number;
+  minutes: number;
+  flex: boolean;
+  /** "played": over. "now": on the floor (fixed, like a played one). "coming": still ahead, can be locked or changed. */
+  when: "played" | "now" | "coming";
+  /** Spot order. Known for the shift on the floor and those coming; empty for played shifts and the flex. */
+  five: { spot: CourtSpot; playerId: string }[];
+  /** Everyone in the game who isn't in the five; for coming shifts, whoever will have sat longest first. */
+  sitting: string[];
+  locked: boolean;
+  yours: boolean;
+  handMoved: string[];
+  /** A coming shift that can't be played as written (a player in it is out of the game): who takes whose place as things stand. */
+  filled: { outId: string; inId: string }[];
+}
+
+/** Every shift of a game in progress as a row, for the Subs tab's plan with locks. */
+export function livePlanRows(s: LiveState): LivePlanRow[] {
+  const slots = shiftSlots(s.settings);
+  const ahead = shiftsAhead(s);
+  const plan = upcomingPlan(s);
+  const cur = s.phase === "pregame" || s.phase === "final" ? -1 : currentShift(s);
+  const here = s.players.filter((p) => !s.outIds.includes(p.id)).map((p) => p.id);
+  const sat = new Map(here.map((id) => [id, onCourtIds(s).includes(id) ? 0 : stintSec(s, id)]));
+  return slots.map((slot, shift) => {
+    const row = ahead.indexOf(shift);
+    const when = s.phase === "final" || shift < cur || (shift === cur && s.phase === "halftime") ? "played" : shift === cur ? "now" : "coming";
+    const ids = slot.flex ? [] : when === "now" ? fiveBySpot(s) : row >= 0 ? (plan.shifts[row] ?? []) : [];
+    const sitting = ids.length ? here.filter((id) => !ids.includes(id)).sort((a, b) => sat.get(b)! - sat.get(a)!) : [];
+    if (when === "coming" && ids.length) for (const id of here) sat.set(id, ids.includes(id) ? 0 : sat.get(id)! + slot.minutes * 60);
+    const handMoved = when === "coming" ? (s.handMoves ?? []).filter((m) => m.shift === shift && ids.includes(m.playerId)).map((m) => m.playerId) : [];
+    const periodMin = minutesBefore(s.settings, slot.period + 1) - minutesBefore(s.settings, slot.period);
+    const written = when === "coming" && !slot.flex ? (s.script?.[shift] ?? []) : [];
+    const filled = written.length === ids.length ? written.flatMap((outId, k) => (outId !== ids[k] && !ids.includes(outId) ? [{ outId, inId: ids[k] }] : [])) : [];
+    return {
+      shift,
+      period: slot.period,
+      startClockSec: Math.round((periodMin - slot.startMin) * 60),
+      minutes: slot.minutes,
+      flex: slot.flex,
+      filled,
+      when,
+      five: ids.map((playerId, k) => ({ spot: (k + 1) as CourtSpot, playerId })),
+      sitting,
+      locked: when === "coming" && !slot.flex && !!s.lockedShifts?.includes(shift),
+      yours: handMoved.length > 0,
+      handMoved,
+    };
+  });
+}
+
+/** For Rebalance's one-line result during a game: how many unlocked coming shifts get a different five, and the lowest and highest end time. */
+export function rebalanceSummary(s: LiveState, plan: RebalanceResult & { firstShift: number }): { changedShifts: number; minSec: number; maxSec: number } {
+  const before = upcomingPlan(s).shifts;
+  const key = (five: string[] | undefined) => [...(five ?? [])].sort().join();
+  const times = [...plan.projectedSec.values()];
+  return {
+    changedShifts: plan.shifts.filter((five, k) => key(five) !== key(before[k])).length,
+    minSec: times.length ? Math.min(...times) : 0,
+    maxSec: times.length ? Math.max(...times) : 0,
+  };
 }
 
 /**

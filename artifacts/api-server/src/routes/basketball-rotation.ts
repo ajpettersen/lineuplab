@@ -492,10 +492,27 @@ const GameLineupZ = z.object({
   /** Locked shifts, counted from 0 in plan order. Left out = unchanged (cleared when the plan goes back to generated). */
   lockedShifts: z.array(z.number().int().min(0).max(119)).max(120).optional(),
   /** Players the coach placed by hand in a shift of the plan. Left out = unchanged. */
-  handMoves: z.array(z.object({ shift: z.number().int().min(0).max(119), playerId: z.number().int().positive() })).max(600).optional(),
+  handMoves: z.array(z.object({ shift: z.number().int().min(0).max(119), playerId: z.number().int().positive() }).strict()).max(600).optional(),
   /** Whose plan customShifts is: the coach's own, or the app's saved because of a lock or hand move. Left out = unchanged. */
   planSource: z.enum(["own", "app"]).optional(),
 });
+
+/** A plan's marks as far as they fit that plan: locked shifts that exist, hand moves for players in that shift, each once. No plan: none. */
+function fitMarks(
+  customShifts: number[][] | null | undefined,
+  marks: Partial<Pick<BasketballPlanMarks, "locked" | "hand">> | null | undefined,
+): Pick<BasketballPlanMarks, "locked" | "hand"> {
+  if (!customShifts?.length) return { locked: [], hand: [] };
+  const numbers = Array.isArray(marks?.locked) ? marks.locked : [];
+  const moves = Array.isArray(marks?.hand) ? marks.hand : [];
+  const seen = new Set<string>();
+  return {
+    locked: [...new Set(numbers.filter((i) => Number.isInteger(i) && i >= 0 && i < customShifts.length))].sort((a, b) => a - b),
+    hand: moves
+      .filter((m) => !!m && customShifts[m.shift]?.includes(m.playerId) && !seen.has(`${m.shift}:${m.playerId}`) && !!seen.add(`${m.shift}:${m.playerId}`))
+      .map((m) => ({ shift: m.shift, playerId: m.playerId })),
+  };
+}
 
 router.get("/basketball-games/:gameId/lineup", async (req, res): Promise<void> => {
   const userId = req.ownerUserId!;
@@ -518,9 +535,10 @@ router.get("/basketball-games/:gameId/lineup", async (req, res): Promise<void> =
           flexShifts: row.flexShifts,
           customShifts: row.customShifts ?? null,
           flex: row.flex ?? null,
-          lockedShifts: row.customShifts?.length ? (row.planMarks?.locked ?? []) : [],
-          handMoves: row.customShifts?.length ? (row.planMarks?.hand ?? []) : [],
-          planSource: row.customShifts?.length ? (row.planMarks?.source ?? "own") : null,
+          // Marks are read as far as they fit the plan saved now (an older page may have saved a different plan since).
+          lockedShifts: fitMarks(row.customShifts, row.planMarks).locked,
+          handMoves: fitMarks(row.customShifts, row.planMarks).hand,
+          planSource: row.customShifts?.length ? (row.planMarks?.source === "app" ? "app" : "own") : null,
           updatedAt: row.updatedAt,
         }
       : null,
@@ -559,11 +577,24 @@ router.put("/basketball-games/:gameId/lineup", async (req, res): Promise<void> =
           )[0]
         : undefined;
     const before = saved?.customShifts?.length ? saved.planMarks : null;
-    const locked = [...new Set(lockedShifts ?? before?.locked ?? [])].filter((i) => i < customShifts.length).sort((a, b) => a - b);
-    const seen = new Set<string>();
-    const hand = (handMoves ?? before?.hand ?? []).filter(
-      (m) => customShifts[m.shift]?.includes(m.playerId) && !seen.has(`${m.shift}:${m.playerId}`) && !!seen.add(`${m.shift}:${m.playerId}`),
-    );
+    // What this save sends must fit the plan it sends, or the save is refused: nothing bad is stored.
+    const keyOf = (m: { shift: number; playerId: number }) => `${m.shift}:${m.playerId}`;
+    const problem =
+      lockedShifts && new Set(lockedShifts).size !== lockedShifts.length
+        ? "A shift is locked twice"
+        : lockedShifts?.some((i) => i >= customShifts.length)
+          ? "A locked shift isn't in the plan"
+          : handMoves && new Set(handMoves.map(keyOf)).size !== handMoves.length
+            ? "A hand move is listed twice"
+            : handMoves?.some((m) => !customShifts[m.shift]?.includes(m.playerId))
+              ? "A hand move names a player who isn't in that shift"
+              : null;
+    if (problem) {
+      res.status(400).json({ error: problem });
+      return;
+    }
+    // Marks an older page didn't send are kept, as far as they still fit the plan it saved.
+    const { locked, hand } = fitMarks(customShifts, { locked: lockedShifts ?? before?.locked ?? [], hand: handMoves ?? before?.hand ?? [] });
     const source = planSource ?? before?.source ?? "own";
     planMarks = locked.length || hand.length || source === "app" ? { locked, hand, source } : null;
   }

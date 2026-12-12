@@ -211,7 +211,34 @@ function lockShifts(input: RotationInput, shifts: number[], locked: boolean): Pl
   const plan = planOf(input);
   const lockedShifts = cleanLocks(input.settings, locked ? [...plan.lockedShifts, ...shifts] : plan.lockedShifts.filter((i) => !shifts.includes(i)));
   const handMoves = locked ? plan.handMoves : plan.handMoves.filter((m) => !shifts.includes(m.shift));
-  return { ...plan, lockedShifts, handMoves };
+  return unpinned(input, { ...plan, lockedShifts, handMoves });
+}
+
+/**
+ * The plan-kind flag stays true to the plan: an app plan with nothing locked
+ * and nothing changed by hand that is simply what the app would generate
+ * anyway isn't a saved plan at all, so nothing is stored for it. (One that
+ * Rebalance has changed is kept as it is on screen: unlocking never moves a
+ * player. It goes back to the generated rotation the next time the lineup
+ * changes: see applyLockChanges.)
+ */
+function unpinned(input: RotationInput, patch: PlanPatch): PlanPatch {
+  if (patch.planSource !== "app" || patch.lockedShifts.length || patch.handMoves.length || !patch.customShifts) return patch;
+  const { customShifts: _c, lockedShifts: _l, handMoves: _h, planSource: _s, ...plain } = input;
+  return JSON.stringify(plannedShifts(plain)) === JSON.stringify(patch.customShifts)
+    ? { customShifts: null, lockedShifts: [], handMoves: [], planSource: null }
+    : patch;
+}
+
+/**
+ * "Follow my own plan" ticked on a plan the app pinned: it becomes the
+ * coach's own sheet as it stands, locks and hand moves kept (they were the
+ * coach's already). From then on the app doesn't rebuild it when the lineup
+ * changes; the coach presses Rebalance. Unticking a coach's own plan is
+ * today's behaviour: the saved plan is dropped, and its marks with it.
+ */
+export function takeOwnPlan(input: RotationInput): PlanPatch {
+  return { ...planOf(input), planSource: "own" };
 }
 
 /**
