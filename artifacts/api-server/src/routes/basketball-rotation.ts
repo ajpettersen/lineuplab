@@ -488,7 +488,31 @@ const GameLineupZ = z.object({
     .object({ minutes: z.number().min(0.25).max(59).nullable(), ids: z.array(z.number().int().positive()).max(5) })
     .nullable()
     .optional(),
+  /**
+   * The saved lineup this change was made on: the updatedAt the page read (null = it read "no lineup yet").
+   * When it's sent and the saved lineup has changed since, nothing is stored and the answer is 409 with the
+   * lineup as it stands. Left out = no check (pages from before this existed).
+   */
+  baseUpdatedAt: z
+    .string()
+    .max(40)
+    .refine((v) => !Number.isNaN(Date.parse(v)), "Invalid baseUpdatedAt")
+    .nullable()
+    .optional(),
 });
+
+function presentLineup(row: typeof basketballGameLineupsTable.$inferSelect) {
+  return {
+    absentIds: row.absentIds,
+    order: row.startOrder.length ? row.startOrder : [...row.guardOrder, ...row.frontOrder],
+    subSize: row.subSize,
+    shiftMinutes: row.shiftMinutes,
+    flexShifts: row.flexShifts,
+    customShifts: row.customShifts ?? null,
+    flex: row.flex ?? null,
+    updatedAt: row.updatedAt,
+  };
+}
 
 router.get("/basketball-games/:gameId/lineup", async (req, res): Promise<void> => {
   const userId = req.ownerUserId!;
@@ -501,20 +525,7 @@ router.get("/basketball-games/:gameId/lineup", async (req, res): Promise<void> =
     .select()
     .from(basketballGameLineupsTable)
     .where(and(eq(basketballGameLineupsTable.gameId, gameId), eq(basketballGameLineupsTable.userId, userId)));
-  res.json({
-    lineup: row
-      ? {
-          absentIds: row.absentIds,
-          order: row.startOrder.length ? row.startOrder : [...row.guardOrder, ...row.frontOrder],
-          subSize: row.subSize,
-          shiftMinutes: row.shiftMinutes,
-          flexShifts: row.flexShifts,
-          customShifts: row.customShifts ?? null,
-          flex: row.flex ?? null,
-          updatedAt: row.updatedAt,
-        }
-      : null,
-  });
+  res.json({ lineup: row ? presentLineup(row) : null });
 });
 
 router.put("/basketball-games/:gameId/lineup", async (req, res): Promise<void> => {
@@ -549,11 +560,58 @@ router.put("/basketball-games/:gameId/lineup", async (req, res): Promise<void> =
       : { flex: parsed.data.flex ? { minutes: parsed.data.flex.minutes, ids: keep(parsed.data.flex.ids) } : null }),
     updatedAt: new Date(),
   };
-  await db
-    .insert(basketballGameLineupsTable)
-    .values({ gameId, ...values })
-    .onConflictDoUpdate({ target: basketballGameLineupsTable.gameId, set: values });
-  res.json({ ok: true });
+  const base = parsed.data.baseUpdatedAt;
+  if (base === undefined) {
+    // No check asked for: the last save wins, as it always has.
+    await db
+      .insert(basketballGameLineupsTable)
+      .values({ gameId, ...values })
+      .onConflictDoUpdate({ target: basketballGameLineupsTable.gameId, set: values });
+    res.json({ ok: true, updatedAt: values.updatedAt });
+    return;
+  }
+  // Saved only if the lineup is still the one this change was made on. Everything in here goes through `tx`:
+  // a read from the pool while the row is locked can wait on this very transaction.
+  const result = await db.transaction(async (tx) => {
+    const [row] = await tx
+      .select()
+      .from(basketballGameLineupsTable)
+      .where(and(eq(basketballGameLineupsTable.gameId, gameId), eq(basketballGameLineupsTable.userId, userId)))
+      .for("update");
+    if (!row) {
+      // The page saw no lineup. Two first saves at once: one is stored, the other finds the row there.
+      if (base === null) {
+        const [made] = await tx
+          .insert(basketballGameLineupsTable)
+          .values({ gameId, ...values })
+          .onConflictDoNothing({ target: basketballGameLineupsTable.gameId })
+          .returning();
+        if (made) return { saved: made };
+      }
+      const [now] = await tx
+        .select()
+        .from(basketballGameLineupsTable)
+        .where(and(eq(basketballGameLineupsTable.gameId, gameId), eq(basketballGameLineupsTable.userId, userId)));
+      return { changed: now ?? null };
+    }
+    if (base === null || Date.parse(base) !== row.updatedAt.getTime()) return { changed: row };
+    // Never the same stamp twice, even for two saves in one millisecond: the stamp is what the next save is checked against.
+    const updatedAt = new Date(Math.max(values.updatedAt.getTime(), row.updatedAt.getTime() + 1));
+    const [saved] = await tx
+      .update(basketballGameLineupsTable)
+      .set({ ...values, updatedAt })
+      .where(eq(basketballGameLineupsTable.gameId, gameId))
+      .returning();
+    return { saved };
+  });
+  if ("changed" in result) {
+    res.status(409).json({
+      error: "This plan changed on another device.",
+      lineup: result.changed ? presentLineup(result.changed) : null,
+    });
+    return;
+  }
+  res.json({ ok: true, updatedAt: result.saved.updatedAt });
 });
 
 router.delete("/basketball-games/:gameId/lineup", async (req, res): Promise<void> => {

@@ -90,6 +90,8 @@ import {
   hasOwnPlan,
   rotationPlayers,
   saveGameLineup,
+  LineupChanged,
+  LINEUP_CHANGED,
   type BasketballSetup,
   type GameLineup,
   normalizeSetup,
@@ -472,6 +474,8 @@ export default function BasketballGame() {
     enabled: !!id,
     queryFn: () => fetchGameLineup(id),
     select: normalizeLineup,
+    // Coming back to this page: it may have been changed on another device meanwhile.
+    refetchOnWindowFocus: "always",
   });
   // The shared live game (the same copy Reset and Subs during the game use), to say in the delete confirm if it's being played.
   const { data: live } = useQuery({ queryKey: liveQueryKey(id), enabled: !!id && canEdit, queryFn: liveQueryFn(qc, id) });
@@ -492,22 +496,33 @@ export default function BasketballGame() {
       if (!current) return;
       const next: GameLineup = { ...current, ...change };
       if (setup && next.shiftMinutes === setup.settings.shiftMinutes) next.shiftMinutes = null;
+      // Saved on the stamp of the lineup this page read; shown at once.
+      const save = saveGameLineup(qc, id, next);
       qc.setQueryData(gameLineupKey(id), next);
-      await saveGameLineup(id, next);
+      await save;
     },
     onError: (err) => {
+      // Changed on another device: the page now shows that plan, and nothing of this change was stored.
+      if (err instanceof LineupChanged) return void toast({ variant: "destructive", ...LINEUP_CHANGED, duration: 12000 });
       toastError(toast, "Couldn't save the change", err);
       void qc.invalidateQueries({ queryKey: gameLineupKey(id) });
     },
   });
   const saveLineup = useMutation({
-    mutationFn: (l: GameLineup) => saveGameLineup(id, l),
+    mutationFn: (l: GameLineup) => saveGameLineup(qc, id, l),
     onSuccess: async () => {
       setLineupOpen(false);
       await qc.invalidateQueries({ queryKey: gameLineupKey(id) });
       toast({ title: "Lineup saved" });
     },
-    onError: (err) => toastError(toast, "Couldn't save the lineup", err),
+    onError: (err) => {
+      if (err instanceof LineupChanged) {
+        // What was being edited was made on a lineup that is gone: close it and show the one saved now.
+        setLineupOpen(false);
+        return void toast({ variant: "destructive", ...LINEUP_CHANGED, duration: 12000 });
+      }
+      toastError(toast, "Couldn't save the lineup", err);
+    },
   });
   const [editOpen, setEditOpen] = useState(false);
   const [shareOpen, setShareOpen] = useState(false);
