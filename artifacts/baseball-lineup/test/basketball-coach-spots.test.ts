@@ -158,12 +158,24 @@ const pick = <T,>(xs: readonly T[]) => xs[Math.floor(rnd() * xs.length)];
 // ── A team with no home spots: the same as main, whatever the coach set in Set Lineup or moved on court ──
 const RECORDED: Record<string, string> = {
   "fivesSheets": "3b2793d64e35594f",
-  "fivesGames": "f347b23a1ec0ca81",
+  // Pinned to main, plan spot order taken out (was f347b23a1ec0ca81 as one fingerprint; recorded on 5999688, where that passed).
+  "fivesGames": "f20f8ec5428b7e08",
+  // Spot order while following a plan. Before the hand-move change 9498313b50a22969; 68 of 10,632, in 12 of 250 games differ, the same five in another order.
+  "fivesGamesPlanSpots": "bffd61be77e8a5fd",
   "tradedSheets": "29a22eba79e2c4e1",
-  "tradedGames": "d349e38f9c2c9582",
+  // Pinned to main, plan spot order taken out (was d349e38f9c2c9582 as one fingerprint; recorded on 5999688, where that passed).
+  "tradedGames": "3f39c50528b68b40",
+  // Spot order while following a plan. Before the hand-move change 070073496cb9dcbf; 70 of 10,632, in 14 of 250 games differ, the same five in another order.
+  "tradedGamesPlanSpots": "63ce65943cc145a3",
   "starterSheets": "1f112612eb1d6221",
-  "starterGames": "b6b85b6a7050ebd0",
-  "movedGames": "298af98f14fef8ae",
+  // Pinned to main, plan spot order taken out (was b6b85b6a7050ebd0 as one fingerprint; recorded on 5999688, where that passed).
+  "starterGames": "859a225d848e080f",
+  // Spot order while following a plan. Before the hand-move change 096ebdac109c90f6; 90 of 10,632, in 19 of 250 games differ, the same five in another order.
+  "starterGamesPlanSpots": "1fe533a01b4ea0e4",
+  // Pinned to main, plan spot order taken out (was 298af98f14fef8ae as one fingerprint; recorded on 5999688, where that passed).
+  "movedGames": "e82ef0746a05c690",
+  // Spot order while following a plan. Before the hand-move change cfe288a4fcc94064; 88 of 10,632, in 18 of 250 games differ, the same five in another order.
+  "movedGamesPlanSpots": "83bfb3680e7ae6b3",
 };
 const text = (x: unknown) => JSON.stringify(x, (_k, v) => (v instanceof Map ? [...v] : v));
 const digest = (x: unknown) => createHash("sha256").update(text(x)).digest("hex").slice(0, 16);
@@ -212,6 +224,18 @@ function sheet(input: Any) {
 }
 
 /** A live game as the court page plays it, the coach moving players on court now and then. */
+// The floor, split in two. While the game follows a plan (the coach's own, or after Rebalance), WHO is on the
+// floor goes into the fingerprint that is pinned to main, and the ORDER of their spots goes into a fingerprint
+// of its own ("…PlanSpots"). Since the hand-move change the court display shows a plan's spots for a shift from
+// the moment its time comes, where main showed them at the next lineup action, so only that second fingerprint
+// was recorded again. Without a plan the whole floor, spots included, stays in the pinned one.
+const planSpots: unknown[] = [];
+const floorPinned = (s: Any, spots: { spot: unknown; id: string }[]) => {
+  if (!s.script) return spots;
+  planSpots.push(spots);
+  return spots.map((x) => x.id).sort();
+};
+
 function game(input: Any, steps: number[]) {
   const out: unknown[] = [];
   const p = page(live.startClock(live.startState(input), 0));
@@ -239,27 +263,34 @@ function game(input: Any, steps: number[]) {
     p.do(s);
     const after = live.onCourtIds(s);
     // `homes` is in here on purpose: what the game remembers of the coach's spots is the same too.
-    out.push(p.drawn, live.courtSpots(s), live.nextSubPairs(s), live.flexFive(s), live.pairsForFive(s, [...live.bench(s).slice(0, 2), ...after.slice(0, 3)]), live.upcomingSubs(s).map((x) => [x.shift, x.five, x.pairs]), s.queues, s.homes ?? null);
+    out.push(floorPinned(s, p.drawn), floorPinned(s, live.courtSpots(s)), live.nextSubPairs(s), live.flexFive(s), live.pairsForFive(s, [...live.bench(s).slice(0, 2), ...after.slice(0, 3)]), live.upcomingSubs(s).map((x) => [x.shift, x.five, x.pairs]), s.queues, s.homes ?? null);
   }
   return out;
 }
 
-const results: Record<string, unknown[]> = { fivesSheets: [], fivesGames: [], tradedSheets: [], tradedGames: [], starterSheets: [], starterGames: [], movedGames: [] };
+const results: Record<string, unknown[]> = {
+  fivesSheets: [], fivesGames: [], fivesGamesPlanSpots: [], tradedSheets: [], tradedGames: [], tradedGamesPlanSpots: [],
+  starterSheets: [], starterGames: [], starterGamesPlanSpots: [], movedGames: [], movedGamesPlanSpots: [],
+};
 for (let i = 0; i < 250; i++) {
   const r = roster();
   const steps = Array.from({ length: 30 }, () => Math.floor(rnd() * 1000));
   const untouched = withFives(r, 0);
   results.fivesSheets.push(sheet(untouched));
   results.fivesGames.push(game(untouched, steps));
+  results.fivesGamesPlanSpots.push(planSpots.splice(0));
   const traded = withFives(r, 1 + Math.floor(rnd() * 3));
   results.tradedSheets.push(sheet(traded));
   results.tradedGames.push(game(traded, steps));
+  results.tradedGamesPlanSpots.push(planSpots.splice(0));
   const starters = withStarterSpots(r);
   if (starters) {
     results.starterSheets.push(sheet(starters));
     results.starterGames.push(game(starters, steps));
+    results.starterGamesPlanSpots.push(planSpots.splice(0));
   }
   results.movedGames.push(game(r, steps));
+  results.movedGamesPlanSpots.push(planSpots.splice(0));
 }
 assert.ok(results.starterSheets.length > 200);
 // No "Home spots" line, and nobody called "a 3", on a team with no home spots.
