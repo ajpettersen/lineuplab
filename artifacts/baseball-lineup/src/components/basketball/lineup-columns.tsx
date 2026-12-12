@@ -1,3 +1,4 @@
+import { useTileTap } from "@/components/basketball/use-tile-tap";
 import { useState, type ReactNode } from "react";
 import { createPortal } from "react-dom";
 import { DndContext, DragOverlay, MouseSensor, TouchSensor, pointerWithin, useDraggable, useDroppable, useSensor, useSensors } from "@dnd-kit/core";
@@ -28,7 +29,7 @@ const IN = "rounded border border-emerald-400 bg-emerald-50 px-1.5 py-0.5 text-[
 const STAYS = "rounded bg-muted px-1.5 py-0.5 text-[10px] font-bold tracking-wide text-muted-foreground sm:text-[11px]";
 
 /** One player. Tap to pick, tap another to trade places, or hold and drag onto another. */
-function Tile({ id, label, movable, picked, target, dimmed, dragging, onTap, lead, children, after }: { id: string; label: string; movable: boolean; picked: boolean; target: boolean; dimmed: boolean; dragging: boolean; onTap: () => void; lead: ReactNode; children: ReactNode; after?: ReactNode }) {
+function Tile({ id, label, movable, picked, target, dimmed, dragging, onTap, touch, lead, children, after }: { id: string; label: string; movable: boolean; picked: boolean; target: boolean; dimmed: boolean; dragging: boolean; onTap: () => void; touch: (start?: Function) => object; lead: ReactNode; children: ReactNode; after?: ReactNode }) {
   const drag = useDraggable({ id, disabled: !movable });
   const drop = useDroppable({ id, disabled: !movable || dimmed });
   const over = drop.isOver && !drag.isDragging;
@@ -50,6 +51,7 @@ function Tile({ id, label, movable, picked, target, dimmed, dragging, onTap, lea
           type="button"
           ref={drag.setNodeRef}
           {...drag.listeners}
+          {...touch(drag.listeners?.onTouchStart)}
           onClick={onTap}
           aria-pressed={picked}
           aria-disabled={dimmed || undefined}
@@ -101,25 +103,31 @@ export function LineupColumns({ starters, bench, canTrade, onTrade, tradeHint, l
       setPicked(null);
     }
   };
+  const taps = useTileTap(tap);
   const state = (id: string) => ({
     movable: !locked,
     picked: pick === id,
     target: active !== null && active !== id && canTrade(active, id),
     dimmed: active !== null && active !== id && !canTrade(active, id),
     dragging: dragging === id,
-    onTap: () => tap(id),
+    onTap: () => taps.click(id),
+    touch: (start?: Function) => taps.touch(id, start),
   });
 
   return (
     <DndContext
       sensors={sensors}
       collisionDetection={pointerWithin}
-      onDragStart={(e) => setDragging(String(e.active.id))}
+      onDragStart={(e) => {
+        setDragging(String(e.active.id));
+        taps.dragStart();
+      }}
+      onDragMove={({ delta }) => taps.dragMove(delta)}
       onDragCancel={() => setDragging(null)}
       onDragEnd={({ active: a, over, delta }) => {
         setDragging(null);
-        // A finger resting on a tile a moment longer than a quick tap starts a drag and the click never comes: lifted without moving, it was a tap.
-        if (Math.hypot(delta.x, delta.y) < 8) return tap(String(a.id));
+        // Went nowhere (under the 8 px a resting finger is allowed): a tap.
+        if (taps.dragEndWasTap(String(a.id), delta)) return;
         setPicked(null);
         if (over && over.id !== a.id && canTrade(String(a.id), String(over.id))) onTrade(String(a.id), String(over.id));
       }}
@@ -131,20 +139,22 @@ export function LineupColumns({ starters, bench, canTrade, onTrade, tradeHint, l
           {everyone.map((t) => (
             <div key={t.id} aria-hidden="true" className="invisible col-start-1 row-start-1 flex items-center gap-2 px-3 py-2">
               <span className="min-w-0 flex-1 [overflow-wrap:anywhere]">
-                <b>{t.name}</b> picked. {tradeHint(t.id)}
+                <b>{t.name}</b> picked. <span className="sm:hidden">Tap who they trade with.</span>
+                <span className="hidden sm:inline">{tradeHint(t.id)}</span>
               </span>
               <span className="min-h-11 shrink-0 border px-3 font-bold">Cancel</span>
             </div>
           ))}
           <div aria-hidden={pick !== null} className={`col-start-1 row-start-1 flex items-center rounded-lg bg-muted px-3 py-2 ${pick ? "invisible" : ""}`}>
             <span>
-              <b>Tap a player, then another, to trade them.</b> Or hold and drag one onto the other.
+              <b>Tap a player, then another, to trade them.</b> <span className="hidden sm:inline">Or hold and drag one onto the other.</span>
             </span>
           </div>
           {pick && (
             <div className="col-start-1 row-start-1 flex items-center gap-2 rounded-lg bg-primary px-3 py-2 text-primary-foreground">
               <span className="min-w-0 flex-1 [overflow-wrap:anywhere]">
-                <b>{nameOf(pick)}</b> picked. {tradeHint(pick)}
+                <b>{nameOf(pick)}</b> picked. <span className="sm:hidden">Tap who they trade with.</span>
+                <span className="hidden sm:inline">{tradeHint(pick)}</span>
               </span>
               <button type="button" onClick={() => setPicked(null)} className="min-h-11 shrink-0 rounded-md border border-primary-foreground/40 px-3 text-sm font-bold">
                 Cancel
@@ -227,6 +237,16 @@ export function LineupColumns({ starters, bench, canTrade, onTrade, tradeHint, l
         </section>
       </div>
       {/* Outside the dialog box: its centering would throw the name off the finger. */}
+      {!locked && everyone.length > 1 && (
+        // Phones: the bar above stays short, so the longer explanation sits here, under the tiles, in room that is always kept for it.
+        <div className="mt-2 grid text-xs text-muted-foreground sm:hidden" data-testid="pick-why">
+          {everyone.map((t) => (
+            <p key={t.id} aria-hidden={pick !== t.id} className={`col-start-1 row-start-1 ${pick === t.id ? "" : "invisible"}`}>
+              {tradeHint(t.id)}
+            </p>
+          ))}
+        </div>
+      )}
       {createPortal(
         <DragOverlay dropAnimation={null} zIndex={100}>
           {dragging && <span className="inline-block rounded-full border-2 border-primary bg-background px-4 py-2 text-lg font-bold shadow-lg">{nameOf(dragging)}</span>}
