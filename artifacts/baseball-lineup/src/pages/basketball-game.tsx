@@ -436,6 +436,8 @@ function SetLineupDialog({
               )}
             </div>
             <LineupColumns
+              // A new number of subs at a time is a new question: a player picked before it is forgotten.
+              key={subSize}
               starters={starterTiles}
               bench={benchTiles}
               canTrade={canTrade}
