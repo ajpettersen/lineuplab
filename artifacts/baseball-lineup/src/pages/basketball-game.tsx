@@ -49,6 +49,7 @@ import { QuickScoreDialog } from "@/components/quick-score-dialog";
 import { SeasonPriorityButton, SeasonPriorityNotes, useSeasonPriority } from "@/components/basketball/season-priority";
 import { FlexFiveDialog, FlexLengthField, type FlexChoice } from "@/components/basketball/flex-controls";
 import { ResetGame } from "@/components/basketball/reset-game";
+import { WhoPlayed } from "@/components/basketball/who-played";
 import { LiveSubs } from "@/components/basketball/live-subs";
 import { DeleteGameButton } from "@/components/delete-game-button";
 import { hasPlay, liveQueryFn, liveQueryKey } from "@/lib/basketball-reset";
@@ -922,6 +923,7 @@ export default function BasketballGame() {
           <Card>
             <CardHeader><CardTitle>Starters &amp; minutes played</CardTitle></CardHeader>
             <CardContent>
+              <WhoPlayed gameId={id} finished={game.status === "completed"} canEdit={canEdit} setup={setup} lineup={lineup} rotation={rotation} />
               {!stats?.tracked ? (
                 <p className="text-sm text-muted-foreground">Nothing recorded yet. Open the Court Display and tap Start game; the starting five and everyone's minutes are saved as you go.</p>
               ) : (
