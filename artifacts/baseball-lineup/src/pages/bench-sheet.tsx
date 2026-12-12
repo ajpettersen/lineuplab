@@ -16,7 +16,7 @@ import { useTeamSettings } from "@/hooks/use-team-settings";
 import { BenchSheetTable } from "@/components/basketball/bench-sheet-table";
 import { GameSheetPrint } from "@/components/basketball/game-sheet-print";
 import { QueueList } from "@/components/basketball/queue-list";
-import { suggestHomeSpots } from "@/lib/basketball-placement";
+import { asCourtSpot, everyGroupFits, suggestHomeSpots } from "@/lib/basketball-placement";
 import { SeasonPriorityButton, SeasonPriorityNotes, useSeasonPriority } from "@/components/basketball/season-priority";
 import { FixOrderForRules } from "@/components/basketball/fix-order-button";
 import {
@@ -377,6 +377,22 @@ export default function BenchSheetPage() {
                 </div>
               );
             })()}
+            {groups.map((g) => {
+              // Usual spots that can't all be honoured: some five from this group would put a player two or more spots from theirs.
+              const homes = data.players.flatMap((p) => {
+                const t = draft.tags[p.id] ?? p;
+                const home = asCourtSpot(t.position);
+                return roleIn(layout, t) === g.key && home !== null && g.spots.includes(home) ? [home] : [];
+              });
+              if (homes.length === 0 || everyGroupFits(homes, g.spots)) return null;
+              const most = g.spots.map((spot) => ({ spot, n: homes.filter((h) => h === spot).length })).sort((x, y) => y.n - x.n)[0];
+              const others = g.spots.filter((spot) => spot !== most.spot);
+              return (
+                <p key={g.key} className="mb-3 text-sm text-muted-foreground" data-testid="spots-lopsided">
+                  {most.n} {g.one.toLowerCase()} players have the {most.spot} as their usual spot. When they play together, one of them ends up more than one spot from it. To fix it, give one of them the {others.join(" or ")}.
+                </p>
+              );
+            })}
             <ul className="divide-y">
               {data.players.map((p) => {
                 const saved = draft.tags[p.id] ?? p;
