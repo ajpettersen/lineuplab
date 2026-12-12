@@ -41,6 +41,17 @@ export const GameLineupZ = z
     planSource: z.enum(["own", "app"]).nullable().optional(),
     /** Pages save the lineup as they read it, and the read includes this; ignored. */
     updatedAt: z.unknown().optional(),
+    /**
+     * The saved lineup this change was made on: the updatedAt the page read (null = it read "no lineup yet").
+     * When it's sent and the saved lineup has changed since, nothing is stored and the answer is 409 with the
+     * lineup as it stands. Left out = no check (pages from before this existed).
+     */
+    baseUpdatedAt: z
+      .string()
+      .max(40)
+      .refine((v) => !Number.isNaN(Date.parse(v)), "Invalid baseUpdatedAt")
+      .nullable()
+      .optional(),
   })
   .strict();
 

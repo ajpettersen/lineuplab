@@ -1,4 +1,4 @@
-import { useEffect, useRef } from "react";
+import { useEffect } from "react";
 import { useQueryClient } from "@tanstack/react-query";
 import { bumpOfflineQueueCount } from "@/lib/offline-queue";
 import {
@@ -6,6 +6,9 @@ import {
   OFFLINE_WRITE_STUCK_EVENT,
 } from "@/lib/offline-drain";
 import { OFFLINE_RESUME_COMPLETE_EVENT } from "@/lib/prefetch-offline";
+import { resumeWaitingSaves } from "@/lib/resume-waiting-saves";
+import { SAVE_REFUSED_EVENT, saveRefusedMessage } from "@/lib/save-refused";
+import { ApiError, getGetTeamSettingsQueryKey } from "@workspace/api-client-react";
 import { sendAllPendingStats } from "@/lib/basketball-stats-outbox";
 import { useToast } from "@/hooks/use-toast";
 
@@ -48,7 +51,6 @@ import { useToast } from "@/hooks/use-toast";
 export function OnlineResumer() {
   const qc = useQueryClient();
   const { toast } = useToast();
-  const inFlightRef = useRef(false);
 
   // Surface a toast when a queued offline write gets stuck (a
   // persistent server rejection that would otherwise retry forever
@@ -68,33 +70,35 @@ export function OnlineResumer() {
     return () => window.removeEventListener(OFFLINE_WRITE_STUCK_EVENT, onStuck);
   }, [toast]);
 
+  // A waiting save the server refused (403) when it finally went out: it's dropped, and the coach is told once.
   useEffect(() => {
-    const handleOnline = async () => {
-      // Guard against concurrent online events firing twice in quick
-      // succession (some browsers do this on captive-portal flips).
-      if (inFlightRef.current) return;
-      inFlightRef.current = true;
-      try {
-        // Basketball minutes and plus/minus go first, so a final score logged
-        // offline doesn't reach the server ahead of them.
-        await sendAllPendingStats();
-        await qc.resumePausedMutations();
-        // Drain pending localStorage writes BEFORE invalidating —
-        // see step 2 in the docblock above for the race-condition
-        // rationale. drainOfflineWrites has its own mutex so this
-        // is safe to call even if the field-display's per-page
-        // listener is firing concurrently.
-        await drainOfflineWrites();
-        await qc.invalidateQueries();
-        // Now that queued writes are flushed and queries refreshed, it's
-        // safe for the offline prefetcher to warm upcoming games without
-        // clobbering still-pending edits with stale GETs.
-        window.dispatchEvent(new Event(OFFLINE_RESUME_COMPLETE_EVENT));
-      } finally {
-        bumpOfflineQueueCount();
-        inFlightRef.current = false;
-      }
+    let lastToldAt = 0;
+    const tell = () => {
+      if (Date.now() - lastToldAt < 10_000) return;
+      lastToldAt = Date.now();
+      const settings = qc.getQueryData<{ teamName?: string | null }>(getGetTeamSettingsQueryKey());
+      toast({ variant: "destructive", title: "Changes not saved", description: saveRefusedMessage(settings?.teamName), duration: 15000 });
     };
+    window.addEventListener(SAVE_REFUSED_EVENT, tell);
+    // The query client's own waiting saves: note which ones waited, and speak up if one of those is refused.
+    const waited = new WeakSet<object>();
+    const unsubscribe = qc.getMutationCache().subscribe((event) => {
+      if (event.type !== "added" && event.type !== "updated") return;
+      if (event.mutation.state.isPaused) waited.add(event.mutation);
+      if (event.type !== "updated" || event.action.type !== "error") return;
+      const err = event.action.error;
+      if (err instanceof ApiError && err.status === 403 && waited.has(event.mutation)) tell();
+    });
+    return () => {
+      window.removeEventListener(SAVE_REFUSED_EVENT, tell);
+      unsubscribe();
+    };
+  }, [qc, toast]);
+
+  useEffect(() => {
+    // The steps and their order are in lib/resume-waiting-saves.ts. It first makes sure the coach
+    // is still signed in: a sign-in that ran out while offline must not burn the queue on errors.
+    const handleOnline = () => void resumeWaitingSaves(qc);
 
     window.addEventListener("online", handleOnline);
     // Boot path: drain localStorage writes left over from a prior

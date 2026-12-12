@@ -97,3 +97,41 @@ assert.equal(sent.length, 0);
 assert.equal(store.size, 0);
 
 console.log("basketball-stats-outbox: ok");
+
+// Refused (this coach no longer has access to the team): dropped, and the coach is told. Trying again can't work.
+{
+  const { SAVE_REFUSED_EVENT } = await import("../src/lib/save-refused.ts");
+  let told = 0;
+  (globalThis as any).window = { dispatchEvent: (e: Event) => { if (e.type === SAVE_REFUSED_EVENT) told += 1; return true; } };
+  answer = () => { throw new TypeError("offline"); };
+  await queueStats(9, stats(50));
+  assert.ok(hasPendingStats(9));
+  answer = () => new Response("", { status: 403 });
+  sent = [];
+  assert.equal(await sendAllPendingStats(), false);
+  assert.ok(!hasPendingStats(9), "a refused save is dropped");
+  assert.equal(sent.length, 1, "asked once, not retried");
+  assert.equal(told, 1);
+  delete (globalThis as any).window;
+}
+
+// Not for anyone but the coach they belong to: while the sign-in isn't confirmed (or someone else is signed in),
+// nothing is sent and nothing is lost.
+{
+  const { setReplayGate } = await import("../src/lib/session-gate.ts");
+  answer = () => { throw new TypeError("offline"); };
+  await queueStats(11, stats(60));
+  answer = ok;
+  sent = [];
+  setReplayGate(async () => false);
+  assert.equal(await sendAllPendingStats(), false);
+  assert.equal(await sendPendingStats(11), false);
+  await queueStats(11, stats(70));
+  assert.equal(sent.length, 0, "nothing goes out");
+  assert.ok(hasPendingStats(11), "and it's still here");
+  setReplayGate(async () => true);
+  assert.equal(await sendAllPendingStats(), true);
+  assert.deepEqual(sent.map((s) => s.body.playedSec["1"]), [70], "once, the newest totals, no doubles");
+  assert.ok(!hasPendingStats(11));
+  setReplayGate(null);
+}

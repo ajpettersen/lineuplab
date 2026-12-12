@@ -1,5 +1,7 @@
 import { useTeamContext, type PermissionTier } from "./use-team-context";
 import { useOfflineFallback } from "@/lib/offline-session";
+import { useAuth } from "@/lib/auth";
+import { roleTier } from "@/lib/session-role";
 
 const RANK: Record<PermissionTier, number> = {
   view: 0,
@@ -33,15 +35,22 @@ export interface PermissionState {
 export function usePermission(): PermissionState {
   const { data: ctx, isLoading } = useTeamContext();
   const offlineFallback = useOfflineFallback();
-  // Offline with an expired session: show the cached team, but read-only.
-  // Queued writes would need an auth token we can't get, so we hide the
-  // write controls entirely rather than lose a coach's edits later.
-  const tier: PermissionTier = offlineFallback ? "view" : ctx?.currentUser?.permission ?? "view";
+  const { userId, isVerified } = useAuth();
+  // The role comes from the team data. With no connection that's the saved data, and only if it's this
+  // coach's own (lib/session-role.ts): a view-only member stays view-only offline.
+  const tier = roleTier({
+    verified: isVerified,
+    userId,
+    saved: ctx ? { userId: ctx.userId, permission: ctx.currentUser?.permission ?? "view" } : null,
+    legacyFallback: offlineFallback,
+  });
+  // Owner and admin extras follow the same rule: not from data that isn't this coach's own.
+  const readOnly = offlineFallback || (!isVerified && !!ctx && ctx.userId !== userId);
   const required = RANK[tier];
   return {
     tier,
-    isOwner: !offlineFallback && !!ctx?.isOwner,
-    isMasterAdmin: !offlineFallback && !!ctx?.currentUser?.isMasterAdmin,
+    isOwner: !readOnly && !!ctx?.isOwner,
+    isMasterAdmin: !readOnly && !!ctx?.currentUser?.isMasterAdmin,
     isLoading,
     can: (level) => required >= RANK[level],
   };

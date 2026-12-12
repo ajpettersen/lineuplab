@@ -124,13 +124,15 @@ function playTo(start: LiveState, from: number, k: number): { s: LiveState; now:
   const s = settle(startClock(startState(input), 0), t);
   const plan = upcomingPlan(s);
   const ahead = shiftsAhead(s);
-  assert.deepEqual(plan.shifts[ahead.indexOf(2)], ["102", "104", "106", "101", "105"]);
-  assert.deepEqual(plan.shifts[ahead.indexOf(3)], ["100", "102", "104", "101", "105"]);
-  // 106 takes 100's place at spot 1 in shift 3: the same five as shift 2, at other spots.
+  // The spots are the game's own floor (players who stay keep their spot; whoever comes in takes the spot left),
+  // the same as main plays this game: 104 102 106 at shift 2, then 100 in for 106 at spot 3.
+  assert.deepEqual(plan.shifts[ahead.indexOf(2)], ["104", "102", "106", "101", "105"]);
+  assert.deepEqual(plan.shifts[ahead.indexOf(3)], ["104", "102", "100", "101", "105"]);
+  // 106 takes 100's place (spot 3) in shift 3: the same five as shift 2. The loop below puts 106 at every other spot.
   const edited = editAhead(s, t, 3, "106", "100");
   const at3 = playTo(edited, t, 3).s;
   assert.equal(currentShift(at3), 3);
-  assert.deepEqual(floor(at3), ["106", "102", "104", "101", "105"], "106 at 1, 102 at 2, 104 at 3");
+  assert.deepEqual(floor(at3), ["104", "102", "106", "101", "105"], "104 at 1, 102 at 2, 106 at 3");
   // And at every other spot.
   const five = plan.shifts[ahead.indexOf(3)];
   for (let spot = 0; spot < 5; spot++) {

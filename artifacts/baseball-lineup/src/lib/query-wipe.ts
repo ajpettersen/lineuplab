@@ -20,3 +20,14 @@ export function wipeQueryCache(qc: QueryClient): Promise<void> {
   qc.removeQueries({ type: "inactive" });
   return qc.resetQueries();
 }
+
+/**
+ * The sign-in is gone (it ran out), but saves are still waiting on this
+ * device: the saved data goes, the waiting saves stay. They go out only if
+ * the same coach signs in again; anyone else signing in drops them
+ * (lib/session-change.ts).
+ */
+export function wipeSavedDataKeepQueue(qc: QueryClient): Promise<void> {
+  qc.removeQueries({ type: "inactive" });
+  return qc.resetQueries();
+}

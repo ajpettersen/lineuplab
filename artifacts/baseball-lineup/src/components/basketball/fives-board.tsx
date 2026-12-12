@@ -1,11 +1,12 @@
-import { useState } from "react";
+import { useState, type TouchEvent } from "react";
 import { createPortal } from "react-dom";
 import { DndContext, DragOverlay, MouseSensor, TouchSensor, pointerWithin, useDraggable, useDroppable, useSensor, useSensors } from "@dnd-kit/core";
+import { useTileTap } from "@/components/basketball/use-tile-tap";
 import { SpotSelect } from "@/components/basketball/spot-select";
 import { openSpot, tradeFives, type Fives } from "@/lib/basketball-fives";
 import { SPOT_CODES, type CourtSpot } from "@/lib/basketball-rotation";
 
-function Tile({ id, name, detail, spot, starter, picked, onTap, onSpot }: { id: string; name: string | null; detail?: string; spot?: CourtSpot; starter?: boolean; picked: boolean; onTap: () => void; onSpot: (spot: CourtSpot) => void }) {
+function Tile({ id, name, detail, spot, starter, picked, onTap, touch, onSpot }: { id: string; name: string | null; detail?: string; spot?: CourtSpot; starter?: boolean; picked: boolean; onTap: () => void; touch: (start?: Function) => object; onSpot: (spot: CourtSpot) => void }) {
   const drag = useDraggable({ id, disabled: name === null });
   const drop = useDroppable({ id });
   const over = drop.isOver && !drag.isDragging;
@@ -26,6 +27,7 @@ function Tile({ id, name, detail, spot, starter, picked, onTap, onSpot }: { id: 
         type="button"
         ref={drag.setNodeRef}
         {...drag.listeners}
+        {...touch(drag.listeners?.onTouchStart)}
         onClick={onTap}
         aria-pressed={picked}
         aria-label={`${spot ? `${SPOT_CODES[spot]}: ` : ""}${name ?? "open spot"}`}
@@ -60,8 +62,9 @@ export function FivesBoard({ fives, onChange, nameOf, detailOf }: { fives: Fives
     trade(id, list[spot - 1] ?? openSpot(spot - 1));
   };
   const tap = (id: string) => (picked === null ? !id.startsWith("open-") && setPicked(id) : picked === id ? setPicked(null) : trade(picked, id));
+  const taps = useTileTap(tap);
   const tile = (id: string, spot?: CourtSpot, starter = false) => (
-    <Tile key={id} id={id} name={id.startsWith("open-") ? null : nameOf(id)} detail={detailOf(id)} spot={spot} starter={starter} picked={picked === id} onTap={() => tap(id)} onSpot={(s) => toSpot(id, s)} />
+    <Tile key={id} id={id} name={id.startsWith("open-") ? null : nameOf(id)} detail={detailOf(id)} spot={spot} starter={starter} picked={picked === id} onTap={() => taps.click(id)} touch={(start) => taps.touch(id, start)} onSpot={(s) => toSpot(id, s)} />
   );
   const list = (title: string, note: string, players: (string | null)[], starter: boolean) => (
     <section aria-label={title} className={`grid min-w-0 grid-cols-[minmax(0,1fr)] content-start gap-1.5 rounded-lg border-2 p-2 sm:p-3 ${starter ? "border-primary bg-primary/5" : "border-border bg-muted/30"}`}>
@@ -79,17 +82,28 @@ export function FivesBoard({ fives, onChange, nameOf, detailOf }: { fives: Fives
       collisionDetection={pointerWithin}
       onDragStart={(e) => {
         setDragging(String(e.active.id));
-        setPicked(null);
+        taps.dragStart();
+      }}
+      onDragMove={({ delta }) => {
+        taps.dragMove(delta);
       }}
       onDragCancel={() => setDragging(null)}
-      onDragEnd={({ active, over }) => {
+      onDragEnd={({ active, over, delta }) => {
         setDragging(null);
+        // Went nowhere (under the 8 px a resting finger is allowed): a tap.
+        if (taps.dragEndWasTap(String(active.id), delta)) return;
+        setPicked(null);
         if (over && over.id !== active.id) trade(String(active.id), String(over.id));
       }}
     >
-      <p className={`mb-2 rounded-md px-3 py-2 text-sm font-semibold ${picked ? "bg-primary text-primary-foreground" : "bg-muted"}`} aria-live="polite">
-        {picked ? `Now tap who ${nameOf(picked)} trades places with.` : "To change it, tap two players and they trade places (or drag one onto the other). Use the spot menu to move someone on the floor."}
-      </p>
+      {/* The how-to line always keeps its room and the "now tap" line lies on top of it: picking a player must not
+          move any tile by a pixel, or the next tap in the same place lands on another player. */}
+      <div className="relative mb-2 rounded-md bg-muted px-3 py-2 text-sm font-semibold">
+        <p className={picked ? "invisible" : ""} aria-hidden={!!picked}>To change it, tap two players and they trade places (or drag one onto the other). Use the spot menu to move someone on the floor.</p>
+        <p className={`absolute inset-0 flex items-center overflow-hidden rounded-md bg-primary px-3 py-1 text-primary-foreground ${picked ? "" : "invisible"}`} aria-live="polite">
+          <span className="line-clamp-2 [overflow-wrap:anywhere]">{picked ? `Now tap who ${nameOf(picked)} trades places with.` : ""}</span>
+        </p>
+      </div>
       <div className="grid grid-cols-2 gap-2 sm:gap-3">
         {list("First five", "Starts the game", fives.first, true)}
         {hasSecond && list("Second five", "In at the first sub", fives.second, false)}

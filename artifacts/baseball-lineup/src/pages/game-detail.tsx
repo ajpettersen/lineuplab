@@ -2680,10 +2680,13 @@ export default function GameDetail() {
                 Pin a player to a position for one inning or all innings — the generator and AI assistant will honor them.
               </p>
             </div>
+            {/* The server refuses a lock from a view-only coach, so don't offer it. */}
+            {can("partial") && (
             <Button size="sm" variant="outline" onClick={openAddLock} data-testid="button-add-lock">
               <Plus className="h-4 w-4 mr-1" />
               Add Lock
             </Button>
+            )}
           </CardHeader>
           <CardContent className="pt-0">
             {locksLoading && locks.length === 0 ? (

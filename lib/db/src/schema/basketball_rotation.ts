@@ -73,6 +73,13 @@ export interface BasketballRules {
   gameTimeouts?: Record<string, BasketballTimeoutRule>;
   /** How even playing time and starts should be: the larger side of the split (60 = 60/40), null = not watched. */
   fairness?: { minutes: number | null; starts: number | null };
+  /**
+   * Games (by id) whose minutes a coach entered by hand after the game, not
+   * tracked on the court display. Only the hand-minutes route writes this.
+   */
+  handMinutes?: string[];
+  /** For those games: how long the game was (seconds) when its minutes were entered. Season shares are of this. */
+  handGameSec?: Record<string, number>;
   /** Player ids in the upper half (coaches only). */
   upperHalf?: string[];
 }

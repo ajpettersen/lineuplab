@@ -1,5 +1,7 @@
 import { bumpOfflineQueueCount, releaseWriteKey, tryClaimWriteKey } from "./offline-queue.ts";
 import type { LiveState } from "./basketball-live.ts";
+import { mayReplay } from "./session-gate.ts";
+import { announceSaveRefused } from "./save-refused.ts";
 
 /**
  * Starters, minutes and plus/minus from the court display, waiting to reach
@@ -32,6 +34,9 @@ export function gameStatsPayload(s: LiveState): GameStatsPayload | null {
     ].slice(-2000),
   };
 }
+
+/** The server refused: this coach no longer has access to the team. */
+class Refused extends Error {}
 
 interface Waiting {
   payload: GameStatsPayload;
@@ -78,6 +83,7 @@ async function put(gameId: number, waiting: Waiting): Promise<void> {
     body,
     signal: abort.signal,
   }).finally(() => clearTimeout(timer));
+  if (r.status === 403) throw new Refused();
   if (!r.ok) throw new Error(`Saving game stats failed (${r.status})`);
 }
 
@@ -95,8 +101,11 @@ export async function sendPendingStats(gameId: number): Promise<boolean> {
   if (!tryClaimWriteKey(key)) return false;
   let sent = false;
   try {
+    // Only for the coach these totals belong to, once the server has confirmed they're signed in.
+    let raw = read(key);
+    if (raw !== null && !(await mayReplay())) return false;
     // Newer totals can arrive while a request is out, so go again until it's empty.
-    for (let raw = read(key); raw !== null; raw = read(key)) {
+    for (; raw !== null; raw = read(key)) {
       let waiting: Waiting | null = null;
       try {
         waiting = JSON.parse(raw) as Waiting;
@@ -107,7 +116,15 @@ export async function sendPendingStats(gameId: number): Promise<boolean> {
         remove(key);
         break;
       }
-      await put(gameId, waiting);
+      try {
+        await put(gameId, waiting);
+      } catch (err) {
+        if (!(err instanceof Refused)) throw err;
+        // Trying again can't work: drop them and tell the coach.
+        remove(key);
+        announceSaveRefused();
+        break;
+      }
       sent = true;
       if (read(key) === raw) remove(key);
     }

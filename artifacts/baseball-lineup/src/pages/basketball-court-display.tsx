@@ -71,6 +71,8 @@ import {
   fetchBasketballSetup,
   fetchGameLineup,
   saveGameLineup,
+  LineupChanged,
+  LINEUP_CHANGED,
   timeoutRuleFor,
   type GameLineup,
   normalizeLineup,
@@ -82,9 +84,9 @@ import {
 } from "@/lib/basketball-setup";
 import { shortNames } from "@/lib/short-names";
 import { pairingProblems } from "@/lib/basketball-pairing";
+import { drawnSpots, spotsById, type DrawnSpot } from "@/lib/basketball-court-drawing";
 import {
   bench,
-  courtSpots,
   groupOf,
   onCourtIds,
   currentShift,
@@ -179,6 +181,7 @@ const SPOT_XY: Record<CourtSpot, [number, number]> = {
 };
 const HEADS_UP_SEC = 30;
 const SYNC_EVERY_MS = 30_000;
+const NO_SPOTS: DrawnSpot[] = [];
 const RETRY_STATS_MS = 10_000;
 const BASE = import.meta.env.BASE_URL.replace(/\/$/, "");
 
@@ -686,21 +689,16 @@ export default function BasketballCourtDisplay({ framed = false }: { /** Already
     }
   }, [state, view, setState, sync.clockOwner, canWrite, gameId]);
 
-  // Players who stay on keep their spot on the court drawing.
+  // The five at their spots: what the game says right now, every time the page draws (lib/basketball-court-drawing).
+  // It must not wait for "who's on court" or "the coach moved someone" to change: a device opening late draws the
+  // lineup from before tip-off first, and the game that then arrives can have the same five standing elsewhere.
   const previousSpots = useRef<Map<string, CourtSpot> | null>(null);
-  const onCourtKey = view ? onCourt(view).map((g) => g.join(",")).join("|") : "";
-  const spotsKey = view ? JSON.stringify(spotsNow(view)) : "";
-  // Following a plan, the plan says who stands where, and that can change at a sub time that changes nobody
-  // (the same five, other spots): the drawing follows whatever courtSpots gives.
-  const planFloorKey = view?.script ? courtSpots(view).map((x) => x.id).join(",") : "";
-  const spots = useMemo(() => {
-    if (!view) return [];
-    const next = courtSpots(view, previousSpots.current);
-    previousSpots.current = new Map(next.filter((x) => x.spot !== null).map((x) => [x.id, x.spot as CourtSpot]));
-    return next;
-    // Only when who's on court changes, the coach moves someone, or the plan moves its five between spots.
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [onCourtKey, spotsKey, planFloorKey]);
+  const lastDrawn = useRef<DrawnSpot[] | null>(null);
+  const spots = view ? drawnSpots(view, previousSpots.current, lastDrawn.current) : NO_SPOTS;
+  if (view && spots !== lastDrawn.current) {
+    lastDrawn.current = spots;
+    previousSpots.current = spotsById(spots);
+  }
 
   // First names (plus an initial when two match): quick to read and fits a phone.
   const roster = view?.players;
@@ -1345,8 +1343,10 @@ export default function BasketballCourtDisplay({ framed = false }: { /** Already
           ids: ids ? ids.filter((id) => /^\d+$/.test(id)).map(Number) : gameLineup.flex?.ids ?? [],
         },
       };
+      const save = saveGameLineup(qc, gameId, next);
       qc.setQueryData(gameLineupKey(gameId), next);
-      saveGameLineup(gameId, next).catch((err) => {
+      save.catch((err) => {
+        if (err instanceof LineupChanged) return void toast({ variant: "destructive", ...LINEUP_CHANGED, duration: 12000 });
         toastError(toast, "Couldn't save the flex", err);
         void qc.invalidateQueries({ queryKey: gameLineupKey(gameId) });
       });
@@ -1533,7 +1533,12 @@ export default function BasketballCourtDisplay({ framed = false }: { /** Already
       {/* Second-coach mode: offline, or both coaches changed something at once. */}
       {(!sync.online || sync.conflict) && (
         <div className="flex shrink-0 flex-wrap items-center gap-x-4 gap-y-1 border-b bg-muted/40 px-3 py-1.5 text-sm pad:px-5">
-          {!sync.online && <span className="font-semibold text-amber-700 dark:text-amber-300">Offline: changes are saved here and sync when you reconnect.</span>}
+          {!sync.online && (
+            <span className="font-semibold text-amber-700 dark:text-amber-300">
+              {/* Only promised when it's true: a view-only coach's changes stay on this device. */}
+              {canWrite ? "Offline: changes are saved here and sync when you reconnect." : "Offline: you're view-only, so changes made here stay on this device."}
+            </span>
+          )}
           {sync.conflict && (
             <span className="flex items-center gap-2 font-semibold">
               Your change replaced {sync.conflict.name}'s ({sync.conflict.change}).
