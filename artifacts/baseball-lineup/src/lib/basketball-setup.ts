@@ -3,6 +3,7 @@ import type { TimeoutRule } from "@/lib/basketball-live";
 import { fivesOrder, homeSpots, savedFives, savedStarterSpots, type Fives } from "@/lib/basketball-fives";
 import { DEFAULT_FAIRNESS, type FairnessRule } from "@/lib/basketball-fairness";
 import { DEFAULT_REBALANCE_RULES, type RebalanceRules } from "@/lib/basketball-rebalance";
+import { createSaveLine } from "@/lib/save-line";
 
 // The team's Bench Sheet setup (GET /api/basketball-rotation), shared by the
 // Bench Sheet page and the basketball court display.
@@ -170,10 +171,13 @@ export async function fetchGameLineup(gameId: number): Promise<GameLineup | null
 export class LineupChanged extends Error {
   /** The lineup as it stands on the server now. */
   readonly lineup: GameLineup | null;
-  constructor(lineup: GameLineup | null) {
+  /** This save was never sent: it was waiting behind one that was refused, and the coach has been told already. */
+  readonly behindRefusal: boolean;
+  constructor(lineup: GameLineup | null, behindRefusal = false) {
     super(LINEUP_CHANGED.description);
     this.name = "LineupChanged";
     this.lineup = lineup;
+    this.behindRefusal = behindRefusal;
   }
 }
 export const LINEUP_CHANGED = { title: "This plan changed on another device", description: "Your change wasn't saved; make it again." } as const;
@@ -193,7 +197,7 @@ export function baseStamp(cached: unknown): string | null | undefined {
   return typeof at === "string" && at ? at : undefined;
 }
 
-const saving = new Map<number, Promise<unknown>>();
+const inLine = createSaveLine();
 
 /**
  * Save this game's lineup, unless it changed on another device since this page read it.
@@ -201,7 +205,9 @@ const saving = new Map<number, Promise<unknown>>();
  * The save says which saved lineup it was made on; the server refuses it (409) when that one has been replaced.
  * Then the page's copy becomes the server's and LineupChanged is thrown, so the caller can say so. When it is
  * stored, the page's copy becomes what was sent, with the new stamp, so the coach's next change is made on it.
- * Saves for one game go out one at a time, each on the stamp the one before came back with.
+ * Saves for one game go out one at a time, each on the stamp the one before came back with. Once one is refused,
+ * those already waiting behind it are dropped unsent (LineupChanged with behindRefusal): they were made on the
+ * plan that is gone, and would otherwise be stored on top of the other device's.
  */
 export function saveGameLineup(cache: LineupCache, gameId: number, lineup: GameLineup): Promise<void> {
   const run = async (): Promise<void> => {
@@ -222,15 +228,16 @@ export function saveGameLineup(cache: LineupCache, gameId: number, lineup: GameL
       throw new LineupChanged(body.lineup ?? null);
     }
     if (!r.ok) throw new Error(body?.error ?? `Couldn't save the lineup (${r.status})`);
+    // A re-read that began while this save was on its way may carry the plan from before it: its answer is dropped.
+    await cache.cancelQueries({ queryKey: key });
     cache.setQueryData(key, typeof body?.updatedAt === "string" ? { ...fields, updatedAt: body.updatedAt } : fields);
   };
-  const next = (saving.get(gameId) ?? Promise.resolve()).then(run, run);
-  const settled = next.catch(() => undefined);
-  saving.set(gameId, settled);
-  void settled.then(() => {
-    if (saving.get(gameId) === settled) saving.delete(gameId);
-  });
-  return next;
+  return inLine(
+    gameId,
+    run,
+    (err) => err instanceof LineupChanged,
+    () => new LineupChanged((cache.getQueryData(gameLineupKey(gameId)) as GameLineup | null | undefined) ?? null, true),
+  );
 }
 
 /** The coach's two fives for this game, or null when it's generated or follows a full plan. */
