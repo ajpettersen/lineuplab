@@ -114,24 +114,43 @@ export function LineupColumns({ starters, bench, canTrade, onTrade, tradeHint, l
     <DndContext
       sensors={sensors}
       collisionDetection={pointerWithin}
-      onDragStart={(e) => {
-        setDragging(String(e.active.id));
-        setPicked(null);
-      }}
+      onDragStart={(e) => setDragging(String(e.active.id))}
       onDragCancel={() => setDragging(null)}
-      onDragEnd={({ active: a, over }) => {
+      onDragEnd={({ active: a, over, delta }) => {
         setDragging(null);
+        // A finger resting on a tile a moment longer than a quick tap starts a drag and the click never comes: lifted without moving, it was a tap.
+        if (Math.hypot(delta.x, delta.y) < 8) return tap(String(a.id));
+        setPicked(null);
         if (over && over.id !== a.id && canTrade(String(a.id), String(over.id))) onTrade(String(a.id), String(over.id));
       }}
     >
-      {pick && (
-        <div className="mb-2 flex items-center gap-2 rounded-lg bg-primary px-3 py-2 text-sm text-primary-foreground" aria-live="polite">
-          <span className="min-w-0 flex-1 [overflow-wrap:anywhere]">
-            <b>{nameOf(pick)}</b> picked. {tradeHint(pick)}
-          </span>
-          <button type="button" onClick={() => setPicked(null)} className="min-h-11 shrink-0 rounded-md border border-primary-foreground/40 px-3 text-sm font-bold">
-            Cancel
-          </button>
+      {!locked && everyone.length > 1 && (
+        // Always here, pinned to the top of the window while it scrolls, and always as tall as its longest wording
+        // (every wording shares one grid cell): picking a player moves no tile, and Cancel stays in reach.
+        <div className="sticky top-0 z-10 mb-2 grid bg-background text-sm" aria-live="polite" data-testid="pick-bar">
+          {everyone.map((t) => (
+            <div key={t.id} aria-hidden="true" className="invisible col-start-1 row-start-1 flex items-center gap-2 px-3 py-2">
+              <span className="min-w-0 flex-1 [overflow-wrap:anywhere]">
+                <b>{t.name}</b> picked. {tradeHint(t.id)}
+              </span>
+              <span className="min-h-11 shrink-0 border px-3 font-bold">Cancel</span>
+            </div>
+          ))}
+          <div aria-hidden={pick !== null} className={`col-start-1 row-start-1 flex items-center rounded-lg bg-muted px-3 py-2 ${pick ? "invisible" : ""}`}>
+            <span>
+              <b>Tap a player, then another, to trade them.</b> Or hold and drag one onto the other.
+            </span>
+          </div>
+          {pick && (
+            <div className="col-start-1 row-start-1 flex items-center gap-2 rounded-lg bg-primary px-3 py-2 text-primary-foreground">
+              <span className="min-w-0 flex-1 [overflow-wrap:anywhere]">
+                <b>{nameOf(pick)}</b> picked. {tradeHint(pick)}
+              </span>
+              <button type="button" onClick={() => setPicked(null)} className="min-h-11 shrink-0 rounded-md border border-primary-foreground/40 px-3 text-sm font-bold">
+                Cancel
+              </button>
+            </div>
+          )}
         </div>
       )}
       <div className="grid grid-cols-[minmax(0,1fr)_minmax(0,1fr)] gap-2 sm:gap-3">
