@@ -21,6 +21,13 @@ export interface PlanListRow {
   alerts: string[];
   /** Rules it broke before (quiet). */
   notes: string[];
+  /**
+   * Before a game the first shift is the starting five ("start"), held and
+   * changed elsewhere. During a game: "played" is over, "now" is on the floor
+   * (fixed), "coming" can be locked and changed. Left out = "start" for the
+   * first shift, "coming" for the rest.
+   */
+  kind?: "start" | "played" | "now" | "coming";
 }
 
 export interface PlanListPeriod {
@@ -29,6 +36,8 @@ export interface PlanListPeriod {
   name: string;
   /** Every shift of it that can be locked is. */
   locked: boolean;
+  /** The lock button's words, when not "Lock 1st half" (say, "Lock the rest of 1st half"). Null = no button: nothing in it is left to lock. */
+  action?: string | null;
 }
 
 export interface PlanListMinutes {
@@ -69,7 +78,7 @@ function useIsPhone() {
  * says what the coach did; the page decides what that means (see
  * plan-section.tsx).
  */
-export function PlanList({ rows, periods, minutes, nameOf, message, planNotes = [], onLockShift, onLockPeriod, onTrade, onRebalance, busy = false, readOnly = false }: {
+export function PlanList({ rows, periods, minutes, nameOf, message, planNotes = [], countLine, help, minutesTitle = "Planned minutes", minutesChanged: changedNote = " · changed by your move", onLockShift, onLockPeriod, onTrade, onRebalance, busy = false, readOnly = false }: {
   rows: PlanListRow[];
   periods: PlanListPeriod[];
   minutes: PlanListMinutes[];
@@ -77,6 +86,13 @@ export function PlanList({ rows, periods, minutes, nameOf, message, planNotes = 
   message: PlanListMessage | null;
   /** About the whole plan, not one shift. */
   planNotes?: string[];
+  /** In place of "15 shifts · 2 locked". */
+  countLine?: string;
+  /** The line under the plan when there's no message. */
+  help?: string;
+  minutesTitle?: string;
+  /** Added to the title when a mark shows. */
+  minutesChanged?: string;
   onLockShift: (shift: number, locked: boolean) => void;
   onLockPeriod: (period: number, locked: boolean) => void;
   onTrade: (shift: number, a: string, b: string) => void;
@@ -97,7 +113,7 @@ export function PlanList({ rows, periods, minutes, nameOf, message, planNotes = 
       <div className="mb-2 flex flex-wrap items-center gap-x-3 gap-y-2">
         <h3 className="eyebrow text-base">The plan</h3>
         <span className="text-xs text-muted-foreground" data-testid="plan-count">
-          {planned.length} shifts · {lockedCount ? `${lockedCount} locked` : "tap a lock to hold a shift"}
+          {countLine ?? `${planned.length} shifts · ${lockedCount ? `${lockedCount} locked` : "tap a lock to hold a shift"}`}
         </span>
         {!readOnly && (
           <Button type="button" className="ml-auto min-h-11 gap-2 max-sm:w-full" onClick={onRebalance} disabled={busy}>
@@ -106,7 +122,7 @@ export function PlanList({ rows, periods, minutes, nameOf, message, planNotes = 
         )}
       </div>
 
-      <div className="mb-1 text-xs font-bold">Planned minutes{minutesChanged ? " · changed by your move" : ""}</div>
+      <div className="mb-1 text-xs font-bold">{minutesTitle}{minutesChanged ? changedNote : ""}</div>
       <ul className="mb-3 grid grid-cols-3 gap-1.5 sm:grid-cols-[repeat(auto-fill,minmax(7rem,1fr))]" aria-label="Planned minutes">
         {minutes.map((m) => (
           <li
@@ -137,7 +153,7 @@ export function PlanList({ rows, periods, minutes, nameOf, message, planNotes = 
             <div key={per.period}>
               <div className="flex min-h-12 flex-wrap items-center gap-2 bg-muted px-2.5 py-1.5">
                 <span className="eyebrow">{per.name}</span>
-                {!readOnly && (
+                {!readOnly && per.action !== null && (
                   <Button
                     type="button"
                     variant="outline"
@@ -147,13 +163,14 @@ export function PlanList({ rows, periods, minutes, nameOf, message, planNotes = 
                     disabled={busy}
                   >
                     {per.locked ? <Lock className="h-4 w-4" /> : <LockOpen className="h-4 w-4" />}
-                    {per.locked ? "Unlock" : "Lock"} {lower(per.name)}
+                    {per.action ?? `${per.locked ? "Unlock" : "Lock"} ${lower(per.name)}`}
                   </Button>
                 )}
               </div>
               {rows.filter((r) => r.period === per.period).map((r) => {
-                const start = r.shift === 0;
-                const held = start || r.locked;
+                const kind = r.kind ?? (r.shift === 0 ? "start" : "coming");
+                const start = kind !== "coming";
+                const held = kind === "start" || kind === "now" || r.locked;
                 const isOpen = open === r.shift;
                 if (r.flex)
                   return (
@@ -163,15 +180,23 @@ export function PlanList({ rows, periods, minutes, nameOf, message, planNotes = 
                       <span className="text-sm text-muted-foreground">Flex · coach's pick at the end</span>
                     </div>
                   );
-                const status = start ? "STARTERS" : r.yours ? "YOURS" : r.locked ? "LOCKED" : "";
+                if (kind === "played")
+                  return (
+                    <div key={r.shift} className="flex min-h-12 items-center gap-2 border-t px-1 pr-2 text-muted-foreground" data-shift={r.shift} data-kind="played">
+                      <span className="w-11 shrink-0" />
+                      <span className="w-12 shrink-0 font-mono text-[13px] tabular-nums">{r.clock}</span>
+                      <span className="text-sm">Played</span>
+                    </div>
+                  );
+                const status = kind === "now" ? "ON THE FLOOR" : start ? "STARTERS" : r.yours ? "YOURS" : r.locked ? "LOCKED" : "";
                 return (
-                  <div key={r.shift} className={`border-t ${start ? "" : r.locked ? "bg-primary/[0.06]" : ""}`} data-shift={r.shift} data-locked={held} data-yours={r.yours}>
+                  <div key={r.shift} className={`border-t ${start ? "" : r.locked ? "bg-primary/[0.06]" : ""}`} data-shift={r.shift} data-kind={kind} data-locked={held} data-yours={r.yours}>
                     <div className="flex min-h-12 items-center gap-1 pl-0.5 pr-1">
                       <button
                         type="button"
                         className={`flex h-11 w-11 shrink-0 items-center justify-center rounded-md ${start ? "text-amber-700" : r.locked ? "text-primary" : "text-muted-foreground/60"}`}
                         aria-pressed={held}
-                        aria-label={start ? `${r.clock}, the starting five: always held` : `${r.locked ? "Unlock" : "Lock"} the ${r.clock} shift`}
+                        aria-label={kind === "now" ? `${r.clock}, on the floor now: can't be locked or changed here` : start ? `${r.clock}, the starting five: always held` : `${r.locked ? "Unlock" : "Lock"} the ${r.clock} shift`}
                         disabled={start || readOnly || busy}
                         onClick={() => onLockShift(r.shift, !r.locked)}
                       >
@@ -201,7 +226,9 @@ export function PlanList({ rows, periods, minutes, nameOf, message, planNotes = 
                       <div className="border-t border-primary/30 bg-primary/[0.03] px-2 pb-3 pt-2">
                         <div className="mb-2 flex flex-wrap items-center gap-2 text-[13px]">
                           <span className="min-w-40 flex-1">
-                            {start ? (
+                            {kind === "now" ? (
+                              <>This five is on the floor now. To change it, use Sub now or Manual sub on the Court tab.</>
+                            ) : start ? (
                               <>This is the starting five. Change the starters in the two columns above.</>
                             ) : r.yours && r.locked ? (
                               <><b>You changed this shift</b>, so it is locked. Rebalance will work around it.</>
@@ -264,7 +291,7 @@ export function PlanList({ rows, periods, minutes, nameOf, message, planNotes = 
             </div>
           </div>
         ) : (
-          <p className="text-xs text-muted-foreground">Tap a lock to hold a shift. Tap a shift to change who plays it; a shift you change locks itself. Rebalance reshuffles only the unlocked shifts and never the starting five.</p>
+          <p className="text-xs text-muted-foreground">{help ?? "Tap a lock to hold a shift. Tap a shift to change who plays it; a shift you change locks itself. Rebalance reshuffles only the unlocked shifts and never the starting five."}</p>
         )}
       </div>
     </section>
