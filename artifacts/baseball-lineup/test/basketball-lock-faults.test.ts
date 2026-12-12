@@ -367,3 +367,25 @@ for (const [from, to] of [[2, 4], [4, 2]] as const) {
 }
 
 console.log("basketball-lock-faults: ok");
+
+// A lock that keeps a player sitting past the limit is said (Auditor 3, note 1).
+{
+  const { rebalance } = await import("../src/lib/basketball-rebalance.ts");
+  const ids = ["a", "b", "c", "d", "e", "f", "g"];
+  const name = (id: string) => `Kid-${id}`;
+  const input = {
+    players: ids.map((id, i) => ({ id, group: (i < 3 ? "guard" : "front") as "guard" | "front", playedSec: 0, targetSec: 600, on: i < 5, stintSec: 0 })),
+    spotOrder: ids.slice(0, 5),
+    currentLeftSec: 0,
+    shifts: [180, 180, 180, 180, 180],
+    groups: [{ key: "guard" as const, label: "Guards", one: "guard", spots: [1, 2] }, { key: "front" as const, label: "Front", one: "front", spots: [3, 4, 5] }],
+    rules: { ...rules, maxBenchSec: 360 },
+  };
+  // Four locked shifts in a row that leave "g" out: g sits 12 minutes with a 6-minute limit.
+  const five = ["a", "b", "c", "d", "e"];
+  const locked = rebalance({ ...input, locked: [five, five, five, five, null] } as never, name);
+  assert.ok(locked.warnings.some((w) => w.includes("Kid-g sits 12 min in a row, past the 6 min limit")), locked.warnings.join(" | "));
+  // Without locks the same game gives no such line.
+  assert.ok(!rebalance(input as never, name).warnings.some((w) => w.includes("in a row, past the")));
+}
+console.log("basketball-lock-faults: sit-limit note ok");

@@ -91,7 +91,13 @@ export interface SentMarks {
 
 /** Does this save need the row as saved (a field left out keeps what's there)? */
 export function needsSaved(customShifts: number[][] | null, sent: SentMarks): boolean {
-  return !!customShifts && (sent.lockedShifts === undefined || sent.handMoves === undefined || sent.planSource == null);
+  if (!customShifts) return carriesMarks(sent);
+  return sent.lockedShifts === undefined || sent.handMoves === undefined || sent.planSource == null;
+}
+
+/** Does the save carry a lock, a hand move or the app's plan? ("own" alone is no mark: it is what any saved plan reads as.) */
+function carriesMarks(sent: SentMarks): boolean {
+  return !!sent.lockedShifts?.length || !!sent.handMoves?.length || sent.planSource === "app";
 }
 
 /**
@@ -112,9 +118,17 @@ export function marksToSave(
     return { error: "A shift in the plan lists a player twice, or someone who isn't on the team" };
   }
   if (!customShifts) {
-    // Marks with no plan to sit on: refused, not dropped without a word.
-    if (lockedShifts?.length || handMoves?.length || planSource) return { error: "Locks and hand moves need a saved plan" };
-    return { planMarks: null };
+    if (!carriesMarks(sent)) return { planMarks: null };
+    // A page that takes the plan away (Subs at a time, back to generated) sends the lineup as it read it, marks
+    // and all, with the plan set to null: the marks go with the plan. That is the save pages really make.
+    const was = readMarks(saved?.customShifts, saved?.planMarks);
+    const echo =
+      JSON.stringify(lockedShifts ?? []) === JSON.stringify(was.lockedShifts) &&
+      JSON.stringify((handMoves ?? []).map((m) => [m.shift, m.playerId])) === JSON.stringify(was.handMoves.map((m) => [m.shift, m.playerId])) &&
+      (planSource ?? was.planSource) === was.planSource;
+    if (echo) return { planMarks: null };
+    // Anything else is marks with no plan to sit on: refused, not dropped without a word.
+    return { error: "Locks and hand moves need a saved plan" };
   }
   const keyOf = (m: { shift: number; playerId: number }) => `${m.shift}:${m.playerId}`;
   // What this save sends must fit the plan it sends, or the save is refused: nothing bad is stored.

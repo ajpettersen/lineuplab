@@ -61,6 +61,28 @@ assert.equal(GameLineupZ.safeParse({ ...body, shiftMinutes: null, flexShifts: nu
 assert.deepEqual(marksToSave(null, { lockedShifts: [1] }, undefined), { error: "Locks and hand moves need a saved plan" });
 assert.deepEqual(marksToSave(null, { handMoves: [{ shift: 1, playerId: 6 }] }, undefined), { error: "Locks and hand moves need a saved plan" });
 assert.deepEqual(marksToSave(null, { planSource: "app" }, undefined), { error: "Locks and hand moves need a saved plan" });
+// H1 (Auditor 3): the save the game page really makes. A game with the coach's two fives; the coach taps
+// Subs at a time. The page sends the lineup as it read it (planSource "own", empty marks) with the plan null.
+{
+  const fives = [[1, 2, 3, 4, 5], [6, 7, 8, 9, 10]];
+  const read = readMarks(fives, null);
+  assert.deepEqual(read, { lockedShifts: [], handMoves: [], planSource: "own" });
+  const sent = { lockedShifts: read.lockedShifts, handMoves: read.handMoves, planSource: read.planSource };
+  assert.equal(needsSaved(null, sent), false);
+  assert.deepEqual(marksToSave(null, sent, undefined), { planMarks: null }, "200, as on main");
+  // Main's page, which doesn't know the lists, echoes only what it spread: the same.
+  assert.deepEqual(marksToSave(null, { planSource: "own" }, undefined), { planMarks: null });
+  // The same from an offline save sent later: the body is the same shape, whatever is saved by then.
+  assert.deepEqual(marksToSave(null, sent, { customShifts: null, planMarks: null }), { planMarks: null });
+  assert.deepEqual(marksToSave(null, sent, { customShifts: A, planMarks: savedA }), { planMarks: null });
+  // A pinned plan with locks, and the page takes the plan away the same way: the echoed marks go with the plan.
+  const echoed = readMarks(A, savedA);
+  assert.equal(needsSaved(null, echoed), true);
+  assert.deepEqual(marksToSave(null, echoed, { customShifts: A, planMarks: savedA }), { planMarks: null });
+  // Marks that are not an echo of what is saved, with no plan: still refused.
+  assert.deepEqual(marksToSave(null, { ...echoed, lockedShifts: [3] }, { customShifts: A, planMarks: savedA }), { error: "Locks and hand moves need a saved plan" });
+  assert.deepEqual(marksToSave(null, echoed, { customShifts: B, planMarks: savedA }), { error: "Locks and hand moves need a saved plan" });
+}
 // Nothing sent, or empty lists, with no plan: fine, and nothing stored.
 assert.deepEqual(marksToSave(null, {}, undefined), { planMarks: null });
 assert.deepEqual(marksToSave(null, { lockedShifts: [], handMoves: [], planSource: null }, undefined), { planMarks: null });

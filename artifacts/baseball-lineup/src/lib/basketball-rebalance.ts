@@ -370,6 +370,25 @@ export function rebalance(input: RebalanceInput, nameOf: (id: string) => string 
       const bottom = ids.filter((id) => projected.get(id)! < least + 30).map(nameOf);
       warnings.push(`With the locked shifts, ${list(top)} ${top.length === 1 ? "ends" : "end"} on ${min(most)} and ${list(bottom)} on ${min(least)}. Unlock a shift to even this out.`);
     }
+    // A lock can also keep a player sitting past the limit (they're in the next locked shift, so they wait for it,
+    // or the locked five leaves no room): say so, where it's longer than the same plan without locks would sit them.
+    const longestSit = (plan: string[][]) => {
+      const run = new Map(input.players.map((p) => [p.id, p.on ? 0 : p.stintSec + input.currentLeftSec]));
+      const worst = new Map(run);
+      plan.forEach((five, k) => {
+        for (const id of ids) {
+          run.set(id, five.includes(id) ? 0 : run.get(id)! + input.shifts[k]);
+          worst.set(id, Math.max(worst.get(id)!, run.get(id)!));
+        }
+      });
+      return worst;
+    };
+    const [sat, satFree] = [longestSit(shifts), longestSit(free.shifts)];
+    for (const id of ids) {
+      if (sat.get(id)! > rules.maxBenchSec && sat.get(id)! > satFree.get(id)!) {
+        warnings.push(`With the locked shifts, ${nameOf(id)} sits ${Math.round(sat.get(id)! / 60)} min in a row, past the ${Math.round(rules.maxBenchSec / 60)} min limit. Unlock a shift to fix it.`);
+      }
+    }
   }
 
   const short = ids.filter((id) => projected.get(id)! + 1 < minSec);
