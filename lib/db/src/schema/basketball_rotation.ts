@@ -15,8 +15,8 @@ export interface BasketballPlayerTags {
   role: string;
   /** Front only: a 4/5. */
   big: boolean;
-  /** Guard only, optional: plays the 1 or the 2. */
-  position: "1" | "2" | null;
+  /** Optional home spot, 1–5, within the group's own spots (guards used to be the only ones with one). */
+  position: "1" | "2" | "3" | "4" | "5" | null;
 }
 
 export interface BasketballGameDay {
