@@ -1529,7 +1529,12 @@ export default function BasketballCourtDisplay({ framed = false }: { /** Already
       {/* Second-coach mode: offline, or both coaches changed something at once. */}
       {(!sync.online || sync.conflict) && (
         <div className="flex shrink-0 flex-wrap items-center gap-x-4 gap-y-1 border-b bg-muted/40 px-3 py-1.5 text-sm pad:px-5">
-          {!sync.online && <span className="font-semibold text-amber-700 dark:text-amber-300">Offline: changes are saved here and sync when you reconnect.</span>}
+          {!sync.online && (
+            <span className="font-semibold text-amber-700 dark:text-amber-300">
+              {/* Only promised when it's true: a view-only coach's changes stay on this device. */}
+              {canWrite ? "Offline: changes are saved here and sync when you reconnect." : "Offline: you're view-only, so changes made here stay on this device."}
+            </span>
+          )}
           {sync.conflict && (
             <span className="flex items-center gap-2 font-semibold">
               Your change replaced {sync.conflict.name}'s ({sync.conflict.change}).

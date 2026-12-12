@@ -1,5 +1,6 @@
 import { createAsyncStoragePersister } from "@tanstack/query-async-storage-persister";
 import { get, set, del } from "idb-keyval";
+import { asWaiting } from "./interrupted-saves";
 
 const PERSIST_KEY = "lineupLab.queryCache.v1";
 
@@ -37,6 +38,8 @@ export const queryPersister = createAsyncStoragePersister({
   // following recovery week without surprising the coach with stale
   // data months later.
   throttleTime: 1000,
+  // A save that is being sent is written down as waiting, so a reload sends it again (lib/interrupted-saves.ts).
+  serialize: (client) => JSON.stringify(asWaiting(client)),
 });
 
 /**

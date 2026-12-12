@@ -1,44 +1,17 @@
 import { createContext, useContext, useEffect, useState } from "react";
 
 /**
- * "Offline fallback" mode: the device has no connection AND the app thinks
- * it's signed out (the session couldn't be checked, or Safari evicted the
- * site's storage). Without this, a coach at a field with no signal gets
- * bounced to a sign-in screen they can't complete — with a full local
- * cache of their team sitting unused on the device.
+ * Opening the app with no connection.
  *
- * In this mode we render the normal app from the persisted React Query
- * cache but force read-only (see usePermission), so nothing is queued
- * that would need an auth token we don't have. Signing in again, once
- * back online, restores full access.
+ * The server can't be asked who is signed in, so the app goes by who this
+ * device last saw signed in (lib/session-memory.ts, lib/session-state.ts)
+ * and the coach carries on in their normal role, from the saved data, with
+ * saves waiting until the connection is back.
+ *
+ * "Offline fallback" is what's left for a device whose saved data is from
+ * before the app noted WHOSE it is: the saved team is shown, but view-only,
+ * until the app is next opened with a connection.
  */
-
-const SESSION_HINT_KEY = "lineupLab.hadSession.v1";
-
-/** Remember that this device has been signed in, so we can trust its cache later. */
-export function rememberSignedIn(): void {
-  try {
-    localStorage.setItem(SESSION_HINT_KEY, String(Date.now()));
-  } catch {
-    // Private mode / storage disabled — fallback simply won't kick in.
-  }
-}
-
-export function forgetSignedIn(): void {
-  try {
-    localStorage.removeItem(SESSION_HINT_KEY);
-  } catch {
-    // ignore
-  }
-}
-
-export function hadSessionOnThisDevice(): boolean {
-  try {
-    return localStorage.getItem(SESSION_HINT_KEY) != null;
-  } catch {
-    return false;
-  }
-}
 
 export function useIsOffline(): boolean {
   const [offline, setOffline] = useState(() => typeof navigator !== "undefined" && !navigator.onLine);
@@ -55,7 +28,7 @@ export function useIsOffline(): boolean {
   return offline;
 }
 
-/** True inside the signed-out-but-offline tree (set by App). */
+/** True inside the view-only tree for saved data of an unknown owner (set by App). */
 export const OfflineFallbackContext = createContext(false);
 
 export function useOfflineFallback(): boolean {
