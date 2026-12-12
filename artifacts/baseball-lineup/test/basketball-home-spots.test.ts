@@ -3,11 +3,11 @@
 // place and the upper-half suggestion. The rule itself: basketball-placement.
 import assert from "node:assert/strict";
 import {
-  DEFAULT_BASKETBALL_SETTINGS, buildRotation, courtPlacement, groupsFor, roleIn, spotsByShift, stickySpots,
+  DEFAULT_BASKETBALL_SETTINGS, GROUP_LAYOUTS, buildRotation, courtPlacement, groupsFor, roleIn, spotsByShift, stickySpots,
   type BasketballPlayer, type CourtSpot, type HomePosition,
 } from "../src/lib/basketball-rotation.ts";
 import { DEFAULT_REBALANCE_RULES, chooseFive, placeInSpots, rebalance, type RebalancePlayer } from "../src/lib/basketball-rebalance.ts";
-import { ruleCost, ruleCostNumber } from "../src/lib/basketball-placement.ts";
+import { everyGroupFits, ruleCost, ruleCostNumber, suggestHomeSpots } from "../src/lib/basketball-placement.ts";
 import {
   addToCourt, applyRebalance, courtSpots, flexFive, homeIn, moveOnCourt, onCourtIds, pairsForFive, planRebalance, setFlexIds,
   settle, startClock, startState, stopClock, takeOut,
@@ -246,6 +246,36 @@ const begin = (players = roster) => stopClock(settle(startClock(startState({ pla
   const plain = tight.map((p) => ({ ...p, position: null }));
   const before = bestFive({ ids: plain.map((p) => p.id), players: plain, settings, upperHalf: ["g1", "g2"], owedSec: new Map([["a5", 500], ["b5", 400], ["c5", 300], ["d3", 0]]) })!;
   assert.deepEqual([...before.ids].sort(), ["a5", "b5", "c5", "g1", "g2"]);
+}
+
+// "Everyone flexes" (one group of all five spots) with 9 or 12 players: not every five can be
+// arranged within the rule whatever the home spots, so Rebalance has to pick fives by what the
+// rule costs. It finds a five that fits in every shift and still evens the minutes.
+for (const n of [9, 12]) {
+  const all = GROUP_LAYOUTS["five-out"].groups;
+  const ids = Array.from({ length: n }, (_, i) => `p${String(i).padStart(2, "0")}`);
+  const home = suggestHomeSpots(ids.map((id) => ({ id, role: all[0].key })), all);
+  assert.equal(everyGroupFits(Object.values(home), all[0].spots), false, "some fives can't fit");
+  const on = ids.slice(0, 5);
+  const shiftSec = 150;
+  const result = rebalance({
+    players: ids.map((id) => ({ id, group: all[0].key, playedSec: 0, targetSec: Math.round((15 * shiftSec * 5) / n), on: on.includes(id), stintSec: 0, home: home[id] })),
+    spotOrder: on,
+    currentLeftSec: shiftSec,
+    shifts: Array(14).fill(shiftSec),
+    groups: all,
+    rules: DEFAULT_REBALANCE_RULES,
+  });
+  assert.equal(result.shifts.length, 14);
+  for (const five of result.shifts) {
+    assert.equal(new Set(five).size, 5);
+    assert.deepEqual(ruleCost({ players: five.map((id) => ({ id, home: home[id] })) }), { worst: 0, players: 0, steps: 0 });
+    // And each stands within a step of home.
+    five.forEach((id, i) => assert.ok(Math.abs(i + 1 - home[id]) <= 1, `${id} (a ${home[id]}) at the ${i + 1}`));
+  }
+  assert.deepEqual(result.warnings, []);
+  const sec = ids.map((id) => result.projectedSec.get(id)!);
+  assert.ok(Math.max(...sec) - Math.min(...sec) <= shiftSec, `${n} players: within one shift of each other`);
 }
 
 console.log("basketball-home-spots: ok");
