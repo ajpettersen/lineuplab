@@ -1655,11 +1655,26 @@ export interface UpcomingSub {
   shift: number;
   /** The five after it, spot order (the flex: the closing five, empty until picked). */
   five: string[];
+  /**
+   * Where each of them stands after it, as the floor will be drawn (the saved
+   * floor carried forward): the spots 1–5 with a gap where the court is short.
+   * The flex: where the closing five would stand if it came on from this floor
+   * (empty until picked).
+   */
+  spots: { spot: CourtSpot | null; id: string }[];
   /** Who goes in for whom, as the next-sub line says it; empty when the same five stay on. */
   pairs: { in: string; out: string }[];
   /** Already due: it happens as soon as the coach makes it. */
   waiting?: true;
   flex?: true;
+}
+
+/** Where the closing five would stand, coming on from this floor; empty until it's picked. */
+function flexSpots(s: LiveState): { spot: CourtSpot | null; id: string }[] {
+  const five = flexFive(s);
+  if (!five.length) return [];
+  const after = spotsAsIs(applyFlex({ ...s, runningSince: null, undo: [] }, 0));
+  return after.length === five.length && after.every((x) => five.includes(x.id)) ? after : [];
 }
 
 /**
@@ -1681,7 +1696,7 @@ export function upcomingSubs(s: LiveState): UpcomingSub[] {
   const cur = currentShift(s);
   // In the flex now, closing five not in yet.
   if (s.phase === "live" && slots[cur]?.flex && slots[cur].period <= periods && !flexDone(s)) {
-    out.push({ shift: cur, five: flexFive(s), pairs: flexFive(s).length ? nextSubPairs(s) : [], waiting: true, flex: true });
+    out.push({ shift: cur, five: flexFive(s), spots: flexSpots(s), pairs: flexFive(s).length ? nextSubPairs(s) : [], waiting: true, flex: true });
     return out;
   }
   // Step the way the game does: at each sub time, the subs that change nobody
@@ -1699,14 +1714,14 @@ export function upcomingSubs(s: LiveState): UpcomingSub[] {
     const made = x.subsMade;
     x = step(x, steps);
     if (!steps.length || x.subsMade === made) break;
-    out.push({ shift: Math.min(x.subsMade, cur), five: fiveBySpot(x), pairs: steps[0], waiting: true });
+    out.push({ shift: Math.min(x.subsMade, cur), five: fiveBySpot(x), spots: spotsAsIs(x), pairs: steps[0], waiting: true });
   }
   for (let i = first; i < slots.length; i++) {
     if (slots[i].period > periods) break;
     const at = Math.max(elapsed, startOf(i));
     x = { ...x, phase: "live", half: slots[i].period, clockSec: minutesBefore(s.settings, slots[i].period + 1) * 60 - at, undo: [] };
     if (slots[i].flex) {
-      if (!flexDone(x)) out.push({ shift: i, five: flexFive(x), pairs: flexFive(x).length ? nextSubPairs(x) : [], flex: true });
+      if (!flexDone(x)) out.push({ shift: i, five: flexFive(x), spots: flexSpots(x), pairs: flexFive(x).length ? nextSubPairs(x) : [], flex: true });
       break;
     }
     const steps: { in: string; out: string }[][] = [];
@@ -1714,7 +1729,7 @@ export function upcomingSubs(s: LiveState): UpcomingSub[] {
       made = x.subsMade;
       x = step(x, steps);
     }
-    out.push({ shift: i, five: fiveBySpot(x), pairs: chainPairs(steps) });
+    out.push({ shift: i, five: fiveBySpot(x), spots: spotsAsIs(x), pairs: chainPairs(steps) });
   }
   return out;
 }
