@@ -176,6 +176,7 @@ function SetLineupDialog({
   initial,
   onSave,
   saving,
+  finished = false,
 }: {
   open: boolean;
   onClose: () => void;
@@ -183,8 +184,11 @@ function SetLineupDialog({
   initial: GameLineup | null;
   onSave: (lineup: GameLineup) => void;
   saving: boolean;
+  /** The game is over: nothing here is "before the game" any more. */
+  finished?: boolean;
 }) {
   const players = useMemo(() => rotationPlayers(setup), [setup]);
+  const [askDropPlan, setAskDropPlan] = useState(false);
   const start: GameLineup = initial ?? { ...setup.gameDay, subSize: setup.defaultSubSize ?? 0 };
   const [absent, setAbsent] = useState<Set<string>>(() => new Set(start.absentIds.map(String)));
   const [order, setOrder] = useState<string[]>(() => start.order.map(String));
@@ -263,14 +267,14 @@ function SetLineupDialog({
         <DialogHeader>
           <DialogTitle>{initial ? "Edit lineup" : "Set lineup"}</DialogTitle>
           <DialogDescription>
-            Who's here, how many sub at a time, and who starts. You can change it any time before the game.
+            Who's here, how many sub at a time, and who starts.{finished ? "" : " You can change it any time before the game."}
           </DialogDescription>
         </DialogHeader>
 
         <div className="space-y-5">
           {hasPlan && (
             <label className="flex cursor-pointer items-start gap-3 rounded-md border-2 border-primary/40 bg-primary/5 p-3 text-sm">
-              <Checkbox checked={keepPlan} onCheckedChange={(v) => setKeepPlan(v === true)} className="mt-0.5" />
+              <Checkbox checked={keepPlan} onCheckedChange={(v) => (v === true ? setKeepPlan(true) : setAskDropPlan(true))} className="mt-0.5" />
               <span>
                 <span className="font-semibold">Follow my own plan</span>
                 <span className="block text-muted-foreground">
@@ -451,6 +455,28 @@ function SetLineupDialog({
           </Button>
         </DialogFooter>
       </DialogContent>
+      {/* Unticking throws the coach's plan away at the next save: ask first. */}
+      <AlertDialog open={askDropPlan} onOpenChange={(o) => !o && setAskDropPlan(false)}>
+        <AlertDialogContent>
+          <AlertDialogHeader>
+            <AlertDialogTitle>Stop following your own plan?</AlertDialogTitle>
+            <AlertDialogDescription>
+              When you save, the app's rotation replaces your shift-by-shift plan for this game. Your plan can't be brought back.
+            </AlertDialogDescription>
+          </AlertDialogHeader>
+          <AlertDialogFooter>
+            <AlertDialogCancel>Keep my plan</AlertDialogCancel>
+            <AlertDialogAction
+              onClick={() => {
+                setKeepPlan(false);
+                setAskDropPlan(false);
+              }}
+            >
+              Stop following it
+            </AlertDialogAction>
+          </AlertDialogFooter>
+        </AlertDialogContent>
+      </AlertDialog>
     </Dialog>
   );
 }
@@ -1187,6 +1213,7 @@ export default function BasketballGame() {
           initial={lineup ?? null}
           onSave={(l) => saveLineup.mutate(l)}
           saving={saveLineup.isPending}
+          finished={game.status === "completed"}
         />
       )}
 
