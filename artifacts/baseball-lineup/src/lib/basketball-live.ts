@@ -1317,6 +1317,14 @@ export function moveOnCourt(s: LiveState, now: number, current: { spot: CourtSpo
 
 /** The on-court players at the 1–5 spots, keeping spots from `previous` where they can. */
 export function courtSpots(s: LiveState, previous: Map<string, CourtSpot> | null = null): { spot: CourtSpot | null; id: string }[] {
+  // Following a plan: a sub time that changes nobody (the plan keeps the same five on) is made quietly, and may
+  // still be waiting for the next action. The plan's spots for that shift show from the moment its time comes,
+  // so two players the plan trades between spots do trade on the floor.
+  return spotsAsIs(s.script && s.phase === "live" ? caughtUp(s) : s, previous);
+}
+
+/** courtSpots for the state exactly as it stands. Everything in this file uses this one (caughtUp reads spots itself). */
+function spotsAsIs(s: LiveState, previous: Map<string, CourtSpot> | null = null): { spot: CourtSpot | null; id: string }[] {
   // The coach's plan says who plays where.
   if (s.script) return (s.queues[0] ?? []).slice(0, 5).map((id, k) => ({ spot: (k + 1) as CourtSpot, id }));
   const on = onCourt(s);
@@ -1369,7 +1377,7 @@ function planStart(s: LiveState): { first: number; currentLeftSec: number } {
 
 /** The current five in spot order (spot 1 first). */
 function fiveBySpot(s: LiveState): string[] {
-  return courtSpots(s)
+  return spotsAsIs(s)
     .slice()
     .sort((a, b) => (a.spot ?? 9) - (b.spot ?? 9))
     .map((x) => x.id);

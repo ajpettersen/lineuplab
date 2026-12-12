@@ -143,6 +143,53 @@ const spotsOf = (input: RotationInput) =>
   assert.equal(handEditProblem(none), "This game has no planned shifts.");
 }
 
+// 5b. Two players trading SPOTS in a shift whose five is the same as the shift before: the floor takes the plan's spots.
+//     (Before, that sub "changed nobody", so the floor kept the earlier spots and the trade was never seen.)
+{
+  const floorAt = (input: RotationInput, shift: number, press: boolean): string[] => {
+    let live = startClock(startState(input), 0);
+    for (let t = 0, guard = 0; guard < 4000; guard++, t += 1000) {
+      live = settle(live, t);
+      if (live.phase === "final") break;
+      if (live.phase === "halftime" || live.runningSince === null) live = startClock(live, t);
+      for (let i = 0; press && i < 6 && subDue(live); i++) {
+        const next = makeSub(live, t);
+        if (next === live) break;
+        live = next;
+      }
+      if (currentShift(live) >= shift && live.phase === "live" && (!press || !subDue(live))) break;
+    }
+    assert.equal(currentShift(live), shift);
+    return courtSpots(live).map((c) => c.id);
+  };
+  // Auditor 3's shape (seed 30040): 10-minute halves, 4-minute shifts, two at a time, six here.
+  const six = players.slice(0, 6);
+  const game: RotationInput = { players: six, settings: { ...settings, halfMinutes: 10, shiftMinutes: 4, subSize: 2, flexShifts: 0 }, order: six.map((p) => p.id) };
+  // Five here: every shift is the same five (the Auditor's other case, "shift 4 floor …, trade two of them in shift 5").
+  const fiveHere: RotationInput = { ...game, players: players.slice(0, 5), order: players.slice(0, 5).map((p) => p.id) };
+  let tried = 0;
+  for (const input of [game, fiveHere, { ...base, absentIds: ["7", "8", "9", "10"] }, { ...base, absentIds: ["6", "7", "8", "9", "10"] }]) {
+    const plan = plannedShifts(input);
+    for (let k = 1; k < plan.length; k++) {
+      // Trade spots 1 and 4 in shift k.
+      const traded = tradeInShift({ input, shift: k, a: plan[k][0], b: plan[k][3] })!;
+      const want = [plan[k][3], plan[k][1], plan[k][2], plan[k][0], plan[k][4]];
+      assert.deepEqual(traded.customShifts[k], want);
+      const own = withOwnPlan(input, traded.customShifts);
+      const sameFiveBefore = [...plan[k - 1]].sort().join() === [...plan[k]].sort().join();
+      if (!sameFiveBefore && input !== fiveHere) continue;
+      tried++;
+      assert.deepEqual(floorAt(own, k, true), want, `shift ${k + 1}: the two trade spots on the floor`);
+      // Also the moment the shift's time comes, before anyone presses anything.
+      assert.deepEqual(floorAt(own, k, false).slice().sort(), [...want].sort());
+      if (sameFiveBefore) assert.deepEqual(floorAt(own, k, false), want, `shift ${k + 1}: shown as soon as its time comes`);
+      // The next shift goes on from the plan as written, too.
+      if (k + 1 < plan.length) assert.deepEqual(floorAt(own, k + 1, true), traded.customShifts[k + 1]);
+    }
+  }
+  assert.ok(tried >= 12, `${tried} same-five spot trades played`);
+}
+
 // 6. Many made-up games: the round trip is exact, a trade changes one shift, a saved plan is never read back as
 //    something else, and played on the court display each shift's five is the plan's.
 {
@@ -213,7 +260,7 @@ const spotsOf = (input: RotationInput) =>
         const k = numbers.indexOf(currentShift(live));
         if (k >= 0 && !subDue(live) && live.phase === "live") {
           played++;
-          assert.deepEqual(courtSpots(live).map((c) => c.id).sort(), [...current[k]].sort(), `shift ${numbers[k]}: the plan's five are on the floor`);
+          assert.deepEqual(courtSpots(live).map((c) => c.id), current[k], `shift ${numbers[k]}: the plan's five are on the floor, each at the plan's spot`);
         }
       }
     }
