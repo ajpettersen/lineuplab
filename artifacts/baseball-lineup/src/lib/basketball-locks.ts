@@ -28,7 +28,7 @@ import { pairingProblems } from "./basketball-pairing.ts";
 import { homeSpotOf } from "./basketball-placement.ts";
 import { rebalance, type RebalanceResult, type RebalanceRules } from "./basketball-rebalance.ts";
 import {
-  buildRotation, groupsFor, minutesBefore, shiftSlots, spotsByShift, startingQueues, withLayoutRoles,
+  buildRotation, groupsFor, minutesBefore, periodsOf, shiftSlots, spotsByShift, startingQueues, withLayoutRoles,
   type BasketballSettings, type CourtSpot, type RotationInput,
 } from "./basketball-rotation.ts";
 import { minuteTargets } from "./basketball-targets.ts";
@@ -71,12 +71,28 @@ export function setPeriodLock(settings: BasketballSettings, lockedShifts: readon
  * first), whether it's generated from the starting order or the coach's own.
  */
 export function plannedShifts(input: RotationInput): string[][] {
-  const result = buildRotation(input);
-  const spots = spotsByShift(result, withLayoutRoles(input.players, input.settings));
-  return lockableShifts(input.settings).map((shift) => {
-    const at = spots.get(shift);
-    return at ? ([1, 2, 3, 4, 5] as CourtSpot[]).flatMap((spot) => (at.has(spot) ? [at.get(spot)!] : [])) : [];
-  });
+  // Building the rotation is the slow part, and one tap asks for the same plan several times
+  // (rows, minutes, notes): the last few are remembered. Callers get their own copy.
+  const key = JSON.stringify(input);
+  let plan = builtPlans.get(key);
+  if (!plan) {
+    const result = buildRotation(input);
+    const spots = spotsByShift(result, withLayoutRoles(input.players, input.settings));
+    plan = lockableShifts(input.settings).map((shift) => {
+      const at = spots.get(shift);
+      return at ? ([1, 2, 3, 4, 5] as CourtSpot[]).flatMap((spot) => (at.has(spot) ? [at.get(spot)!] : [])) : [];
+    });
+    if (builtPlans.size >= 24) builtPlans.delete(builtPlans.keys().next().value!);
+    builtPlans.set(key, plan);
+  }
+  return plan.map((five) => [...five]);
+}
+const builtPlans = new Map<string, string[][]>();
+
+/** A player's name for a message: anyone on the roster, here or not. A message never shows an id. */
+function namer(input: RotationInput, nameOf?: (id: string) => string): (id: string) => string {
+  const names = new Map(input.players.map((p) => [p.id, p.name]));
+  return (id) => (nameOf?.(id) ?? names.get(id))?.trim() || "A player";
 }
 
 export interface PlanRebalance extends RebalanceResult {
@@ -108,7 +124,6 @@ export function rebalancePlan(args: {
   const ids = present.map((p) => p.id);
   const targets = args.targets ?? minuteTargets(ids, lengths.reduce((a, b) => a + b, 0));
   const gameHomes = input.homes ?? input.starterSpots ?? null;
-  const name = new Map(present.map((p) => [p.id, p.name]));
   const result = rebalance(
     {
       players: present.map((p) => ({
@@ -128,7 +143,7 @@ export function rebalancePlan(args: {
       // A locked shift as it was saved, so a player who can't play now leaves a place to fill (the plan as built drops them).
       locked: lengths.slice(1).map((_, j) => (lockedShifts.includes(j + 1) ? (input.customShifts?.[j + 1]?.length ? input.customShifts[j + 1] : plan[j + 1]) : null)),
     },
-    args.nameOf ?? ((id) => name.get(id) ?? id),
+    namer(input, args.nameOf),
   );
   // Warnings count from the first shift chosen here; say them by the plan's own numbering.
   const warnings = result.warnings.map((w) => w.replace(/^Shift (\d+)/, (_, n) => `Shift ${Number(n) + 1}`));
@@ -209,6 +224,8 @@ export function lockPeriod(args: { input: RotationInput; period: number; locked:
 
 function lockShifts(input: RotationInput, shifts: number[], locked: boolean): PlanPatch {
   const plan = planOf(input);
+  // Nobody here: there is no plan to pin a lock to.
+  if (plan.customShifts.every((five) => five.length === 0)) return { customShifts: null, lockedShifts: [], handMoves: [], planSource: null };
   const lockedShifts = cleanLocks(input.settings, locked ? [...plan.lockedShifts, ...shifts] : plan.lockedShifts.filter((i) => !shifts.includes(i)));
   // An unlocked shift keeps its five, and so its "your move" marks, until Rebalance actually changes it.
   return unpinned(input, { ...plan, lockedShifts });
@@ -275,7 +292,8 @@ export interface LineupRebalance extends PlanPatch {
   warnings: string[];
   projectedSec: Map<string, number>;
   /** For the one-line result: of the shifts Rebalance could change, how many now have a different five, and the lowest and highest planned time. */
-  summary: { unlockedShifts: number; changedShifts: number; minSec: number; maxSec: number };
+  /** `movedShifts`: shifts with the same five at other spots; they aren't in `changedShifts` (nobody's minutes move). */
+  summary: { unlockedShifts: number; changedShifts: number; movedShifts: number; minSec: number; maxSec: number };
 }
 
 const sameFive = (a: string[] | undefined, b: string[] | undefined) => [...(a ?? [])].sort().join() === [...(b ?? [])].sort().join();
@@ -305,6 +323,7 @@ export function rebalanceLineup(args: {
     summary: {
       unlockedShifts: result.shifts.filter((_, k) => !held.has(k)).length,
       changedShifts: result.shifts.filter((five, k) => !sameFive(five, before.customShifts[k])).length,
+      movedShifts: result.shifts.filter((five, k) => sameFive(five, before.customShifts[k]) && JSON.stringify(five) !== JSON.stringify(before.customShifts[k] ?? [])).length,
       minSec: times.length ? Math.min(...times) : 0,
       maxSec: times.length ? Math.max(...times) : 0,
     },
@@ -431,7 +450,7 @@ export interface ShiftNote {
  */
 export function shiftNotes(input: RotationInput, rules: RebalanceRules, nameOf?: (id: string) => string): ShiftNote[] {
   const { present } = startingQueues(input);
-  const label = nameOf ?? ((id: string) => present.find((p) => p.id === id)?.name ?? id);
+  const label = namer(input, nameOf);
   const here = new Set(present.map((p) => p.id));
   const rows = planRows(input).filter((r) => !r.flex && r.five.length > 0);
   const notes: ShiftNote[] = [];
@@ -508,7 +527,13 @@ export interface LockChanges {
   /** Places filled because the player can't play: in a locked shift, or the starting five (shift 0). */
   filled: { shift: number; outId: string; inId: string }[];
   /** Locked shifts that can't be kept, and why. */
-  dropped: { shift: number; reason: "no-such-shift" | "shift-length" }[];
+  dropped: { shift: number; reason: "no-such-shift" | "shift-length" | "periods" }[];
+  /**
+   * The coach's own plan only: players written into it who can't play now. The
+   * app never rewrites the coach's own plan, so nothing is filled: the coach
+   * changes those shifts or presses Rebalance. Empty for the app's plan.
+   */
+  needsCoach: { shift: number; outId: string }[];
   /** Shifts changed by hand that would be lost with them. */
   handMovesLost: number;
   /** The starting five are all still here. */
@@ -518,6 +543,13 @@ export interface LockChanges {
 }
 
 const timing = (settings: BasketballSettings) => shiftSlots(settings).filter((x) => !x.flex).map((x) => `${x.period}:${x.startMin}:${x.minutes}`);
+
+/** "Shift 3", "Shifts 3 and 5", "Shifts 2, 3 and 5" (counted from 1, as the plan's rows are). */
+function shiftList(shifts: number[]): string {
+  const n = [...new Set(shifts)].sort((a, b) => a - b).map((i) => String(i + 1));
+  if (n.length === 1) return `Shift ${n[0]}`;
+  return `Shifts ${n.slice(0, -1).join(", ")} and ${n[n.length - 1]}`;
+}
 
 /** The starting five for `after`: the plan's, with anyone who can't play replaced from the rotation the app would generate. */
 function startersFor(before: string[], after: RotationInput): { five: string[]; filled: { shift: number; outId: string; inId: string }[] } {
@@ -541,13 +573,17 @@ function changed(args: { before: RotationInput; after: RotationInput; rules: Reb
   const was = planOf(args.before);
   const [t0, t1] = [timing(args.before.settings), timing(args.after.settings)];
   const shorter = t0.length <= t1.length ? t0 : t1;
-  const samePrefix = shorter.every((x, k) => x === t0[k] && x === t1[k]);
+  // Halves to quarters (or back) is a different game shape even where the early shift times line up.
+  const periodsChanged = periodsOf(args.before.settings) !== periodsOf(args.after.settings);
+  const samePrefix = !periodsChanged && shorter.every((x, k) => x === t0[k] && x === t1[k]);
+  const own = hasPlan(args.before) && was.planSource === "own";
   const yours = (shifts: number[]) => new Set(was.handMoves.filter((m) => shifts.includes(m.shift)).map((m) => m.shift)).size;
   if (!samePrefix) {
     const changes: LockChanges = {
       kept: [],
       filled: [],
-      dropped: was.lockedShifts.map((shift) => ({ shift, reason: "shift-length" as const })),
+      dropped: was.lockedShifts.map((shift) => ({ shift, reason: periodsChanged ? ("periods" as const) : ("shift-length" as const) })),
+      needsCoach: [],
       handMovesLost: yours(was.handMoves.map((m) => m.shift)),
       startingFiveKept: (was.customShifts[0] ?? []).every((id) => startingQueues(args.after).present.some((p) => p.id === id)),
       timingChanged: true,
@@ -555,6 +591,22 @@ function changed(args: { before: RotationInput; after: RotationInput; rules: Reb
     return { was, changes, result: null };
   }
   const gone = was.lockedShifts.filter((i) => i >= t1.length);
+  if (own) {
+    // The coach's own plan is never rewritten by the app: say who can't play, fill nothing.
+    const here = new Set(startingQueues(args.after).present.map((p) => p.id));
+    const written = (args.before.customShifts ?? []).slice(0, t1.length);
+    const needsCoach = written.flatMap((five, shift) => five.filter((id) => !here.has(id)).map((outId) => ({ shift, outId })));
+    const changes: LockChanges = {
+      kept: was.lockedShifts.filter((i) => i < t1.length),
+      filled: [],
+      dropped: gone.map((shift) => ({ shift, reason: "no-such-shift" as const })),
+      needsCoach,
+      handMovesLost: yours(gone),
+      startingFiveKept: !needsCoach.some((x) => x.shift === 0),
+      timingChanged: false,
+    };
+    return { was, changes, result: null };
+  }
   const start = startersFor(was.customShifts[0] ?? [], args.after);
   const customShifts = [start.five, ...was.customShifts.slice(1, t1.length)];
   const kept = was.lockedShifts.filter((i) => i < t1.length);
@@ -567,13 +619,15 @@ function changed(args: { before: RotationInput; after: RotationInput; rules: Reb
   for (const shift of kept.filter((i) => i > 0)) {
     (was.customShifts[shift] ?? []).forEach((outId, k) => {
       const inId = result.customShifts[shift]?.[k];
-      if (inId && inId !== outId && !result.customShifts[shift].includes(outId)) filled.push({ shift, outId, inId });
+      // A stand-in is someone who wasn't in that shift before (short-handed, the place may simply stay open).
+      if (inId && inId !== outId && !result.customShifts[shift].includes(outId) && !(was.customShifts[shift] ?? []).includes(inId)) filled.push({ shift, outId, inId });
     });
   }
   const changes: LockChanges = {
     kept,
     filled,
     dropped: gone.map((shift) => ({ shift, reason: "no-such-shift" as const })),
+    needsCoach: [],
     handMovesLost: yours(gone),
     startingFiveKept: start.filled.length === 0,
     timingChanged: false,
@@ -592,15 +646,18 @@ export function lockChanges(args: { before: RotationInput; after: RotationInput;
 }
 
 /**
- * The plan to save once the coach goes ahead with that change.
- *   - The shifts no longer cover the same minutes: the locks and hand moves
- *     are cleared; the app's plan goes back to the generated rotation, the
- *     coach's own plan is left for the coach to rewrite.
+ * The plan to save once the coach goes ahead with that change. `warnings`
+ * say everything `changes` holds, in words, so the two always agree.
+ *   - The shifts no longer cover the same minutes (shift length, game length
+ *     or periods): the locks and hand moves are cleared, and it says so; the
+ *     app's plan goes back to the generated rotation, the coach's own plan is
+ *     left for the coach to rewrite.
  *   - Otherwise, the app's plan: locked shifts are kept (a missing player's
- *     place filled, and said in `warnings`) and the rest chosen again around
- *     them; with nothing locked or changed by hand left, it goes back to the
- *     generated rotation.
- *   - Otherwise, the coach's own plan: left as written, marks kept.
+ *     place filled, the starting five included, each said by name) and the
+ *     rest chosen again around them; with nothing locked or changed by hand
+ *     left, it goes back to the generated rotation.
+ *   - Otherwise, the coach's own plan: left as written, marks kept. Nothing
+ *     is filled; players written in who can't play are named.
  */
 export function applyLockChanges(args: { before: RotationInput; after: RotationInput; rules: RebalanceRules; nameOf?: (id: string) => string }): PlanPatch & {
   changes: LockChanges;
@@ -610,19 +667,37 @@ export function applyLockChanges(args: { before: RotationInput; after: RotationI
   const none: PlanPatch = { customShifts: null, lockedShifts: [], handMoves: [], planSource: null };
   const own = hasPlan(args.before) && was.planSource === "own";
   if (!hasPlan(args.before)) return { ...none, changes, warnings: [] };
-  if (!result) return { ...(own ? { ...none, customShifts: args.before.customShifts ?? null, planSource: "own" as const } : none), changes, warnings: [] };
+  const name = namer(args.before, args.nameOf);
+  const said: string[] = [];
+  if (changes.timingChanged) {
+    const why = changes.dropped.some((d) => d.reason === "periods") ? "The number of periods changed" : "The shift times changed";
+    const locks = changes.dropped.length;
+    const lost = changes.handMovesLost;
+    if (locks || lost) {
+      const parts = [locks ? `${locks} locked ${locks === 1 ? "shift was" : "shifts were"} unlocked` : "", lost ? `${lost} ${lost === 1 ? "shift" : "shifts"} you changed by hand ${lost === 1 ? "is" : "are"} no longer marked` : ""].filter(Boolean);
+      said.push(`${why}, so ${parts.join(" and ")}.`);
+    }
+    return { ...(own ? { ...none, customShifts: args.before.customShifts ?? null, planSource: "own" as const } : none), changes, warnings: said };
+  }
+  if (changes.dropped.length) said.push(`${shiftList(changes.dropped.map((d) => d.shift))} ${changes.dropped.length === 1 ? "is" : "are"} no longer in the game, so ${changes.dropped.length === 1 ? "its lock is" : "their locks are"} gone.`);
   if (own) {
     const customShifts = args.before.customShifts ?? null;
+    const byPlayer = new Map<string, number[]>();
+    for (const x of changes.needsCoach) byPlayer.set(x.outId, [...(byPlayer.get(x.outId) ?? []), x.shift]);
+    for (const [id, shifts] of byPlayer) said.push(`${name(id)} can't play but is still in ${shiftList(shifts).toLowerCase()} of your own plan. Your plan isn't changed for you: change those shifts or press Rebalance.`);
     return {
       customShifts,
       lockedShifts: changes.kept,
-      handMoves: cleanHandMoves(customShifts ?? [], was.handMoves.filter((m) => m.shift < result.customShifts.length)),
+      handMoves: cleanHandMoves(customShifts ?? [], was.handMoves.filter((m) => m.shift < (customShifts?.length ?? 0) && !changes.dropped.some((d) => d.shift === m.shift))),
       planSource: "own",
       changes,
-      warnings: [],
+      warnings: said,
     };
   }
-  if (result.lockedShifts.length === 0 && result.handMoves.length === 0) return { ...none, changes, warnings: [] };
-  const { summary: _s, projectedSec: _p, warnings, ...patch } = result;
-  return { ...patch, changes, warnings };
+  // result is set here: the app's plan with the same shift times.
+  const rebuilt = result!;
+  for (const f of changes.filled.filter((x) => x.shift === 0)) said.push(`Starting five: ${name(f.outId)} can't play, so ${name(f.inId)} starts in that place.`);
+  if (rebuilt.lockedShifts.length === 0 && rebuilt.handMoves.length === 0) return { ...none, changes, warnings: said };
+  const { summary: _s, projectedSec: _p, warnings, ...patch } = rebuilt;
+  return { ...patch, changes, warnings: [...said, ...warnings] };
 }

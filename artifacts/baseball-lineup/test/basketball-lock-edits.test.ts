@@ -131,7 +131,7 @@ const spotsOf = (input: RotationInput) =>
   assert.deepEqual(done.handMoves, edited.handMoves);
   assert.equal(done.planSource, "app");
   const times = [...done.projectedSec.values()];
-  assert.deepEqual(done.summary, { unlockedShifts: 13, changedShifts: done.customShifts.filter((x, k) => [...x].sort().join() !== [...edited.customShifts![k]].sort().join()).length, minSec: Math.min(...times), maxSec: Math.max(...times) });
+  assert.deepEqual(done.summary, { unlockedShifts: 13, changedShifts: done.customShifts.filter((x, k) => [...x].sort().join() !== [...edited.customShifts![k]].sort().join()).length, movedShifts: done.summary.movedShifts, minSec: Math.min(...times), maxSec: Math.max(...times) });
   assert.ok(done.summary.maxSec - done.summary.minSec <= 300, "minutes within two shifts of each other");
   assert.deepEqual(planMinutes(withPlan(base, done)).map((m) => m.sec), players.map((p) => done.projectedSec.get(p.id)), "planMinutes agrees with Rebalance");
 }
@@ -245,7 +245,7 @@ const spotsOf = (input: RotationInput) =>
   // Subs at a time: every lock is kept, nothing filled, and asking changes nothing.
   const subs = { ...input, settings: { ...settings, subSize: 3 } };
   const frozen = JSON.stringify(input);
-  assert.deepEqual(lockChanges({ before: input, after: subs, rules }), { kept: saved.lockedShifts, filled: [], dropped: [], handMovesLost: 0, startingFiveKept: true, timingChanged: false });
+  assert.deepEqual(lockChanges({ before: input, after: subs, rules }), { kept: saved.lockedShifts, filled: [], dropped: [], needsCoach: [], handMovesLost: 0, startingFiveKept: true, timingChanged: false });
   assert.equal(JSON.stringify(input), frozen);
   const kept = applyLockChanges({ before: input, after: subs, rules });
   for (const k of saved.lockedShifts) assert.deepEqual(kept.customShifts![k], saved.customShifts[k]);
@@ -281,7 +281,7 @@ const spotsOf = (input: RotationInput) =>
 
   // More flex shifts: the plan is shorter, and a lock past its end can't be kept.
   const flex = { ...input, settings: { ...settings, flexShifts: 6 } };
-  assert.deepEqual(lockChanges({ before: input, after: flex, rules }), { kept: [0, 1, 2, 3, 4, 5, 6, 7], filled: [], dropped: [{ shift: 10, reason: "no-such-shift" }], handMovesLost: 1, startingFiveKept: true, timingChanged: false });
+  assert.deepEqual(lockChanges({ before: input, after: flex, rules }), { kept: [0, 1, 2, 3, 4, 5, 6, 7], filled: [], dropped: [{ shift: 10, reason: "no-such-shift" }], needsCoach: [], handMovesLost: 1, startingFiveKept: true, timingChanged: false });
   const shorter = applyLockChanges({ before: input, after: flex, rules });
   assert.equal(shorter.customShifts!.length, 10);
   assert.deepEqual(shorter.lockedShifts, [0, 1, 2, 3, 4, 5, 6, 7]);
@@ -293,11 +293,12 @@ const spotsOf = (input: RotationInput) =>
     kept: [],
     filled: [],
     dropped: saved.lockedShifts.map((shift) => ({ shift, reason: "shift-length" })),
+    needsCoach: [],
     handMovesLost: 1,
     startingFiveKept: true,
     timingChanged: true,
   });
-  assert.deepEqual({ ...applyLockChanges({ before: input, after: length, rules }), changes: null }, { customShifts: null, lockedShifts: [], handMoves: [], planSource: null, changes: null, warnings: [] });
+  assert.deepEqual({ ...applyLockChanges({ before: input, after: length, rules }), changes: null }, { customShifts: null, lockedShifts: [], handMoves: [], planSource: null, changes: null, warnings: ["The shift times changed, so 9 locked shifts were unlocked and 1 shift you changed by hand is no longer marked."] });
   // Game length and periods count the same way.
   assert.equal(lockChanges({ before: input, after: { ...input, settings: { ...settings, halfMinutes: 16 } }, rules }).timingChanged, true);
   assert.equal(lockChanges({ before: input, after: { ...input, settings: { ...settings, periods: 4, halfMinutes: 10 } }, rules }).timingChanged, true);

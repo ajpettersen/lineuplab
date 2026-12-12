@@ -121,6 +121,12 @@ export interface BasketballPlanMarks {
   hand: { shift: number; playerId: number }[];
   /** "own": the coach wrote the plan. "app": the app's plan, saved because a shift was locked or changed by hand. */
   source: "own" | "app";
+  /**
+   * Which plan these marks were made on (a hash of custom_shifts as saved
+   * with them). Read back only against that plan: anything that saves another
+   * plan without touching this column leaves them stale, and they count as none.
+   */
+  plan: string;
 }
 
 export const basketballGameLineupsTable = pgTable("basketball_game_lineups", {

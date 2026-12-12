@@ -1,6 +1,6 @@
 import type { BasketballPlayer, BasketballRole, BasketballSettings, CourtSpot, HomePosition, RotationInput } from "@/lib/basketball-rotation";
 import type { TimeoutRule } from "@/lib/basketball-live";
-import { fivesOrder, homeSpots, savedFives, savedStarterSpots, type Fives } from "@/lib/basketball-fives";
+import { fivesOrder, homeSpots, readSavedPlan, type Fives } from "@/lib/basketball-fives";
 import { DEFAULT_FAIRNESS, type FairnessRule } from "@/lib/basketball-fairness";
 import { DEFAULT_REBALANCE_RULES, type RebalanceRules } from "@/lib/basketball-rebalance";
 
@@ -190,16 +190,21 @@ export async function saveGameLineup(gameId: number, lineup: GameLineup): Promis
   }
 }
 
+/** The game's saved plan, read by the one rule (readSavedPlan): two fives, starter spots, or a shift-by-shift plan. */
+function savedPlan(setup: BasketballSetup, lineup: GameLineup | null | undefined) {
+  const here = setup.players.filter((p) => !lineup?.absentIds.includes(p.id)).map((p) => String(p.id));
+  return readSavedPlan(lineup ? { ...lineup, customShifts: lineup.customShifts?.map((shift) => shift.map(String)) ?? null } : null, (lineup?.order ?? []).map(String), here);
+}
+
 /** The coach's two fives for this game, or null when it's generated or follows a full plan. */
 export function gameFives(setup: BasketballSetup, lineup: GameLineup | null | undefined): Fives | null {
-  if (!lineup?.customShifts) return null;
-  const here = setup.players.filter((p) => !lineup.absentIds.includes(p.id)).map((p) => String(p.id));
-  return savedFives(lineup.customShifts.map((shift) => shift.map(String)), lineup.subSize, lineup.order.map(String), here);
+  return savedPlan(setup, lineup).fives;
 }
 
 /** The spots the coach gave this game's starters (1–4 subs at a time), or null. */
 export function gameStarterSpots(lineup: GameLineup | null | undefined): Record<string, CourtSpot> | null {
-  return lineup?.customShifts ? savedStarterSpots(lineup.customShifts.map((shift) => shift.map(String)), lineup.subSize) : null;
+  // A one-shift plan with a lock or hand move on it is a plan, not starter spots.
+  return readSavedPlan(lineup ? { ...lineup, customShifts: lineup.customShifts?.map((shift) => shift.map(String)) ?? null } : null, [], []).starterSpots;
 }
 
 /** True when the saved plan is the app's, kept because a shift was locked or changed by hand (not "Follow my own plan"). */

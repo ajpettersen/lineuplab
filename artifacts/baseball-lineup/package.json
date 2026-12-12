@@ -29,6 +29,7 @@
     "test:basketball-no-home-same": "node test/basketball-no-home-same.test.ts",
     "test:basketball-locks": "node test/basketball-locks.test.ts",
     "test:basketball-lock-edits": "node test/basketball-lock-edits.test.ts",
+    "test:basketball-lock-faults": "node test/basketball-lock-faults.test.ts",
     "test:basketball-coach-spots": "node test/basketball-coach-spots.test.ts",
     "test:basketball-periods": "node test/basketball-periods.test.ts",
     "test:query-wipe": "node ./test/query-wipe.test.ts",
