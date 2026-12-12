@@ -94,13 +94,15 @@ export function QueueList({ title, players, onReorder, spots, onSpot, disabled =
         <DndContext
           sensors={sensors}
           collisionDetection={pointerWithin}
-          onDragStart={(e) => {
-            setDragging(String(e.active.id));
-            setPicked(null);
-          }}
+          onDragStart={(e) => setDragging(String(e.active.id))}
           onDragCancel={() => setDragging(null)}
-          onDragEnd={({ active, over }) => {
+          onDragEnd={({ active, over, delta }) => {
             setDragging(null);
+            // A finger that rests on a tile a moment longer than a quick tap starts a
+            // drag, and the browser's click never comes. Lifted without moving, it
+            // was a tap.
+            if (Math.hypot(delta.x, delta.y) < 8) return tap(String(active.id));
+            setPicked(null);
             if (!over || over.id === active.id) return;
             const from = players.findIndex((p) => p.id === String(active.id));
             const to = players.findIndex((p) => p.id === String(over.id));
