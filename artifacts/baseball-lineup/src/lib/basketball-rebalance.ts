@@ -18,7 +18,7 @@
 
 import type { BasketballRole, CourtSpot, PositionGroup } from "./basketball-rotation.ts";
 import { pairingProblem } from "./basketball-pairing.ts";
-import { outOfRangeNote, placeFive, ruleCost, type OutOfRange, type PlacementPlayer } from "./basketball-placement.ts";
+import { outOfRangeNote, placeFive, ruleCost, ruleCostNumber, type OutOfRange, type PlacementPlayer } from "./basketball-placement.ts";
 
 export { pairingProblem } from "./basketball-pairing.ts";
 
@@ -88,8 +88,8 @@ export function chooseFive(
   rules: Pick<RebalanceRules, "neverTogether" | "atLeastOne">,
   /**
    * The home-spot rule: how far these players are from all being within a step
-   * of home (0 = they fit; fewer players out of range, then fewer steps, is
-   * lower). Left out = no home spots.
+   * of home (0 = they fit; lower is better, see ruleCostNumber). Left out = no
+   * home spots.
    */
   ruleCostOf?: (ids: string[]) => number,
   /** With home spots: players whose group can't give them the minimum inside its own count. They go on ahead of the group counts. */
@@ -132,7 +132,7 @@ export function chooseFive(
       add(id);
     }
   }
-  // Home spots can't all be kept: whoever leaves the fewest out of range, by the least; ties by need.
+  // Home spots can't all be kept: whoever costs the rule least (nobody further out than they must be, then the fewest out); ties by need.
   while (ruleCostOf && five.length < ON_COURT) {
     const open = ranked.filter((id) => !five.includes(id) && !conflicts(id));
     if (open.length === 0) break;
@@ -206,10 +206,7 @@ export function rebalance(input: RebalanceInput, nameOf: (id: string) => string 
   // Without a single home spot nothing below changes from before there were any.
   const homeSpots = ids.some((id) => homeOf(id) !== null);
   const fitsRule = homeSpots
-    ? (five: string[]) => {
-        const cost = ruleCost({ players: placementPlayers(five, input.groups, groupOf, homeOf) });
-        return cost.players * 100 + cost.steps;
-      }
+    ? (five: string[]) => ruleCostNumber(ruleCost({ players: placementPlayers(five, input.groups, groupOf, homeOf) }))
     : undefined;
   const projected = new Map(input.players.map((p) => [p.id, p.playedSec + (p.on ? input.currentLeftSec : 0)]));
   // Stretch lengths at the start of the first planned shift.

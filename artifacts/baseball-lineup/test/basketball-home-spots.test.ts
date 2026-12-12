@@ -7,7 +7,7 @@ import {
   type BasketballPlayer, type CourtSpot, type HomePosition,
 } from "../src/lib/basketball-rotation.ts";
 import { DEFAULT_REBALANCE_RULES, chooseFive, placeInSpots, rebalance, type RebalancePlayer } from "../src/lib/basketball-rebalance.ts";
-import { ruleCost } from "../src/lib/basketball-placement.ts";
+import { ruleCost, ruleCostNumber } from "../src/lib/basketball-placement.ts";
 import {
   addToCourt, applyRebalance, courtSpots, flexFive, homeIn, moveOnCourt, onCourtIds, pairsForFive, planRebalance, setFlexIds,
   settle, startClock, startState, stopClock, takeOut,
@@ -144,7 +144,7 @@ const farFromHome = (shifts: string[][], home: Record<string, CourtSpot | null>)
   const home: Record<string, CourtSpot> = { g1: 1, g2: 2, g3: 2, g4: 2, f1: 3, f2: 4, f3: 5, f4: 5 };
   const cost = (ids: string[]) => {
     const c = ruleCost({ players: ids.map((id) => ({ id, home: home[id], groupSpots: groups.find((g) => g.key === groupOf(id))!.spots })) });
-    return c.players * 100 + c.steps;
+    return ruleCostNumber(c);
   };
   // By need alone the five would be g1 g2 g3 f1 f2 (nobody for the 5); with the rule f2 (a 4) covers the 5 and it fits.
   assert.deepEqual(chooseFive(["g1", "g2", "g3", "f1", "f2", "f4", "f3"], [], groupOf, null, rules, cost), ["g1", "g2", "g3", "f1", "f2"]);

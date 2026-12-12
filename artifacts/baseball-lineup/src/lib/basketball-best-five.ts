@@ -6,7 +6,7 @@
 
 import { pairingProblems, type PairingRules } from "./basketball-pairing.ts";
 import { groupsFor, withLayoutRoles, type BasketballPlayer, type BasketballSettings, type CourtSpot } from "./basketball-rotation.ts";
-import { homeSpotOf, ruleCost } from "./basketball-placement.ts";
+import { homeSpotOf, ruleCost, ruleCostNumber } from "./basketball-placement.ts";
 
 export interface BestFive {
   ids: string[];
@@ -45,7 +45,7 @@ export function bestFive(input: {
   const homeSpots = here.some((id) => (home.get(id) ?? null) !== null);
   const outOfRange = (five: string[]) =>
     homeSpots
-      ? ruleCost({ players: five.map((id) => ({ id, home: home.get(id) ?? null, groupSpots: groups.find((g) => g.key === role.get(id))?.spots })) }).players
+      ? ruleCostNumber(ruleCost({ players: five.map((id) => ({ id, home: home.get(id) ?? null, groupSpots: groups.find((g) => g.key === role.get(id))?.spots })) }))
       : 0;
   const first = (five: string[]) => [
     -pairingProblems(five, rules, available).length,
