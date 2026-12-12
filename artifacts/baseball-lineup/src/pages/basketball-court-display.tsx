@@ -82,9 +82,9 @@ import {
 } from "@/lib/basketball-setup";
 import { shortNames } from "@/lib/short-names";
 import { pairingProblems } from "@/lib/basketball-pairing";
+import { drawnSpots, spotsById, type DrawnSpot } from "@/lib/basketball-court-drawing";
 import {
   bench,
-  courtSpots,
   groupOf,
   onCourtIds,
   currentShift,
@@ -179,6 +179,7 @@ const SPOT_XY: Record<CourtSpot, [number, number]> = {
 };
 const HEADS_UP_SEC = 30;
 const SYNC_EVERY_MS = 30_000;
+const NO_SPOTS: DrawnSpot[] = [];
 const RETRY_STATS_MS = 10_000;
 const BASE = import.meta.env.BASE_URL.replace(/\/$/, "");
 
@@ -686,21 +687,16 @@ export default function BasketballCourtDisplay({ framed = false }: { /** Already
     }
   }, [state, view, setState, sync.clockOwner, canWrite, gameId]);
 
-  // Players who stay on keep their spot on the court drawing.
+  // The five at their spots: what the game says right now, every time the page draws (lib/basketball-court-drawing).
+  // It must not wait for "who's on court" or "the coach moved someone" to change: a device opening late draws the
+  // lineup from before tip-off first, and the game that then arrives can have the same five standing elsewhere.
   const previousSpots = useRef<Map<string, CourtSpot> | null>(null);
-  const onCourtKey = view ? onCourt(view).map((g) => g.join(",")).join("|") : "";
-  const spotsKey = view ? JSON.stringify(spotsNow(view)) : "";
-  // Following a plan, the plan says who stands where, and that can change at a sub time that changes nobody
-  // (the same five, other spots): the drawing follows whatever courtSpots gives.
-  const planFloorKey = view?.script ? courtSpots(view).map((x) => x.id).join(",") : "";
-  const spots = useMemo(() => {
-    if (!view) return [];
-    const next = courtSpots(view, previousSpots.current);
-    previousSpots.current = new Map(next.filter((x) => x.spot !== null).map((x) => [x.id, x.spot as CourtSpot]));
-    return next;
-    // Only when who's on court changes, the coach moves someone, or the plan moves its five between spots.
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [onCourtKey, spotsKey, planFloorKey]);
+  const lastDrawn = useRef<DrawnSpot[] | null>(null);
+  const spots = view ? drawnSpots(view, previousSpots.current, lastDrawn.current) : NO_SPOTS;
+  if (view && spots !== lastDrawn.current) {
+    lastDrawn.current = spots;
+    previousSpots.current = spotsById(spots);
+  }
 
   // First names (plus an initial when two match): quick to read and fits a phone.
   const roster = view?.players;

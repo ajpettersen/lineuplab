@@ -2,13 +2,17 @@
 //
 // Made-up rosters with no home spot on anyone (Big ticks, every layout, every
 // subs-at-a-time, half of them lopsided so fives with too many of one group
-// come up), run through the Bench Sheet, a live game of 40 actions (subs,
-// swaps, players taken out and added, closing fives, Rebalance looked at and
-// applied) and Rebalance on its own. The results are digested and compared with digests recorded from
-// main at 870d383, before home spots existed. If one of these differs, a team
+// come up), run through the Bench Sheet, live games of 40 actions (subs,
+// swaps, players taken out and added, closing fives; and subs with Rebalance
+// looked at and applied) and Rebalance on its own. The results are digested and compared with digests recorded from
+// main, before home spots existed. If one of these differs, a team
 // that never set a home spot would see a different lineup: that's a bug here,
 // not a number to update. (To record again on purpose: RECORD=1.)
-// One part is recorded apart from main: the ORDER of the spots while a game follows a plan (see floorPinned).
+//
+// Since the court spots fix (the floor saved in the live game) the live games
+// are compared on who plays and on the floor the open device draws, not on
+// the from-scratch spots main gave a reload, the next-sub line, the Subs page
+// and the Rebalance preview: those were the fault, and now follow the floor.
 import assert from "node:assert/strict";
 import { createHash } from "node:crypto";
 import * as rot from "../src/lib/basketball-rotation.ts";
@@ -18,15 +22,16 @@ import { minuteTargets } from "../src/lib/basketball-targets.ts";
 
 const RECORDED: Record<string, string> = {
   sheets: "a13744ef8fcd3a52",
-  // Who is on the floor, the queues, next-sub pairs, closing fives, Rebalance's plans, warnings and minutes; and,
-  // with no plan, the floor's spots. Recorded on PR 97 at 5999688, where the earlier whole-game fingerprint
-  // (088e01bd2e2832b7, from main at 870d383) also passed: the same data, with plan spot order taken out.
-  games: "31f196f5e7f8dd53",
-  // The order of the spots while following a plan. Before the hand-move change: 61ca029d70991467 (5999688).
-  // After: the plan's spots show from the moment a shift's time comes. 30 of 12,211 such floors differ, in 15 of
-  // 400 games, each time the same five in another order. The behaviour is tested by name in basketball-plan-edit
-  // ("the floor takes the plan's spots").
-  gamesPlanSpots: "a457f96cc9006925",
+  // Recorded from main (7e32cca) with this file's own game(): see the note on game().
+  gamesWhoPlays: "7b7ad57fa0bede5b",
+  gamesFloor: "bc6410670c3de8df",
+  rebalanceGamesWhoPlays: "d920d5e75f3a4af2",
+  // The order of the spots while following a plan (Functionality's fingerprint, same name and meaning). In
+  // these games a plan is only followed after a Rebalance is applied. The court spots fix changes this on
+  // purpose: Rebalance starts from the floor as drawn, so applying one moves nobody (named check in
+  // basketball-floor). Who is in each five is the same (the fingerprints above, pinned to main).
+  // Before, on the hand-move branch d8411f2 with this file's game(): 5d9c91f661d00d33. After:
+  gamesPlanSpots: "9291692bb796f6e8",
   rebalance: "4acf7242a6d17e54",
 };
 
@@ -68,45 +73,116 @@ function sheet(r: ReturnType<typeof roster>) {
   return [built.halves, built.minutes, built.warnings, spots];
 }
 
-// The floor, split in two. While the game follows a plan (the coach's own, or after Rebalance), WHO is on the
-// floor goes into the fingerprint that is pinned to main, and the ORDER of their spots goes into a fingerprint
-// of its own ("…PlanSpots"). Since the hand-move change the court display shows a plan's spots for a shift from
-// the moment its time comes, where main showed them at the next lineup action, so only that second fingerprint
-// was recorded again. Without a plan the whole floor, spots included, stays in the pinned one.
+const sorted = (ids: string[]) => [...ids].sort();
+/** The line as far as who plays goes. Following a full plan the line's order is the spots, so only who is on and who is off. */
+const inLine = (s: Any) => (s.script ? [sorted((s.queues[0] ?? []).slice(0, 5)), sorted((s.queues[0] ?? []).slice(5))] : s.queues);
+/** This version saves the floor in the game (LiveState.floor); main at 870d383 didn't. */
+const SAVES_FLOOR = "floorNow" in live;
+
+/**
+ * The court page on a device left open all game, as it is on main: it keeps
+ * the last floor it drew, and when the coach says who goes in for whom they
+ * take that spot (pages/basketball-court-display.tsx: previousSpots, takeSpots).
+ */
+function openDevice(start: Any) {
+  let s = start;
+  let memory: Map<string, rot.CourtSpot> | null = null;
+  const draw = () => {
+    const next = live.courtSpots(s, memory);
+    memory = new Map(next.filter((x: Any) => x.spot !== null).map((x: Any) => [x.id, x.spot]));
+    return next;
+  };
+  const takeSpots = (pairs: { in: string; out: string }[]) => {
+    if (!memory) return;
+    for (const p of pairs) {
+      const [a, b] = [memory.get(p.in), memory.get(p.out)];
+      memory.delete(p.in);
+      memory.delete(p.out);
+      if (b) memory.set(p.in, b);
+      if (a) memory.set(p.out, a);
+    }
+  };
+  let drawn = draw();
+  return {
+    get state() { return s; },
+    get drawn() { return drawn; },
+    set(next: Any) { s = next; drawn = draw(); },
+    subMade(t: number) {
+      if (s.nextFive || live.spotsNow(s)) takeSpots(live.nextSubPairs(s));
+      this.set(live.makeSub(s, t));
+    },
+    swap(t: number, on: string, off: string) {
+      const next = live.swapPlayers(s, t, on, off);
+      // Only when it changed who's on now (with a sub waiting it changes that sub instead).
+      if (live.onCourtIds(next).includes(off) && !live.onCourtIds(next).includes(on)) takeSpots([{ in: off, out: on }]);
+      this.set(next);
+    },
+  };
+}
+
+// The floor, split as Functionality split it for the hand-move change (floorPinned), and one step further.
+// WHO is on the floor goes into the fingerprints pinned to main. While the game follows a plan (the coach's
+// own, or after Rebalance) the ORDER of their spots goes into a fingerprint of its own ("…PlanSpots"): since
+// the hand-move change the court display shows a plan's spots for a shift from the moment its time comes.
+// With no plan, the spots are no longer pinned here either since the court spots fix: the open device's floor
+// is pinned to main where main drew it right (gamesFloor), and the rest is held by basketball-spots-agree.
 const planSpots: unknown[] = [];
 const floorPinned = (s: Any, spots: { spot: unknown; id: string }[]) => {
-  if (!s.script) return spots;
-  planSpots.push(spots);
-  return spots.map((x) => x.id).sort();
+  if (s.script) planSpots.push(spots);
+  return sorted(spots.map((x) => x.id));
 };
 
-function game(r: ReturnType<typeof roster>, steps: number[]) {
-  const out: unknown[] = [];
-  let s: Any = live.startClock(live.startState(r as Any), 0);
+/**
+ * A live game of 40 coach actions. `acts` says which kinds the coach uses
+ * (the rest are planned subs). The coach picks people, not places in a list
+ * (by id), so the same people are picked whatever order the game keeps them in.
+ *
+ * Returns who plays, never where: who is on court after every action, the
+ * line, who the next sub brings on and takes off, the closing five, every
+ * sub to come and each Rebalance's fives, warnings and projected minutes.
+ * And, apart, the floor as the open device drew it after every action.
+ *
+ * Where each player stands after a reload, the pairs' spots, the Subs page's
+ * order and the Rebalance preview's order are not in here: on main those were
+ * laid out from scratch and disagreed with the floor. They are held to "the
+ * same as the game page and the floor as drawn" by basketball-spots-agree.
+ */
+function game(r: ReturnType<typeof roster>, steps: number[], acts: readonly number[]) {
+  const who: unknown[] = [];
+  const floors: unknown[] = [];
+  const p = openDevice(live.startClock(live.startState(r as Any), 0));
   let t = 0;
   for (const k of steps) {
     t += 45_000 + (k % 7) * 20_000;
-    s = live.settle(s, t);
-    const on = live.onCourtIds(s);
-    const bench = live.bench(s);
-    const act = k % 10;
-    if (act === 0 && live.subDue(s)) s = live.makeSub(s, t);
-    else if (act === 1 && bench.length) s = live.swapPlayers(s, t, on[k % on.length], bench[k % bench.length]);
-    else if (act === 2 && on.length > 3) s = live.takeOut(s, t, on[k % on.length]);
-    else if (act === 3 && live.openSpots(s) > 0 && bench.length) s = live.addToCourt(s, t, bench[k % bench.length]);
-    else if (act === 4) s = live.setFlexIds(s, [...on, ...bench].filter((_, i) => (i + k) % 3 === 0).slice(0, 5));
-    else if (act === 5 && bench.length >= 2) s = live.manualSub(s, t, [...on.slice(0, 3), ...bench.slice(0, 2)]);
+    p.set(live.settle(p.state, t));
+    const s: Any = p.state;
+    const on = sorted(live.onCourtIds(s));
+    const bench = sorted(live.bench(s));
+    const act = acts.includes(k % 10) ? k % 10 : 8;
+    if (act === 0 && live.subDue(s)) p.subMade(t);
+    else if (act === 1 && bench.length) p.swap(t, on[k % on.length], bench[k % bench.length]);
+    else if (act === 2 && on.length > 3) p.set(live.takeOut(s, t, on[k % on.length]));
+    else if (act === 3 && live.openSpots(s) > 0 && bench.length) p.set(live.addToCourt(s, t, bench[k % bench.length]));
+    else if (act === 4) p.set(live.setFlexIds(s, [...on, ...bench].filter((_, i) => (i + k) % 3 === 0).slice(0, 5)));
     else if (act === 6 || act === 9) {
-      const ids = s.players.filter((p: Any) => !s.outIds.includes(p.id)).map((p: Any) => p.id);
+      const ids = s.players.filter((x: Any) => !s.outIds.includes(x.id)).map((x: Any) => x.id);
       const plan = live.planRebalance(s, minuteTargets(ids, rot.gameLength(s.settings) * 60), reb.DEFAULT_REBALANCE_RULES);
-      out.push(plan.shifts, plan.warnings, [...plan.projectedSec]);
-      if (k % 2) s = live.applyRebalance(s, t, plan);
-    } else if (live.subDue(s)) s = live.makeSub(s, t);
-    const after = live.onCourtIds(s);
-    out.push(floorPinned(s, live.courtSpots(s)), live.nextSubPairs(s), live.flexFive(s), live.pairsForFive(s, [...live.bench(s).slice(0, 2), ...after.slice(0, 3)]), s.queues);
+      who.push(plan.shifts.map(sorted), plan.warnings, [...plan.projectedSec]);
+      if (k % 2) p.set(live.applyRebalance(s, t, plan));
+    } else if (live.subDue(s)) p.subMade(t);
+    const now: Any = p.state;
+    const next = live.nextSub(now);
+    who.push(floorPinned(now, live.courtSpots(now)), inLine(now), sorted(next.in), sorted(next.out), sorted(live.flexFive(now)), live.upcomingSubs(now).map((x) => [x.shift, sorted(x.five)]));
+    floors.push(p.drawn);
+    // With the floor saved in the game, a reload or a second device draws what the open device shows.
+    if (SAVES_FLOOR) assert.deepEqual(live.courtSpots(JSON.parse(JSON.stringify(now)), null), p.drawn, "a reload draws the floor the open device shows");
   }
-  return out;
+  return { who, floors };
 }
+/** Planned subs, bench ↔ court swaps, players taken out and added, closing fives. */
+const STEADY = [0, 1, 2, 3, 4, 8];
+/** Planned subs and Rebalance (looked at, and applied half the time). */
+const REBALANCED = [0, 6, 8, 9];
 
 /** Rebalance on its own, with fives that have too many of one group, Big or not. */
 function rebalanceCase() {
@@ -130,12 +206,18 @@ function rebalanceCase() {
   return [result.shifts, result.warnings, [...result.projectedSec]];
 }
 
-const results: Record<string, unknown[]> = { sheets: [], games: [], gamesPlanSpots: [], rebalance: [] };
+const results: Record<string, unknown[]> = { sheets: [], gamesWhoPlays: [], gamesFloor: [], rebalanceGamesWhoPlays: [], gamesPlanSpots: [], rebalance: [] };
 for (let i = 0; i < 400; i++) {
   const r = roster();
   results.sheets.push(sheet(r));
   const steps = Array.from({ length: 40 }, () => Math.floor(rnd() * 1000));
-  results.games.push(game(r, steps));
+  // Who plays, and the floor the open device draws: the same as main, action for action.
+  const steady = game(r, steps, STEADY);
+  assert.equal(planSpots.length, 0, "no plan is followed in these games");
+  results.gamesWhoPlays.push(steady.who);
+  results.gamesFloor.push(steady.floors);
+  // After a Rebalance main redrew the floor from scratch, so only who plays is compared there.
+  results.rebalanceGamesWhoPlays.push(game(r, steps, REBALANCED).who);
   results.gamesPlanSpots.push(planSpots.splice(0));
   results.rebalance.push(rebalanceCase());
 }
