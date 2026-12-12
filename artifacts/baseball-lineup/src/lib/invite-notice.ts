@@ -52,3 +52,21 @@ export function teamAddedNotice(input: {
     : `You're still on ${input.own}. To see ${input.joined}, switch teams from the team menu (tap the team name at the top of the app).`;
   return `${reach} ${accessSentence(input.access, "there")}`;
 }
+
+/**
+ * The notice for a coach who opens an invite to a team they're already
+ * on. `active`: that team is the one they have open. `canSwitch`: the
+ * page knows which team it is and can offer a button to it.
+ */
+export function alreadyOnTeamNotice(input: {
+  team: string;
+  active: boolean;
+  canSwitch: boolean;
+  access: InviteAccess | undefined;
+}): string {
+  if (input.active) return `This invite is for ${input.team}, the team you have open. ${accessSentence(input.access, "here")}`;
+  const reach = input.canSwitch
+    ? `You don't need this invite: ${input.team} is already one of your teams.`
+    : `You don't need this invite: ${input.team} is already one of your teams. To see it, switch teams from the team menu (tap the team name at the top of the app).`;
+  return `${reach} ${accessSentence(input.access, "there")}`;
+}
