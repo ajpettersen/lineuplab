@@ -30,6 +30,7 @@
     "test:basketball-no-home-same": "node test/basketball-no-home-same.test.ts",
     "test:basketball-coach-spots": "node test/basketball-coach-spots.test.ts",
     "test:basketball-floor": "node test/basketball-floor.test.ts",
+    "test:basketball-court-drawing": "node test/basketball-court-drawing.test.ts",
     "test:basketball-spots-agree": "node test/basketball-spots-agree.test.ts",
     "test:basketball-periods": "node test/basketball-periods.test.ts",
     "test:query-wipe": "node ./test/query-wipe.test.ts",
