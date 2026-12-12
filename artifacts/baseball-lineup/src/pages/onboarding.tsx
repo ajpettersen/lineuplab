@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useState } from "react";
+import { useEffect, useMemo, useRef, useState } from "react";
 import { useLocation } from "wouter";
 import { useQueryClient } from "@tanstack/react-query";
 import {
@@ -6,7 +6,12 @@ import {
   useUpdateTeamSettings,
   getGetTeamSettingsQueryKey,
   getListPlayersQueryKey,
+  useListPlayers,
+  useCreatePlayer,
+  useDeletePlayer,
 } from "@workspace/api-client-react";
+import { EMPTY_ROSTER_ENTRY, OnboardingRosterStep, type RosterEntry, type RosterStepPlayer } from "@/components/onboarding-roster-step";
+import { useConfirm } from "@/lib/confirm";
 import { alreadyOnRoster, rosterLines } from "@/lib/player-name";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
@@ -101,6 +106,70 @@ type StepId =
   | "invites"
   | "tour";
 
+/** A save that got no answer in time. The request may still land later. */
+class SaveTookTooLong extends Error {}
+/** The device says it has no connection, so nothing was sent. */
+class NoConnection extends Error {}
+/** The server answered, but not with a yes. */
+class SaveRefused extends Error {
+  constructor(readonly status: number) {
+    super(`Request failed (${status})`);
+  }
+}
+const SAVE_TIME_LIMIT_MS = 12_000;
+const offlineNow = () => typeof navigator !== "undefined" && navigator.onLine === false;
+
+/** Waits for a save, but only so long: a button is never left dead behind a request that hangs. */
+function withTimeLimit<T>(work: Promise<T>, ms = SAVE_TIME_LIMIT_MS): Promise<T> {
+  return new Promise<T>((resolve, reject) => {
+    const timer = setTimeout(() => reject(new SaveTookTooLong()), ms);
+    work.then(
+      (v) => {
+        clearTimeout(timer);
+        resolve(v);
+      },
+      (e) => {
+        clearTimeout(timer);
+        reject(e);
+      },
+    );
+  });
+}
+
+/** Waits a short while for a list to refresh, and carries on either way. */
+const refreshed = (work: Promise<unknown>) => withTimeLimit(work, 4_000).catch(() => undefined);
+
+/** A fetch that gives up (and cancels the request) after the time limit. */
+async function fetchWithTimeLimit(url: string, init?: RequestInit): Promise<Response> {
+  if (offlineNow()) throw new NoConnection();
+  const stop = new AbortController();
+  const timer = setTimeout(() => stop.abort(), SAVE_TIME_LIMIT_MS);
+  try {
+    return await fetch(url, { ...init, signal: stop.signal });
+  } catch (err) {
+    if (stop.signal.aborted) throw new SaveTookTooLong();
+    throw err;
+  } finally {
+    clearTimeout(timer);
+  }
+}
+
+/**
+ * Why a save didn't go through, in plain words. The browser's own error
+ * text ("Failed to fetch", "Request failed (500)") is never shown.
+ */
+function plainSaveProblem(err: unknown): string {
+  const status = (err as { status?: unknown } | null)?.status;
+  if (status === 401) return "You've been signed out. Sign in again, then come back to this step.";
+  if (err instanceof SaveTookTooLong) return "That took too long. Check your connection and try again.";
+  if (err instanceof NoConnection || err instanceof TypeError || offlineNow()) return "No connection. Try again when you're back online.";
+  return "Something went wrong on our side. Try again in a moment.";
+}
+
+// These saves never wait in a queue for the connection to come back: with
+// no connection they fail straight away and the page says so.
+const SEND_NOW = { mutation: { networkMode: "always" as const } };
+
 const STEPS: { id: StepId; label: string; optional?: boolean }[] = [
   { id: "welcome", label: "Welcome" },
   { id: "profile", label: "About you" },
@@ -120,7 +189,7 @@ export default function Onboarding() {
   const { data: ctx } = useTeamContext();
   const { data: settings } = useGetTeamSettings();
   const updateProfile = useUpdateCoachProfile();
-  const updateSettings = useUpdateTeamSettings();
+  const updateSettings = useUpdateTeamSettings(SEND_NOW);
   const createInvite = useCreateInvite();
 
   const [stepIdx, setStepIdx] = useState(0);
@@ -132,28 +201,29 @@ export default function Onboarding() {
   // doesn't bounce them back here on the next page load. Available
   // from every step except the final one (which has its own Finish).
   async function handleSkip() {
+    if (busyRef.current) return;
     // Names typed on the Roster step are never dropped without asking.
-    if (rosterLines(rosterText).length > 0) {
+    if (unsavedRosterCount() > 0) {
       setUnsavedSkip("setup");
       return;
     }
-    await skipSetup();
+    await oneAtATime(skipSetup);
   }
 
   async function skipSetup() {
     setSkipping(true);
     try {
-      const resp = await fetch(`${BASE}/api/team-settings/complete-onboarding`, {
+      const resp = await fetchWithTimeLimit(`${BASE}/api/team-settings/complete-onboarding`, {
         method: "POST",
         headers: { "Content-Type": "application/json" },
       });
-      if (!resp.ok) throw new Error(`Request failed (${resp.status})`);
-      await qc.invalidateQueries({ queryKey: getGetTeamSettingsQueryKey() });
+      if (!resp.ok) throw new SaveRefused(resp.status);
+      await refreshed(qc.invalidateQueries({ queryKey: getGetTeamSettingsQueryKey() }));
       setLocation("/");
     } catch (err) {
       toast({
         title: "Couldn't skip setup",
-        description: err instanceof Error ? err.message : String(err),
+        description: plainSaveProblem(err),
         variant: "destructive",
       });
       setSkipping(false);
@@ -169,8 +239,51 @@ export default function Onboarding() {
   const [primaryColor, setPrimaryColor] = useState(APP_DEFAULT_PRIMARY);
   const [secondaryColor, setSecondaryColor] = useState(APP_DEFAULT_SECONDARY);
   const [rosterText, setRosterText] = useState("");
-  const [rosterAdded, setRosterAdded] = useState<number | null>(null);
   const [importingRoster, setImportingRoster] = useState(false);
+  // One-at-a-time entry on the Roster step: the player being typed, and the
+  // players added during this setup (the only ones the step lets you remove).
+  const [rosterEntry, setRosterEntry] = useState<RosterEntry>(EMPTY_ROSTER_ENTRY);
+  const [rosterAddError, setRosterAddError] = useState<string | null>(null);
+  const [addedHere, setAddedHere] = useState<ReadonlySet<number>>(new Set());
+  const [removingId, setRemovingId] = useState<number | null>(null);
+  // Why the last paste or remove on the Roster step didn't work. Stays up until the coach does something.
+  const [rosterListError, setRosterListError] = useState<string | null>(null);
+  // What the last paste did when it needs saying (someone was already on the roster).
+  const [rosterListNote, setRosterListNote] = useState<string | null>(null);
+  const [addingPlayer, setAddingPlayer] = useState(false);
+  // An add that ran out of time: it may still have reached the server, so the
+  // next try looks for that player on the roster before sending them again.
+  const stalledAdd = useRef<{ first: string; last: string; number: number | null; before: Set<number> } | null>(null);
+  // One thing at a time on the way through setup: while a save (or a remove,
+  // or leaving) is under way, every button that saves or leaves is off. The
+  // ref stops a second press that lands before React has redrawn the buttons.
+  const busyRef = useRef(false);
+  const [busy, setBusy] = useState(false);
+  async function oneAtATime(work: () => Promise<void>): Promise<void> {
+    if (busyRef.current) return;
+    busyRef.current = true;
+    setBusy(true);
+    try {
+      await work();
+    } finally {
+      busyRef.current = false;
+      setBusy(false);
+    }
+  }
+  const { data: rosterList } = useListPlayers();
+  const createPlayer = useCreatePlayer(SEND_NOW);
+  const deletePlayer = useDeletePlayer(SEND_NOW);
+  const confirm = useConfirm();
+  const rosterPlayers: RosterStepPlayer[] = useMemo(
+    () =>
+      [...(rosterList ?? [])]
+        .sort((a, b) => a.id - b.id)
+        .map((p) => ({ id: p.id, firstName: p.firstName, lastName: p.lastName ?? "", number: p.number ?? null })),
+    [rosterList],
+  );
+  const entryTyped = (rosterEntry.first + rosterEntry.last + rosterEntry.number).trim().length > 0;
+  /** Players typed on the Roster step that aren't saved yet: the one in the boxes plus any pasted lines. */
+  const unsavedRosterCount = () => rosterLines(rosterText).length + (entryTyped ? 1 : 0);
   // Set when the coach pressed a Skip with unsaved names in the roster
   // box: "step" for "Skip for now", "setup" for "Skip setup".
   const [unsavedSkip, setUnsavedSkip] = useState<"step" | "setup" | null>(null);
@@ -231,12 +344,15 @@ export default function Onboarding() {
   // ── Step actions (run on Next) ─────────────────────────────────
   async function persistCurrentStep(): Promise<boolean> {
     try {
+      if (offlineNow()) throw new NoConnection();
       switch (step.id) {
         case "profile":
-          await updateProfile.mutateAsync({
-            displayName: displayName.trim(),
-            role: role.trim() || null,
-          });
+          await withTimeLimit(
+            updateProfile.mutateAsync({
+              displayName: displayName.trim(),
+              role: role.trim() || null,
+            }),
+          );
           return true;
         case "team": {
           // Fall back to a derived short name if the coach cleared it —
@@ -246,7 +362,7 @@ export default function Onboarding() {
             teamShortName.trim() ||
             trimmedName.split(/\s+/).slice(-1)[0]?.slice(0, 20) ||
             trimmedName.slice(0, 20);
-          await updateSettings.mutateAsync(
+          await withTimeLimit(updateSettings.mutateAsync(
             withSync(
               {
                 data: {
@@ -256,35 +372,35 @@ export default function Onboarding() {
               },
               settings?.rowVersion,
             ),
-          );
-          await qc.invalidateQueries({ queryKey: getGetTeamSettingsQueryKey() });
+          ));
+          await refreshed(qc.invalidateQueries({ queryKey: getGetTeamSettingsQueryKey() }));
           return true;
         }
         case "sport":
-          await updateSettings.mutateAsync(
+          await withTimeLimit(updateSettings.mutateAsync(
             withSync({ data: { sport } }, settings?.rowVersion),
-          );
-          await qc.invalidateQueries({ queryKey: getGetTeamSettingsQueryKey() });
+          ));
+          await refreshed(qc.invalidateQueries({ queryKey: getGetTeamSettingsQueryKey() }));
           return true;
         case "colors":
-          await updateSettings.mutateAsync(
+          await withTimeLimit(updateSettings.mutateAsync(
             withSync(
               { data: { primaryColor, secondaryColor } },
               settings?.rowVersion,
             ),
-          );
-          await qc.invalidateQueries({ queryKey: getGetTeamSettingsQueryKey() });
+          ));
+          await refreshed(qc.invalidateQueries({ queryKey: getGetTeamSettingsQueryKey() }));
           return true;
         case "roster":
           // Continue saves what's typed. It used to move on and drop it.
-          return await saveTypedRoster();
+          return (await savePendingEntry()) && (await saveTypedRoster());
         default:
           return true;
       }
     } catch (err) {
       toast({
         title: "Couldn't save that step",
-        description: err instanceof Error ? err.message : String(err),
+        description: `${plainSaveProblem(err)} Nothing you typed is lost.`,
         variant: "destructive",
       });
       return false;
@@ -292,10 +408,116 @@ export default function Onboarding() {
   }
 
   async function handleNext() {
-    const ok = await persistCurrentStep();
-    if (!ok) return;
-    if (isLast) return; // The last step has its own Finish button.
-    setStepIdx((i) => Math.min(i + 1, STEPS.length - 1));
+    await oneAtATime(async () => {
+      const ok = await persistCurrentStep();
+      if (!ok) return;
+      if (isLast) return; // The last step has its own Finish button.
+      setStepIdx((i) => Math.min(i + 1, STEPS.length - 1));
+    });
+  }
+
+  /**
+   * Saves the one player typed into the Roster step's boxes. Returns false
+   * (and says why, next to the boxes) if it couldn't; what was typed stays.
+   */
+  async function savePendingEntry(): Promise<boolean> {
+    if (!entryTyped) return true;
+    const first = rosterEntry.first.trim().replace(/\s+/g, " ");
+    if (!first) {
+      setRosterAddError("Type a first name, or clear the other boxes.");
+      return false;
+    }
+    const last = rosterEntry.last.trim().replace(/\s+/g, " ");
+    const number = rosterEntry.number ? Number(rosterEntry.number) : null;
+    const typed = rosterEntry;
+    setRosterAddError(null);
+    setAddingPlayer(true);
+    /** The player is on the roster: list them as added here and empty the boxes if they still hold this player. */
+    const landed = (id: number) => {
+      stalledAdd.current = null;
+      setAddedHere((ids) => new Set(ids).add(id));
+      setRosterEntry((now) => (now.first === typed.first && now.last === typed.last && now.number === typed.number ? EMPTY_ROSTER_ENTRY : now));
+      setRosterAddError(null);
+    };
+    try {
+      if (offlineNow()) throw new NoConnection();
+      // An earlier try for this same player ran out of time. If it got
+      // through after all, they're already on the roster: don't add them twice.
+      const stalled = stalledAdd.current;
+      if (stalled && stalled.first === first && stalled.last === last && stalled.number === number) {
+        const resp = await fetchWithTimeLimit(`${BASE}/api/players`);
+        if (!resp.ok) throw new SaveRefused(resp.status);
+        const now = (await resp.json()) as { id: number; firstName: string; lastName?: string | null; number?: number | null }[];
+        const hit = now.find((p) => !stalled.before.has(p.id) && p.firstName === first && (p.lastName ?? "") === last && (p.number ?? null) === number);
+        if (hit) {
+          landed(hit.id);
+          await refreshed(qc.invalidateQueries({ queryKey: getListPlayersQueryKey() }));
+          return true;
+        }
+      }
+      const before = new Set(rosterPlayers.map((p) => p.id));
+      const attempt = createPlayer.mutateAsync({
+        data: { firstName: first, lastName: last, number, eligiblePositions: [], preferredPositions: [], canPitch: false },
+      });
+      try {
+        const saved = await withTimeLimit(attempt);
+        landed(saved.id);
+      } catch (err) {
+        if (err instanceof SaveTookTooLong) {
+          stalledAdd.current = { first, last, number, before };
+          // If the answer does come later, show the player and empty the boxes then.
+          attempt.then(
+            (saved) => {
+              landed(saved.id);
+              void qc.invalidateQueries({ queryKey: getListPlayersQueryKey() });
+            },
+            () => undefined,
+          );
+        }
+        throw err;
+      }
+      await refreshed(qc.invalidateQueries({ queryKey: getListPlayersQueryKey() }));
+      return true;
+    } catch (err) {
+      setRosterAddError(plainSaveProblem(err));
+      return false;
+    } finally {
+      setAddingPlayer(false);
+    }
+  }
+
+  /** Takes a player added during this setup back off the roster, after asking. */
+  async function removeAddedPlayer(p: RosterStepPlayer) {
+    if (!addedHere.has(p.id)) return;
+    const name = [p.firstName, p.lastName].filter(Boolean).join(" ");
+    if (busyRef.current) return;
+    if (!(await confirm({
+        title: "Remove this player?",
+        // A very long name is cut short here so the box always fits a phone.
+        description: `${name.length > 32 ? `${name.slice(0, 31)}…` : name} comes off your roster. You can add them again.`,
+        confirmText: "Remove",
+        variant: "destructive",
+      }))) return;
+    await oneAtATime(async () => {
+    setRosterListError(null);
+    setRosterListNote(null);
+    setRemovingId(p.id);
+    try {
+      if (offlineNow()) throw new NoConnection();
+      await withTimeLimit(deletePlayer.mutateAsync({ id: p.id }));
+      setAddedHere((ids) => {
+        const next = new Set(ids);
+        next.delete(p.id);
+        return next;
+      });
+      await refreshed(qc.invalidateQueries({ queryKey: getListPlayersQueryKey() }));
+    } catch (err) {
+      setRosterListError(`${name} wasn't removed. ${plainSaveProblem(err)}`);
+      void qc.invalidateQueries({ queryKey: getListPlayersQueryKey() });
+    } finally {
+      setRemovingId(null);
+    }
+    });
   }
 
   /**
@@ -306,41 +528,38 @@ export default function Onboarding() {
   async function saveTypedRoster(): Promise<boolean> {
     const lines = rosterLines(rosterText);
     if (lines.length === 0) return true;
+    setRosterListError(null);
+    setRosterListNote(null);
     setImportingRoster(true);
     try {
       // Send the raw line as `name` and let the backend split it into
       // firstName/lastName — keeps the parsing in one place
       // (api-server/src/routes/players.ts BulkPlayerSchema).
       const players = lines.map((name) => ({ name }));
-      const resp = await fetch(`${BASE}/api/players/bulk`, {
+      const resp = await fetchWithTimeLimit(`${BASE}/api/players/bulk`, {
         method: "POST",
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify({ players }),
       });
-      if (!resp.ok) {
-        const body = (await resp.json().catch(() => ({}))) as { error?: string };
-        throw new Error(body.error ?? `Request failed (${resp.status})`);
-      }
-      const json = (await resp.json()) as { created?: unknown[]; skipped?: { name: string }[] };
+      if (!resp.ok) throw new SaveRefused(resp.status);
+      const json = (await resp.json()) as { created?: { id?: number }[]; skipped?: { name: string }[] };
+      // Pasted players can be removed on this step too, like the ones added one at a time.
+      const newIds = (json.created ?? []).map((c) => c?.id).filter((id): id is number => typeof id === "number");
+      if (newIds.length > 0) setAddedHere((ids) => new Set([...ids, ...newIds]));
       const count = Array.isArray(json.created) ? json.created.length : lines.length;
       // Clear the box: the names are saved, and leaving them there made
       // a second press report "Added 0 players".
       setRosterText("");
-      setRosterAdded((sofar) => (sofar ?? 0) + count);
-      await qc.invalidateQueries({ queryKey: getListPlayersQueryKey() });
-      // Anyone left out because they were already on the roster is named.
+      await refreshed(qc.invalidateQueries({ queryKey: getListPlayersQueryKey() }));
+      // Anyone left out because they were already on the roster is named, on
+      // the page (a pop-up here sat on top of Continue and Back).
       const already = alreadyOnRoster(json.skipped);
-      toast({
-        title: count === 0 ? "No new players added" : `Added ${count} player${count === 1 ? "" : "s"} to your roster`,
-        description: already ? `${already}.` : undefined,
-      });
+      if (already || count === 0) setRosterListNote([count === 0 ? "No new players added." : `Added ${count} player${count === 1 ? "" : "s"}.`, already ? `${already}.` : ""].filter(Boolean).join(" "));
       return true;
     } catch (err) {
-      toast({
-        title: "Couldn't save your roster",
-        description: `${err instanceof Error ? err.message : String(err)} — your players are still in the box.`,
-        variant: "destructive",
-      });
+      setRosterListError(
+        `${lines.length === 1 ? "That player isn't" : `Those ${lines.length} players aren't`} saved yet. ${plainSaveProblem(err)} What you typed is still in the box.`,
+      );
       return false;
     } finally {
       setImportingRoster(false);
@@ -352,10 +571,18 @@ export default function Onboarding() {
     const which = unsavedSkip;
     setUnsavedSkip(null);
     if (!which) return;
-    if (save && !(await saveTypedRoster())) return;
-    if (!save) setRosterText("");
-    if (which === "setup") await skipSetup();
-    else setStepIdx((i) => Math.min(i + 1, STEPS.length - 1));
+    await oneAtATime(async () => {
+      if (save && !((await savePendingEntry()) && (await saveTypedRoster()))) return;
+      if (!save) {
+        setRosterText("");
+        setRosterEntry(EMPTY_ROSTER_ENTRY);
+        setRosterAddError(null);
+        setRosterListError(null);
+        setRosterListNote(null);
+      }
+      if (which === "setup") await skipSetup();
+      else setStepIdx((i) => Math.min(i + 1, STEPS.length - 1));
+    });
   }
 
   async function handleImportRoster() {
@@ -367,7 +594,9 @@ export default function Onboarding() {
       });
       return;
     }
-    await saveTypedRoster();
+    await oneAtATime(async () => {
+      await saveTypedRoster();
+    });
   }
 
   async function handleAddInvite() {
@@ -409,17 +638,17 @@ export default function Onboarding() {
   async function handleFinish() {
     setFinishing(true);
     try {
-      const resp = await fetch(`${BASE}/api/team-settings/complete-onboarding`, {
+      const resp = await fetchWithTimeLimit(`${BASE}/api/team-settings/complete-onboarding`, {
         method: "POST",
         headers: { "Content-Type": "application/json" },
       });
-      if (!resp.ok) throw new Error(`Request failed (${resp.status})`);
-      await qc.invalidateQueries({ queryKey: getGetTeamSettingsQueryKey() });
+      if (!resp.ok) throw new SaveRefused(resp.status);
+      await refreshed(qc.invalidateQueries({ queryKey: getGetTeamSettingsQueryKey() }));
       setLocation("/");
     } catch (err) {
       toast({
         title: "Couldn't finish setup",
-        description: err instanceof Error ? err.message : String(err),
+        description: plainSaveProblem(err),
         variant: "destructive",
       });
       setFinishing(false);
@@ -446,7 +675,7 @@ export default function Onboarding() {
                 <button
                   type="button"
                   onClick={handleSkip}
-                  disabled={skipping || finishing}
+                  disabled={skipping || finishing || busy}
                   className="text-[11px] font-medium uppercase tracking-wide text-muted-foreground underline-offset-2 hover:text-foreground hover:underline disabled:opacity-50"
                   data-testid="button-onboarding-skip"
                 >
@@ -499,15 +728,42 @@ export default function Onboarding() {
             />
           )}
           {step.id === "roster" && (
-            <RosterStep
+            <OnboardingRosterStep
+              sport={sport === "baseball" ? "baseball" : "basketball"}
+              teamName={teamName}
+              players={rosterPlayers}
+              removableIds={addedHere}
+              entry={rosterEntry}
+              setEntry={(e) => {
+                setRosterEntry(e);
+                if (rosterAddError) setRosterAddError(null);
+              }}
+              busy={busy}
+              adding={addingPlayer}
+              addError={rosterAddError}
+              listError={rosterListError}
+              listNote={rosterListNote}
+              onAdd={async () => {
+                let saved = false;
+                await oneAtATime(async () => {
+                  saved = await savePendingEntry();
+                });
+                return saved;
+              }}
+              onRemove={removeAddedPlayer}
+              removingId={removingId}
               text={rosterText}
-              setText={setRosterText}
-              added={rosterAdded}
+              setText={(t) => {
+                setRosterText(t);
+                if (rosterListError) setRosterListError(null);
+                if (rosterListNote) setRosterListNote(null);
+              }}
               importing={importingRoster}
               onImport={handleImportRoster}
               onSkip={() => {
+                if (busyRef.current) return;
                 // Typed names are never dropped without asking.
-                if (rosterLines(rosterText).length > 0) {
+                if (unsavedRosterCount() > 0) {
                   setUnsavedSkip("step");
                   return;
                 }
@@ -535,7 +791,8 @@ export default function Onboarding() {
           <Button
             variant="ghost"
             onClick={() => setStepIdx((i) => Math.max(i - 1, 0))}
-            disabled={stepIdx === 0 || finishing}
+            disabled={stepIdx === 0 || finishing || busy}
+            className="min-h-11"
             data-testid="button-onboarding-back"
           >
             <ArrowLeft className="mr-2 h-4 w-4" />
@@ -545,17 +802,15 @@ export default function Onboarding() {
             <Button
               onClick={handleNext}
               disabled={
-                !canAdvance ||
-                updateProfile.isPending ||
-                updateSettings.isPending ||
-                importingRoster
+                !canAdvance || busy || skipping
               }
+              className="min-h-11"
               data-testid="button-onboarding-next"
             >
-              {(updateProfile.isPending || updateSettings.isPending) && (
-                <Loader2 className="mr-2 h-4 w-4 animate-spin" />
-              )}
-              Continue
+              {busy && <Loader2 className="mr-2 h-4 w-4 animate-spin" />}
+              {step.id === "roster" && rosterPlayers.length + unsavedRosterCount() > 0
+                ? `Continue with ${rosterPlayers.length + unsavedRosterCount()} player${rosterPlayers.length + unsavedRosterCount() === 1 ? "" : "s"}`
+                : "Continue"}
               <ArrowRight className="ml-2 h-4 w-4" />
             </Button>
           ) : (
@@ -580,7 +835,7 @@ export default function Onboarding() {
             <AlertDialogTitle>Save the players you typed?</AlertDialogTitle>
             <AlertDialogDescription>
               {(() => {
-                const n = rosterLines(rosterText).length;
+                const n = unsavedRosterCount();
                 return `You typed ${n} player${n === 1 ? "" : "s"} that ${n === 1 ? "isn't" : "aren't"} on your roster yet.`;
               })()}
             </AlertDialogDescription>
@@ -590,12 +845,14 @@ export default function Onboarding() {
             <Button
               variant="outline"
               onClick={() => finishUnsavedSkip(false)}
+              disabled={busy}
               data-testid="button-unsaved-roster-drop"
             >
               Skip without saving
             </Button>
             <AlertDialogAction
               onClick={() => finishUnsavedSkip(true)}
+              disabled={busy}
               data-testid="button-unsaved-roster-save"
             >
               Save and continue
@@ -929,77 +1186,6 @@ function Swatches({
             </button>
           );
         })}
-      </div>
-    </div>
-  );
-}
-
-function RosterStep({
-  text,
-  setText,
-  added,
-  importing,
-  onImport,
-  onSkip,
-}: {
-  text: string;
-  setText: (s: string) => void;
-  added: number | null;
-  importing: boolean;
-  onImport: () => void;
-  onSkip: () => void;
-}) {
-  return (
-    <div>
-      <StepHeader
-        icon={ListChecks}
-        title="Add your roster"
-        body="One player per line — a first name is plenty; add a last name if you have it. You can also skip this and bulk-import from a screenshot later on the Players page."
-      />
-      <div className="mx-auto max-w-md space-y-3">
-        <Textarea
-          rows={8}
-          placeholder={`Sam Johnson\nJordan Lee\nAlex Rivera\n…`}
-          value={text}
-          onChange={(e) => setText(e.target.value)}
-          data-testid="input-onboarding-roster"
-        />
-        <div className="flex items-center justify-between gap-2">
-          <p className="text-xs text-muted-foreground">
-            {added != null
-              ? `${added} player${added === 1 ? "" : "s"} saved so far. Add more or continue.`
-              : "Optional. Continue saves what you've typed."}
-          </p>
-          <Button
-            type="button"
-            variant="outline"
-            size="sm"
-            onClick={onImport}
-            disabled={importing || !text.trim()}
-            data-testid="button-onboarding-import-roster"
-          >
-            {importing ? (
-              <Loader2 className="mr-2 h-4 w-4 animate-spin" />
-            ) : (
-              <Plus className="mr-2 h-4 w-4" />
-            )}
-            Add to roster
-          </Button>
-        </div>
-        {/* Explicit Skip — distinct from the global Continue so coaches
-            who don't have a roster typed up don't feel like they have
-            to fake one to advance. We'll nudge them from the dashboard
-            until they actually add players. */}
-        <div className="pt-2 text-center">
-          <button
-            type="button"
-            onClick={onSkip}
-            className="text-xs text-muted-foreground underline-offset-4 hover:underline"
-            data-testid="button-onboarding-skip-roster"
-          >
-            Skip for now — I&apos;ll add players later
-          </button>
-        </div>
       </div>
     </div>
   );
