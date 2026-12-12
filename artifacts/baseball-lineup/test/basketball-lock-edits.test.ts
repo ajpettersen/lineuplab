@@ -97,11 +97,16 @@ const spotsOf = (input: RotationInput) =>
   assert.equal(row.locked, true);
   assert.equal(row.yours, true);
   assert.deepEqual([...row.handMoved].sort(), [five[0], five[1], sitting[0]].sort());
-  // Unlocking gives the shift back to the app: the hand moves in it are forgotten.
+  // Unlocking changes only the lock: the five stays and still reads as the coach's, until Rebalance changes that shift.
   const freed = lockShift({ input: withPlan(base, again), shift: 4, locked: false });
   assert.deepEqual(freed.lockedShifts, []);
-  assert.deepEqual(freed.handMoves, []);
-  assert.deepEqual(freed.customShifts, again.customShifts, "the five stays as it was until Rebalance");
+  assert.deepEqual(freed.handMoves, again.handMoves);
+  assert.deepEqual(freed.customShifts, again.customShifts);
+  assert.equal(planRows(withPlan(base, freed))[4].yours, true);
+  const redone = rebalanceLineup({ input: withPlan(base, freed), rules });
+  const stayed = JSON.stringify(redone.customShifts[4]) === JSON.stringify(again.customShifts![4]);
+  assert.deepEqual(redone.handMoves, stayed ? again.handMoves : [], "the mark goes when Rebalance changes the shift");
+  assert.equal(redone.summary.unlockedShifts, 14);
 }
 
 // 3. Rebalance works around the hand-changed shift and says what it did in one line.
@@ -126,7 +131,7 @@ const spotsOf = (input: RotationInput) =>
   assert.deepEqual(done.handMoves, edited.handMoves);
   assert.equal(done.planSource, "app");
   const times = [...done.projectedSec.values()];
-  assert.deepEqual(done.summary, { changedShifts: done.customShifts.filter((x, k) => [...x].sort().join() !== [...edited.customShifts![k]].sort().join()).length, minSec: Math.min(...times), maxSec: Math.max(...times) });
+  assert.deepEqual(done.summary, { unlockedShifts: 13, changedShifts: done.customShifts.filter((x, k) => [...x].sort().join() !== [...edited.customShifts![k]].sort().join()).length, minSec: Math.min(...times), maxSec: Math.max(...times) });
   assert.ok(done.summary.maxSec - done.summary.minSec <= 300, "minutes within two shifts of each other");
   assert.deepEqual(planMinutes(withPlan(base, done)).map((m) => m.sec), players.map((p) => done.projectedSec.get(p.id)), "planMinutes agrees with Rebalance");
 }
@@ -406,10 +411,14 @@ const spotsOf = (input: RotationInput) =>
     s = makeSub(s, k * 150_000);
   }
   assert.deepEqual(courtSpots(s).map((x) => x.id), now.shifts[3], "shift 4 is played as the coach set it");
-  // Unlocking forgets the hand move; a shift now behind can't be locked.
+  // Unlocking keeps the hand move marked; a shift now behind can't be locked.
   const freed = lockAhead(edited, 60_000, 4, false);
   assert.deepEqual(freed.lockedShifts, [5]);
-  assert.equal(freed.handMoves, undefined);
+  assert.deepEqual(freed.handMoves, edited.handMoves, "still marked as the coach's until Rebalance changes it");
+  const again = planRebalance(freed, targets, rules);
+  const same = JSON.stringify(again.shifts[3]) === JSON.stringify(now.shifts[3]);
+  assert.deepEqual(applyRebalance(freed, 60_000, again).handMoves, same ? edited.handMoves : undefined);
+  assert.equal(rebalanceSummary(freed, again).unlockedShifts, 13);
   assert.equal(lockAhead(s, 4 * 150_000, 3, true), s);
   assert.equal(lockAhead(s, 4 * 150_000, 4, true), s, "the shift now on the floor");
   assert.deepEqual(livePlanRows(s).slice(0, 6).map((r) => r.when), ["played", "played", "played", "played", "now", "coming"]);

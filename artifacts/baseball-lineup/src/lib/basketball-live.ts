@@ -1472,8 +1472,17 @@ export function applyRebalance(s: LiveState, now: number, plan: { shifts: string
     const five = fiveBySpot(x);
     const available = x.players.filter((p) => !x.outIds.includes(p.id)).map((p) => p.id);
     const script = [...Array.from({ length: plan.firstShift }, () => five), ...plan.shifts];
+    // A hand move stays marked while its shift is locked or comes out exactly as it was.
+    const was = x.handMoves?.length ? upcomingPlan(x) : null;
+    const handMoves = x.handMoves?.filter((m) => {
+      if (m.shift < plan.firstShift || x.lockedShifts?.includes(m.shift)) return true;
+      const before = was && was.firstShift === plan.firstShift ? was.shifts[shiftsAhead(x).indexOf(m.shift)] : undefined;
+      return JSON.stringify(before) === JSON.stringify(plan.shifts[shiftsAhead(x).indexOf(m.shift)]);
+    });
+    const { handMoves: _h, ...kept } = x;
     return {
-      ...x,
+      ...kept,
+      ...(handMoves?.length ? { handMoves } : {}),
       groups: [CUSTOM_GROUP],
       script,
       queues: [[...five, ...available.filter((id) => !five.includes(id))]],
@@ -1525,8 +1534,8 @@ export function shiftsAhead(s: LiveState): number[] {
 /**
  * During the game: lock or unlock a shift still ahead. The first lock pins
  * the rest of the game as it's planned now (the same fives at the same spots),
- * so Rebalance has something to keep. Unlocking forgets the hand moves in
- * that shift. A shift already played, the flex, or one that doesn't exist: no change.
+ * so Rebalance has something to keep. Unlocking changes only the lock: a hand
+ * move stays marked until Rebalance changes that shift. A shift already played, the flex, or one that doesn't exist: no change.
  */
 export function lockAhead(s: LiveState, now: number, shift: number, locked: boolean): LiveState {
   const ahead = shiftsAhead(settle(s, now));
@@ -1535,9 +1544,8 @@ export function lockAhead(s: LiveState, now: number, shift: number, locked: bool
   if (has === locked) return s;
   const pinned = locked && !s.script ? applyRebalance(s, now, upcomingPlan(settle(s, now))) : withUndo(s, now, (x) => x);
   const lockedShifts = locked ? [...(pinned.lockedShifts ?? []), shift].sort((a, b) => a - b) : (pinned.lockedShifts ?? []).filter((i) => i !== shift);
-  const handMoves = locked ? pinned.handMoves : pinned.handMoves?.filter((m) => m.shift !== shift);
-  const { lockedShifts: _l, handMoves: _h, ...rest } = pinned;
-  return { ...rest, ...(lockedShifts.length ? { lockedShifts } : {}), ...(handMoves?.length ? { handMoves } : {}) };
+  const { lockedShifts: _l, ...rest } = pinned;
+  return { ...rest, ...(lockedShifts.length ? { lockedShifts } : {}) };
 }
 
 /** During the game: lock or unlock every shift still ahead in one period (the one being played: what's left of it). */
@@ -1603,12 +1611,13 @@ export function livePlanRows(s: LiveState): LivePlanRow[] {
   });
 }
 
-/** For Rebalance's one-line result during a game: how many unlocked coming shifts get a different five, and the lowest and highest end time. */
-export function rebalanceSummary(s: LiveState, plan: RebalanceResult & { firstShift: number }): { changedShifts: number; minSec: number; maxSec: number } {
+/** For Rebalance's one-line result during a game: of the unlocked coming shifts, how many get a different five, and the lowest and highest end time. */
+export function rebalanceSummary(s: LiveState, plan: RebalanceResult & { firstShift: number }): { unlockedShifts: number; changedShifts: number; minSec: number; maxSec: number } {
   const before = upcomingPlan(s).shifts;
   const key = (five: string[] | undefined) => [...(five ?? [])].sort().join();
   const times = [...plan.projectedSec.values()];
   return {
+    unlockedShifts: shiftsAhead(s).filter((i) => !s.lockedShifts?.includes(i)).length,
     changedShifts: plan.shifts.filter((five, k) => key(five) !== key(before[k])).length,
     minSec: times.length ? Math.min(...times) : 0,
     maxSec: times.length ? Math.max(...times) : 0,

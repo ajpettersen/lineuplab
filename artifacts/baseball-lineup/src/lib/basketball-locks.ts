@@ -195,8 +195,8 @@ export function withPlan(input: RotationInput, patch: PlanPatch): RotationInput 
 
 /**
  * Lock or unlock one shift. The first lock pins the plan as it is on screen.
- * Unlocking a shift also forgets the hand moves in it: it's the app's to
- * rebalance again.
+ * Unlocking changes nothing but the lock: the five stays, and a hand move in
+ * it is still shown as the coach's, until Rebalance changes that shift.
  */
 export function lockShift(args: { input: RotationInput; shift: number; locked: boolean }): PlanPatch {
   return lockShifts(args.input, [args.shift], args.locked);
@@ -210,8 +210,8 @@ export function lockPeriod(args: { input: RotationInput; period: number; locked:
 function lockShifts(input: RotationInput, shifts: number[], locked: boolean): PlanPatch {
   const plan = planOf(input);
   const lockedShifts = cleanLocks(input.settings, locked ? [...plan.lockedShifts, ...shifts] : plan.lockedShifts.filter((i) => !shifts.includes(i)));
-  const handMoves = locked ? plan.handMoves : plan.handMoves.filter((m) => !shifts.includes(m.shift));
-  return unpinned(input, { ...plan, lockedShifts, handMoves });
+  // An unlocked shift keeps its five, and so its "your move" marks, until Rebalance actually changes it.
+  return unpinned(input, { ...plan, lockedShifts });
 }
 
 /**
@@ -274,8 +274,8 @@ export interface LineupRebalance extends PlanPatch {
   customShifts: string[][];
   warnings: string[];
   projectedSec: Map<string, number>;
-  /** For the one-line result: how many shifts now have a different five, and the lowest and highest planned time. */
-  summary: { changedShifts: number; minSec: number; maxSec: number };
+  /** For the one-line result: of the shifts Rebalance could change, how many now have a different five, and the lowest and highest planned time. */
+  summary: { unlockedShifts: number; changedShifts: number; minSec: number; maxSec: number };
 }
 
 const sameFive = (a: string[] | undefined, b: string[] | undefined) => [...(a ?? [])].sort().join() === [...(b ?? [])].sort().join();
@@ -297,12 +297,13 @@ export function rebalanceLineup(args: {
   return {
     customShifts: result.shifts,
     lockedShifts: result.lockedShifts,
-    // A hand move lives in a held shift; where a missing player's place was filled it no longer applies.
-    handMoves: cleanHandMoves(result.shifts, before.handMoves.filter((m) => held.has(m.shift))),
+    // A hand move stays while its shift does: held, or unlocked but left exactly as it was.
+    handMoves: cleanHandMoves(result.shifts, before.handMoves.filter((m) => held.has(m.shift) || JSON.stringify(result.shifts[m.shift]) === JSON.stringify(before.customShifts[m.shift]))),
     planSource: before.planSource,
     warnings: result.warnings,
     projectedSec: result.projectedSec,
     summary: {
+      unlockedShifts: result.shifts.filter((_, k) => !held.has(k)).length,
       changedShifts: result.shifts.filter((five, k) => !sameFive(five, before.customShifts[k])).length,
       minSec: times.length ? Math.min(...times) : 0,
       maxSec: times.length ? Math.max(...times) : 0,
