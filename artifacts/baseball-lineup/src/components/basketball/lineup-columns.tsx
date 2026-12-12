@@ -130,13 +130,13 @@ export function LineupColumns({ starters, bench, canTrade, onTrade, tradeHint, l
     <DndContext
       sensors={sensors}
       collisionDetection={pointerWithin}
-      onDragStart={(e) => {
-        setDragging(String(e.active.id));
-        setPicked(null);
-      }}
+      onDragStart={(e) => setDragging(String(e.active.id))}
       onDragCancel={() => setDragging(null)}
-      onDragEnd={({ active: a, over }) => {
+      onDragEnd={({ active: a, over, delta }) => {
         setDragging(null);
+        // A finger resting on a tile a moment longer than a quick tap starts a drag and the click never comes: lifted without moving, it was a tap.
+        if (Math.hypot(delta.x, delta.y) < 8) return tap(String(a.id));
+        setPicked(null);
         if (over && over.id !== a.id && canTrade(String(a.id), String(over.id))) onTrade(String(a.id), String(over.id));
       }}
     >
