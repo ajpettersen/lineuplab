@@ -28,7 +28,7 @@ export interface PlacementPlayer {
 }
 
 export interface PlacementInput {
-  /** The players on court (up to five), in the order ties are settled: earlier takes the lower spot. */
+  /** The players on court (up to five), in the order ties are settled: earlier stays nearer home, then takes the lower spot. */
   players: PlacementPlayer[];
   /** Where the coach put players by hand. They stay there. */
   pinned?: Record<string, CourtSpot> | null;
@@ -91,7 +91,7 @@ const better = (a: Score, b: Score) => {
  *   2. as few players out of range as possible, 3. by as little as possible;
  *   4. players already on court keep their spot;
  *   5. everyone as close to home as possible;
- *   6. ties: earlier in `players` takes the lower spot.
+ *   6. ties: earlier in `players` stays nearer home (two 2s: the first keeps the 2), then takes the lower spot.
  */
 export function placeFive(input: PlacementInput): Placement {
   const spots = [...new Set(input.spots ?? COURT_SPOTS)].sort((a, b) => a - b);
@@ -115,6 +115,7 @@ export function placeFive(input: PlacementInput): Placement {
     let moved = 0;
     let fromHome = 0;
     const order: number[] = [];
+    const away: number[] = [];
     rest.forEach((p, i) => {
       const spot = chosen[i];
       const steps = stepsOver(p, spot);
@@ -123,9 +124,10 @@ export function placeFive(input: PlacementInput): Placement {
       const was = asCourtSpot(input.previous?.[p.id]);
       if (was && was !== spot) moved += 1;
       if (p.home !== null) fromHome += Math.abs(spot - p.home);
+      away.push(p.home === null ? 0 : Math.abs(spot - p.home));
       order.push(spot);
     });
-    return [out, over, moved, fromHome, ...order];
+    return [out, over, moved, fromHome, ...away, ...order];
   };
 
   let best: { chosen: CourtSpot[]; score: Score } | null = null;

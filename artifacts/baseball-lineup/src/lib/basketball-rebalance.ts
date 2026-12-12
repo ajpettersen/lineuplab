@@ -6,6 +6,9 @@
 //   - everyone available gets at least their equal share minus minShareGapSec
 //   - the position-group balance on court is kept (2 guards + 3 front, …)
 //   - pairing rules: never-together groups and at-least-one-on-court groups
+//   - the home-spot rule: a player with a home spot plays it or the one next to
+//     it (lib/basketball-placement.ts). It gives way to the limits and the
+//     minimum above, and comes before evening out the minutes.
 // Rules that can't all be met don't fail silently: they come back as warnings.
 //
 // Greedy, shift by shift: each shift takes the five who most need time
@@ -15,6 +18,7 @@
 
 import type { BasketballRole, CourtSpot, PositionGroup } from "./basketball-rotation.ts";
 import { pairingProblem } from "./basketball-pairing.ts";
+import { outOfRangeNote, placeFive, ruleCost, type OutOfRange, type PlacementPlayer } from "./basketball-placement.ts";
 
 export { pairingProblem } from "./basketball-pairing.ts";
 
@@ -46,6 +50,8 @@ export interface RebalancePlayer {
   on: boolean;
   /** Seconds into their current stretch on court / on the bench. */
   stintSec: number;
+  /** Home spot for this game (the coach's placement, else the player's own); none = free within the group. */
+  home?: CourtSpot | null;
 }
 
 export interface RebalanceInput {
@@ -80,6 +86,14 @@ export function chooseFive(
   groupOf: (id: string) => BasketballRole | null,
   groupSlots: Map<BasketballRole, number> | null,
   rules: Pick<RebalanceRules, "neverTogether" | "atLeastOne">,
+  /**
+   * The home-spot rule: how far these players are from all being within a step
+   * of home (0 = they fit; fewer players out of range, then fewer steps, is
+   * lower). Left out = no home spots.
+   */
+  ruleCostOf?: (ids: string[]) => number,
+  /** With home spots: players whose group can't give them the minimum inside its own count. They go on ahead of the group counts. */
+  behind: ReadonlySet<string> = new Set(),
 ): string[] {
   const five: string[] = [];
   const conflicts = (id: string) => rules.neverTogether.some((g) => g.includes(id) && g.some((other) => other !== id && five.includes(other)));
@@ -90,6 +104,7 @@ export function chooseFive(
     if (!g || !groupSlots.has(g)) return true;
     return (used.get(g) ?? 0) < groupSlots.get(g)!;
   };
+  const inRange = (id: string) => !ruleCostOf || ruleCostOf([...five, id]) === 0;
   const add = (id: string) => {
     five.push(id);
     const g = groupOf(id);
@@ -99,18 +114,29 @@ export function chooseFive(
   // At-least-one rules: make sure each has someone, taking the neediest.
   for (const rule of rules.atLeastOne) {
     if (five.some((id) => rule.ids.includes(id))) continue;
-    const pick = ranked.find((id) => rule.ids.includes(id) && !five.includes(id) && !conflicts(id) && fits(id))
+    const pick = ranked.find((id) => rule.ids.includes(id) && !five.includes(id) && !conflicts(id) && fits(id) && inRange(id))
+      ?? ranked.find((id) => rule.ids.includes(id) && !five.includes(id) && !conflicts(id) && fits(id))
       ?? ranked.find((id) => rule.ids.includes(id) && !five.includes(id) && !conflicts(id));
     if (pick && five.length < ON_COURT) add(pick);
   }
-  // Fill by need: group balance and never-together first, then relax.
-  for (const strict of [true, false]) {
+  // Fill by need: group balance, home spots and never-together first, then relax
+  // the group counts, then the home spots.
+  for (const strict of [3, 2, 1, 0]) {
     for (const id of ranked) {
       if (five.length >= ON_COURT) break;
       if (five.includes(id) || conflicts(id)) continue;
-      if (strict && !fits(id)) continue;
+      if (strict === 3 && !behind.has(id)) continue;
+      if (strict === 2 && !fits(id)) continue;
+      if (strict >= 1 && !inRange(id)) continue;
+      if (strict === 0 && ruleCostOf) break;
       add(id);
     }
+  }
+  // Home spots can't all be kept: whoever leaves the fewest out of range, by the least; ties by need.
+  while (ruleCostOf && five.length < ON_COURT) {
+    const open = ranked.filter((id) => !five.includes(id) && !conflicts(id));
+    if (open.length === 0) break;
+    add(open.reduce((a, b) => (ruleCostOf([...five, b]) < ruleCostOf([...five, a]) ? b : a)));
   }
   // Last resort (not enough players without a conflict): fill anyway.
   for (const id of ranked) {
@@ -120,8 +146,41 @@ export function chooseFive(
   return five;
 }
 
-/** Keep players who stay on in their spot; newcomers take the open spots (their group's first). */
-export function placeInSpots(previous: string[], five: string[], groups: PositionGroup[], groupOf: (id: string) => BasketballRole | null): string[] {
+/** The five as the home-spot rule sees them. */
+function placementPlayers(five: string[], groups: PositionGroup[], groupOf: (id: string) => BasketballRole | null, homeOf: (id: string) => CourtSpot | null): PlacementPlayer[] {
+  return five.map((id) => ({ id, home: homeOf(id), groupSpots: groups.find((x) => x.key === groupOf(id))?.spots }));
+}
+
+/**
+ * placeInSpots by the home-spot rule, with who had to go more than a step
+ * from home. Null when none of the five has a home spot (then nothing changes).
+ */
+export function placeByRule(
+  previous: string[],
+  five: string[],
+  groups: PositionGroup[],
+  groupOf: (id: string) => BasketballRole | null,
+  homeOf: (id: string) => CourtSpot | null,
+): { ids: string[]; outOfRange: OutOfRange[] } | null {
+  if (!five.some((id) => homeOf(id) !== null)) return null;
+  const was = Object.fromEntries(previous.slice(0, ON_COURT).flatMap((id, i) => (five.includes(id) ? [[id, (i + 1) as CourtSpot]] : [])));
+  const placed = placeFive({ players: placementPlayers(five, groups, groupOf, homeOf), previous: was });
+  return { ids: placed.spots.map((x) => x.id), outOfRange: placed.outOfRange };
+}
+
+/**
+ * Keep players who stay on in their spot; newcomers take the open spots (their
+ * group's first). With home spots (`homeOf`), by the home-spot rule instead.
+ */
+export function placeInSpots(
+  previous: string[],
+  five: string[],
+  groups: PositionGroup[],
+  groupOf: (id: string) => BasketballRole | null,
+  homeOf?: (id: string) => CourtSpot | null,
+): string[] {
+  const byRule = homeOf ? placeByRule(previous, five, groups, groupOf, homeOf) : null;
+  if (byRule) return byRule.ids;
   const out: (string | null)[] = [null, null, null, null, null];
   previous.forEach((id, i) => {
     if (i < ON_COURT && five.includes(id)) out[i] = id;
@@ -143,6 +202,15 @@ export function rebalance(input: RebalanceInput, nameOf: (id: string) => string 
   const ids = input.players.map((p) => p.id);
   const available = new Set(ids);
   const groupOf = (id: string) => byId.get(id)?.group ?? null;
+  const homeOf = (id: string) => byId.get(id)?.home ?? null;
+  // Without a single home spot nothing below changes from before there were any.
+  const homeSpots = ids.some((id) => homeOf(id) !== null);
+  const fitsRule = homeSpots
+    ? (five: string[]) => {
+        const cost = ruleCost({ players: placementPlayers(five, input.groups, groupOf, homeOf) });
+        return cost.players * 100 + cost.steps;
+      }
+    : undefined;
   const projected = new Map(input.players.map((p) => [p.id, p.playedSec + (p.on ? input.currentLeftSec : 0)]));
   // Stretch lengths at the start of the first planned shift.
   const stint = new Map(input.players.map((p) => [p.id, { on: p.on, sec: p.stintSec + input.currentLeftSec }]));
@@ -170,9 +238,23 @@ export function rebalance(input: RebalanceInput, nameOf: (id: string) => string 
     const pool = ranked.filter((id) => !mustSit.has(id));
     // If resting everyone who hit the limit leaves fewer than five, the least-tired play on.
     const extra = [...mustSit].sort((a, b) => stint.get(a)!.sec - stint.get(b)!.sec);
-    const forced = mustPlay.sort((a, b) => need(b) - need(a)).slice(0, ON_COURT);
-    let five = chooseFive(pool.length >= Math.min(ON_COURT, ids.length) ? pool : [...pool, ...extra], forced, groupOf, groupSlots, rules);
-    if (five.length < Math.min(ON_COURT, ids.length)) five = chooseFive([...pool, ...extra], forced, groupOf, groupSlots, rules);
+    // The minimum comes before home spots: whoever can't reach it any more if they sit this shift plays it.
+    const lastChance = homeSpots
+      ? pool.filter((id) => !mustPlay.includes(id) && projected.get(id)! + 1 < minSec && projected.get(id)! + (left - length) + 1 < minSec)
+      : [];
+    const forced = [...mustPlay.sort((a, b) => need(b) - need(a)), ...lastChance].slice(0, ON_COURT);
+    // A group with more minimum minutes still owed than its own spots can give in the shifts left
+    // (seven guards for two guard spots): its players may take a spot next door, within a step of home.
+    const behind = new Set<string>();
+    if (homeSpots && groupSlots) {
+      const shiftsOwed = (id: string) => Math.ceil(Math.max(0, minSec - projected.get(id)! - 1) / length);
+      for (const [g, slots] of groupSlots) {
+        const own = ids.filter((id) => groupOf(id) === g);
+        if (own.reduce((n, id) => n + shiftsOwed(id), 0) > slots * (input.shifts.length - k)) own.filter((id) => shiftsOwed(id) > 0).forEach((id) => behind.add(id));
+      }
+    }
+    let five = chooseFive(pool.length >= Math.min(ON_COURT, ids.length) ? pool : [...pool, ...extra], forced, groupOf, groupSlots, rules, fitsRule, behind);
+    if (five.length < Math.min(ON_COURT, ids.length)) five = chooseFive([...pool, ...extra], forced, groupOf, groupSlots, rules, fitsRule, behind);
     if (mustPlay.length > ON_COURT) warnings.push(`Shift ${k + 1}: more players have sat the limit than there are spots.`);
     if (five.some((id) => mustSit.has(id))) warnings.push(`Shift ${k + 1}: not enough rested players, so someone stays on past ${Math.round(rules.maxOnSec / 60)} min.`);
     const problem = pairingProblem(five, rules, available, nameOf);
@@ -182,13 +264,20 @@ export function rebalance(input: RebalanceInput, nameOf: (id: string) => string 
         const count = five.filter((id) => groupOf(id) === g).length;
         if (count < slots && ids.filter((id) => groupOf(id) === g).length >= slots) {
           const label = input.groups.find((x) => x.key === g)?.label ?? g;
+          const forMinimum = five.some((id) => behind.has(id) && groupOf(id) !== g);
           warnings.push(
-            `Shift ${k + 1}: ${count === 0 ? "no" : `only ${count} of ${slots}`} ${label.toLowerCase()} on court; there aren't enough rested ${label.toLowerCase()} within your limits.`,
+            forMinimum
+              ? `Shift ${k + 1}: ${count === 0 ? "no" : `only ${count} of ${slots}`} ${label.toLowerCase()} on court, so everyone can reach the minimum minutes.`
+              : `Shift ${k + 1}: ${count === 0 ? "no" : `only ${count} of ${slots}`} ${label.toLowerCase()} on court; there aren't enough rested ${label.toLowerCase()} within your limits.`,
           );
         }
       }
     }
-    const placed = placeInSpots(previous, five, input.groups, groupOf);
+    const byRule = homeSpots ? placeByRule(previous, five, input.groups, groupOf, homeOf) : null;
+    const placed = byRule?.ids ?? placeInSpots(previous, five, input.groups, groupOf);
+    for (const x of byRule?.outOfRange ?? []) {
+      warnings.push(`Shift ${k + 1}: ${outOfRangeNote(x, nameOf)}. Nobody nearer that spot could play within your limits.`);
+    }
     shifts.push(placed);
     for (const id of ids) {
       const on = placed.includes(id);
@@ -197,7 +286,6 @@ export function rebalance(input: RebalanceInput, nameOf: (id: string) => string 
       stint.set(id, st.on === on ? { on, sec: st.sec + length } : { on, sec: length });
     }
     previous = placed;
-    void left;
   });
 
   const short = ids.filter((id) => projected.get(id)! + 1 < minSec);

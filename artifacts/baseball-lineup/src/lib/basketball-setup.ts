@@ -1,4 +1,4 @@
-import type { BasketballPlayer, BasketballRole, BasketballSettings, CourtSpot, GuardPosition, RotationInput } from "@/lib/basketball-rotation";
+import type { BasketballPlayer, BasketballRole, BasketballSettings, CourtSpot, HomePosition, RotationInput } from "@/lib/basketball-rotation";
 import type { TimeoutRule } from "@/lib/basketball-live";
 import { fivesOrder, homeSpots, savedFives, savedStarterSpots, type Fives } from "@/lib/basketball-fives";
 import { DEFAULT_FAIRNESS, type FairnessRule } from "@/lib/basketball-fairness";
@@ -10,7 +10,7 @@ const BASE = import.meta.env.BASE_URL.replace(/\/$/, "");
 
 export const BASKETBALL_SETUP_KEY = ["basketball-rotation"] as const;
 
-export interface SetupTags { role: BasketballRole; big: boolean; position: GuardPosition | null }
+export interface SetupTags { role: BasketballRole; big: boolean; position: HomePosition | null }
 export interface SetupPlayer extends SetupTags { id: number; name: string; number: number | null; tagged: boolean }
 /** The Bench Sheet's default game day: who's out and the starting order across all groups. */
 export interface SetupGameDay { absentIds: number[]; order: number[] }

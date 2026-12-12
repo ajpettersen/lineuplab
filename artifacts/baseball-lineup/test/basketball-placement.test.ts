@@ -65,6 +65,15 @@ const at = (r: ReturnType<typeof placeFive>) => Object.fromEntries(r.spots.map((
   assert.equal(fitsTheRule({ players: [p("a", 1), p("a2", 1), p("b", 2), p("d", 4), p("e", 5)] }), true);
 }
 
+// Ties: the earlier player stays at home.
+{
+  // Two 2s for the 1 and 2: the first keeps the 2 (as two guards both tagged "2" always did).
+  assert.deepEqual(at(placeFive({ players: [p("ava", 2), p("fin", 2)], spots: [1, 2] })), { fin: 1, ava: 2 });
+  assert.deepEqual(at(placeFive({ players: [p("ava", 1), p("fin", 1)], spots: [1, 2] })), { ava: 1, fin: 2 });
+  // Two 4s with the 3 and 5 taken... the first keeps the 4, the second goes to the open 3.
+  assert.deepEqual(at(placeFive({ players: [p("a", 1), p("b", 2), p("d", 4), p("d2", 4), p("e", 5)] })), { a: 1, b: 2, d2: 3, d: 4, e: 5 });
+}
+
 // Can't be met: the fewest players out of range, by the least, and it says who.
 {
   // Four guards and a center: someone has to play the 4.

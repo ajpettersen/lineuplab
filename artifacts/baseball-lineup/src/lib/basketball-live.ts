@@ -18,6 +18,7 @@
 
 import { basketsFrom, withoutBasket, type Basket } from "@workspace/scoring/basketball";
 import { placeInSpots, rebalance, type RebalanceResult, type RebalanceRules } from "./basketball-rebalance.ts";
+import { asCourtSpot, fitsTheRule, homeSpotOf, type PlacementPlayer } from "./basketball-placement.ts";
 import {
   CUSTOM_GROUP,
   gameLength,
@@ -689,7 +690,22 @@ export function secondsToFlex(s: LiveState): number | null {
 export function flexFive(s: LiveState): string[] {
   const five = coverFive(s, s.flexIds ?? []);
   const role = (id: string) => s.players.find((p) => p.id === id)?.role ?? null;
-  return five.length ? placeInSpots(fiveBySpot(s), five, groupsFor(s.settings), role) : [];
+  return five.length ? placeInSpots(fiveBySpot(s), five, groupsFor(s.settings), role, (id) => homeIn(s, id)) : [];
+}
+
+/** A player's home spot in this game: where the coach put them, else their own; null = none. */
+export function homeIn(s: Pick<LiveState, "players" | "homes">, id: string): CourtSpot | null {
+  const player = s.players.find((p) => p.id === id);
+  return player ? homeSpotOf(player, s.homes) : asCourtSpot(s.homes?.[id]);
+}
+
+/** The players as the home-spot rule sees them (free within their own group without a home spot). */
+function forPlacement(s: LiveState, ids: string[]): PlacementPlayer[] {
+  const groups = groupsFor(s.settings);
+  return ids.map((id) => {
+    const role = s.players.find((p) => p.id === id)?.role;
+    return { id, home: homeIn(s, id), groupSpots: groups.find((g) => g.key === role)?.spots };
+  });
 }
 
 /** The coach's picks made up to a full five: open spots go to whoever is on court, then the least time. */
@@ -701,7 +717,14 @@ function coverFive(s: LiveState, ids: string[]): string[] {
   const fill = inGame
     .filter((id) => !picks.includes(id))
     .sort((a, b) => Number(on.includes(b)) - Number(on.includes(a)) || (s.playedSec[a] ?? 0) - (s.playedSec[b] ?? 0));
-  return [...picks, ...fill].slice(0, 5);
+  // With home spots: an open place goes to the first of them who can play it within a step of home.
+  if (![...picks, ...fill].some((id) => homeIn(s, id) !== null)) return [...picks, ...fill].slice(0, 5);
+  const five = [...picks];
+  while (five.length < 5 && fill.length) {
+    const k = Math.max(0, fill.findIndex((id) => fitsTheRule({ players: forPlacement(s, [...five, id]) })));
+    five.push(...fill.splice(k, 1));
+  }
+  return five;
 }
 
 // ── Manual sub: the coach's own five, mid game ───────────────────────────
@@ -734,7 +757,17 @@ export function pairsForFive(s: LiveState, ids: string[], chosen: { in: string; 
   };
   // The coach's fives: the same spot in the other five first.
   if (s.homes) match((a, b) => !!s.homes![a] && s.homes![a] === s.homes![b]);
+  // Home spots: whoever comes in takes the place of someone at their own spot, then one next to it.
+  const spotOf = (id: string) => (on.length === 5 ? on.indexOf(id) + 1 : 0);
+  const stepsTo = (a: string, b: string) => {
+    const home = homeIn(s, a);
+    return home !== null && spotOf(b) > 0 ? Math.abs(home - spotOf(b)) : null;
+  };
+  match((a, b) => role(a) === role(b) && stepsTo(a, b) === 0);
+  match((a, b) => role(a) === role(b) && stepsTo(a, b) === 1);
   match((a, b) => role(a) === role(b));
+  match((a, b) => stepsTo(a, b) === 0);
+  match((a, b) => stepsTo(a, b) === 1);
   outs.forEach((out, i) => ins[i] && pairs.push({ in: ins[i], out }));
   return pairs;
 }
@@ -1174,7 +1207,11 @@ export function openSpots(s: LiveState): number {
 export function addToCourt(s: LiveState, now: number, id: string): LiveState {
   if (openSpots(s) === 0 || !bench(s).includes(id)) return s;
   return offPlanChange(s, now, (y) => alsoOnPlan(y, (x) => {
-    const to = x.groups.findIndex((g, i) => (x.queues[i]?.length ?? 0) < g.spots.length);
+    // The group that's short; with a home spot, the short group nearest to it.
+    const short = x.groups.map((g, i) => ({ g, i })).filter(({ g, i }) => (x.queues[i]?.length ?? 0) < g.spots.length);
+    const home = homeIn(x, id);
+    const far = (g: PositionGroup) => (home === null ? 0 : Math.min(...g.spots.map((spot) => Math.abs(spot - home))));
+    const to = short.length ? short.reduce((a, b) => (far(b.g) < far(a.g) ? b : a)).i : -1;
     if (to < 0) return x;
     const moved = x.queues.map((q, i) => removeFrom(q, x.starts[i], id));
     return {
@@ -1304,8 +1341,10 @@ export function moveOnCourt(s: LiveState, now: number, current: { spot: CourtSpo
       const queue = [...x.queues[0]];
       // Short-handed there may be nobody at that spot to trade with.
       if (to > Math.min(5, queue.length)) return x;
+      const other = queue[to - 1];
       [queue[from - 1], queue[to - 1]] = [queue[to - 1], queue[from - 1]];
-      return { ...x, queues: [queue] };
+      // Remembered as their spots for this game, so a later Rebalance keeps them within a step.
+      return { ...x, queues: [queue], homes: { ...x.homes, [id]: to, ...(other ? { [other]: from } : {}) } };
     });
   }
   const other = Object.keys(before).find((x) => before[x] === to);
@@ -1402,6 +1441,7 @@ export function planRebalance(
         targetSec: targets.get(p.id)?.targetSec ?? 0,
         on: on.has(p.id) && s.phase !== "halftime" ? true : on.has(p.id),
         stintSec: stintSec(s, p.id),
+        home: homeIn(s, p.id),
       })),
       spotOrder: fiveBySpot(s),
       currentLeftSec,

@@ -14,10 +14,13 @@
 
 export type CourtSpot = 1 | 2 | 3 | 4 | 5;
 export type GuardPosition = "1" | "2";
+/** A player's home spot as saved in their tags: the 1–5 they play (or the spot next to it). */
+export type HomePosition = "1" | "2" | "3" | "4" | "5";
 /** A position group key: "guard", "front", "forward", "center", "perimeter", "big" or "all". */
 export type BasketballRole = string;
 
 import { hasPairingRules, pairingProblems, type PairingRules } from "./basketball-pairing.ts";
+import { asCourtSpot, outOfRangeNote, placeFive, type Placement, type PlacementPlayer } from "./basketball-placement.ts";
 
 export interface PositionGroup {
   key: BasketballRole;
@@ -89,8 +92,8 @@ export interface BasketballPlayer {
   role: BasketballRole;
   /** A 4/5 who can anchor the paint (used by the front court and spot placement). */
   big?: boolean;
-  /** Optional: which guard spot they play. */
-  position?: GuardPosition | null;
+  /** Optional: their home spot, 1–5 (lib/basketball-placement.ts). Guards used to be the only ones with one (1 or 2). */
+  position?: HomePosition | null;
 }
 
 export interface BasketballSettings {
@@ -154,7 +157,9 @@ export function roleIn(layoutId: GroupLayoutId | undefined, player: Pick<Basketb
   const layout = GROUP_LAYOUTS[layoutId ?? "guards-front"] ?? GROUP_LAYOUTS["guards-front"];
   const keys = layout.groups.map((g) => g.key);
   if (keys.includes(player.role)) return player.role;
-  const guardish = player.role === "guard" || (player.role === "perimeter" && !!player.position) || (player.role === "all" && !!player.position);
+  // Only a guard spot says "guard": a home spot of 3–5 doesn't.
+  const guardSpot = player.position === "1" || player.position === "2";
+  const guardish = player.role === "guard" || (player.role === "perimeter" && guardSpot) || (player.role === "all" && guardSpot);
   const big = !!player.big || player.role === "center" || player.role === "big";
   switch (layout.id) {
     case "guards-front":
@@ -654,6 +659,24 @@ export function buildRotation(input: RotationInput): RotationResult {
     }
   }
 
+  // Home spots: say where the rotation puts someone more than a step from theirs (never silently).
+  if (!custom) {
+    const gameHomes = input.homes ?? input.starterSpots ?? null;
+    const far: { at: string; note: string }[] = [];
+    let before: Map<string, CourtSpot> | null = null;
+    for (const row of halves.flatMap(h => h.rows)) {
+      if (row.flex) continue;
+      const placed = courtPlacement(groups.map((g, i) => ({ ids: row.groups[i]?.ids ?? [], spots: g.spots })), present, before, gameHomes);
+      if (!placed) break;
+      before = new Map(placed.spots.flatMap(x => (x.spot ? [[x.id, x.spot] as [string, CourtSpot]] : [])));
+      for (const x of placed.outOfRange) far.push({ at: describe(row.shift), note: outOfRangeNote(x, id => name.get(id) ?? id) });
+    }
+    if (far.length) {
+      const shiftCount = new Set(far.map(x => x.at)).size;
+      warnings.push(`Home spots: in ${plural(shiftCount, "shift")} someone plays more than one spot from home (first: ${far[0].at}, ${far[0].note}). Change the starting order or a home spot to fix it.`);
+    }
+  }
+
   const minutes: MinutesLine[] = present.map(p => {
     let played = 0;
     let longestSit = 0;
@@ -797,6 +820,8 @@ export function stickySpots(
   previous: Map<string, CourtSpot> | null,
   homes: Record<string, CourtSpot> | null = null,
 ): { spot: CourtSpot | null; id: string }[] {
+  const byRule = courtPlacement(onCourt, players, previous, homes);
+  if (byRule) return byRule.spots;
   const byId = new Map(players.map((p) => [p.id, p]));
   const taken = new Map<CourtSpot, string>();
   const all = onCourt.flatMap((g) => g.ids);
@@ -827,6 +852,45 @@ export function stickySpots(
     .map((s) => ({ spot: s, id: taken.get(s)! }));
   for (const id of unplaced) spots.push({ spot: null, id });
   return spots;
+}
+
+/**
+ * The same five placed by the home-spot rule (lib/basketball-placement.ts):
+ * each player at their home spot or the one next to it, with who had to go
+ * further. A home spot is the coach's for this game (`homes`), else the
+ * player's own. Null when nobody on court has one: then nothing changes from
+ * before there were home spots, and stickySpots places them the old way.
+ */
+export function courtPlacement(
+  onCourt: { ids: string[]; spots: CourtSpot[] }[],
+  players: BasketballPlayer[],
+  previous: Map<string, CourtSpot> | null = null,
+  homes: Record<string, CourtSpot> | null = null,
+): Placement | null {
+  const byId = new Map(players.map((p) => [p.id, p]));
+  const homeOf = (id: string) => asCourtSpot(homes?.[id]) ?? asCourtSpot(byId.get(id)?.position);
+  const all = onCourt.flatMap((g) => g.ids);
+  if (!all.some((id) => homeOf(id) !== null)) return null;
+  const name = (id: string) => byId.get(id)?.name ?? id;
+  // Ties as before: a group's non-Bigs take its lower spots, its Bigs the higher ones.
+  const inOrder: PlacementPlayer[] = onCourt.flatMap((g) => {
+    const others = g.ids.filter((id) => !byId.get(id)?.big).sort((a, b) => name(a).localeCompare(name(b)));
+    const bigs = g.ids.filter((id) => byId.get(id)?.big).sort((a, b) => name(b).localeCompare(name(a)));
+    return [...others, ...bigs].map((id) => ({ id, home: homeOf(id), groupSpots: g.spots }));
+  });
+  const room = onCourt.reduce((n, g) => n + g.spots.length, 0) >= 5;
+  const spots = room ? undefined : [...new Set(onCourt.flatMap((g) => g.spots))];
+  const staying = all.filter((id) => previous?.has(id));
+  // The coach's fives, when nearly everyone changes: the new group's own spots are exact.
+  const exact = homes && onCourt.length === 1 && staying.length <= 2
+    ? Object.fromEntries(all.filter((id) => !staying.includes(id) && homes[id]).map((id) => [id, homes[id]]))
+    : null;
+  return placeFive({
+    players: inOrder,
+    spots,
+    pinned: exact,
+    previous: previous ? Object.fromEntries(staying.map((id) => [id, previous.get(id)!])) : null,
+  });
 }
 
 /** Spot labels for a layout: "PG", "SG", … with the group initial for flexible spots. */
