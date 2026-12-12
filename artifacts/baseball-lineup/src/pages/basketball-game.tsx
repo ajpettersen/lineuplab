@@ -47,6 +47,7 @@ import { toastError } from "@/lib/toast-error";
 import { QuickScoreDialog } from "@/components/quick-score-dialog";
 import { LimitWarning } from "@/components/basketball/limit-warning";
 import { handEditProblem, planRows, toSave, tradeInShift } from "@/lib/basketball-plan-edit";
+import { noSubLabel } from "@/lib/basketball-sub-label";
 import { AlertDialog, AlertDialogAction, AlertDialogCancel, AlertDialogContent, AlertDialogDescription, AlertDialogFooter, AlertDialogHeader, AlertDialogTitle } from "@/components/ui/alert-dialog";
 import { SeasonPriorityButton, SeasonPriorityNotes, useSeasonPriority } from "@/components/basketball/season-priority";
 import { FlexFiveDialog, FlexLengthField, type FlexChoice } from "@/components/basketball/flex-controls";
@@ -55,6 +56,8 @@ import { WhoPlayed } from "@/components/basketball/who-played";
 import { LiveSubs } from "@/components/basketball/live-subs";
 import { DeleteGameButton } from "@/components/delete-game-button";
 import { hasPlay, liveQueryFn, liveQueryKey } from "@/lib/basketball-reset";
+import { planOffNote } from "@/lib/basketball-plan-off";
+import { startedWithoutPlay } from "@/lib/basketball-live";
 import { BASKETBALL_SEASON_KEY } from "@/lib/basketball-season";
 import { ShareGameDialog } from "@/components/basketball/share-game-dialog";
 import { FixOrderForRules } from "@/components/basketball/fix-order-button";
@@ -90,6 +93,8 @@ import {
   hasOwnPlan,
   rotationPlayers,
   saveGameLineup,
+  LineupChanged,
+  LINEUP_CHANGED,
   type BasketballSetup,
   type GameLineup,
   normalizeSetup,
@@ -172,6 +177,7 @@ function SetLineupDialog({
   initial,
   onSave,
   saving,
+  finished = false,
 }: {
   open: boolean;
   onClose: () => void;
@@ -179,8 +185,11 @@ function SetLineupDialog({
   initial: GameLineup | null;
   onSave: (lineup: GameLineup) => void;
   saving: boolean;
+  /** The game is over: nothing here is "before the game" any more. */
+  finished?: boolean;
 }) {
   const players = useMemo(() => rotationPlayers(setup), [setup]);
+  const [askDropPlan, setAskDropPlan] = useState(false);
   const start: GameLineup = initial ?? { ...setup.gameDay, subSize: setup.defaultSubSize ?? 0 };
   const [absent, setAbsent] = useState<Set<string>>(() => new Set(start.absentIds.map(String)));
   const [order, setOrder] = useState<string[]>(() => start.order.map(String));
@@ -321,14 +330,14 @@ function SetLineupDialog({
         <DialogHeader>
           <DialogTitle>{initial ? "Edit lineup" : "Set lineup"}</DialogTitle>
           <DialogDescription>
-            Who's here, how many sub at a time, and who starts. You can change it any time before the game.
+            Who's here, how many sub at a time, and who starts.{finished ? "" : " You can change it any time before the game."}
           </DialogDescription>
         </DialogHeader>
 
         <div className="space-y-5">
           {hasPlan && (
             <label className="flex cursor-pointer items-start gap-3 rounded-md border-2 border-primary/40 bg-primary/5 p-3 text-sm">
-              <Checkbox checked={keepPlan} onCheckedChange={(v) => setKeepPlan(v === true)} className="mt-0.5" />
+              <Checkbox checked={keepPlan} onCheckedChange={(v) => (v === true ? setKeepPlan(true) : setAskDropPlan(true))} className="mt-0.5" />
               <span>
                 <span className="font-semibold">Follow my own plan</span>
                 <span className="block text-muted-foreground">
@@ -504,6 +513,28 @@ function SetLineupDialog({
           </Button>
         </DialogFooter>
       </DialogContent>
+      {/* Unticking throws the coach's plan away at the next save: ask first. */}
+      <AlertDialog open={askDropPlan} onOpenChange={(o) => !o && setAskDropPlan(false)}>
+        <AlertDialogContent>
+          <AlertDialogHeader>
+            <AlertDialogTitle>Stop following your own plan?</AlertDialogTitle>
+            <AlertDialogDescription>
+              When you save, the app's rotation replaces your shift-by-shift plan for this game. Your plan can't be brought back.
+            </AlertDialogDescription>
+          </AlertDialogHeader>
+          <AlertDialogFooter>
+            <AlertDialogCancel>Keep my plan</AlertDialogCancel>
+            <AlertDialogAction
+              onClick={() => {
+                setKeepPlan(false);
+                setAskDropPlan(false);
+              }}
+            >
+              Stop following it
+            </AlertDialogAction>
+          </AlertDialogFooter>
+        </AlertDialogContent>
+      </AlertDialog>
     </Dialog>
   );
 }
@@ -529,6 +560,8 @@ export default function BasketballGame() {
     enabled: !!id,
     queryFn: () => fetchGameLineup(id),
     select: normalizeLineup,
+    // Coming back to this page: it may have been changed on another device meanwhile.
+    refetchOnWindowFocus: "always",
   });
   // The shared live game (the same copy Reset and Subs during the game use), to say in the delete confirm if it's being played.
   const { data: live } = useQuery({ queryKey: liveQueryKey(id), enabled: !!id && canEdit, queryFn: liveQueryFn(qc, id) });
@@ -549,22 +582,34 @@ export default function BasketballGame() {
       if (!current) return;
       const next: GameLineup = { ...current, ...change };
       if (setup && next.shiftMinutes === setup.settings.shiftMinutes) next.shiftMinutes = null;
+      // Saved on the stamp of the lineup this page read; shown at once.
+      const save = saveGameLineup(qc, id, next);
       qc.setQueryData(gameLineupKey(id), next);
-      await saveGameLineup(id, next);
+      await save;
     },
     onError: (err) => {
+      // Changed on another device: the page now shows that plan, and nothing of this change was stored.
+      // A change that was waiting behind the refused one was dropped unsent: the coach has been told once.
+      if (err instanceof LineupChanged) return void (err.behindRefusal || toast({ variant: "destructive", ...LINEUP_CHANGED, duration: 12000 }));
       toastError(toast, "Couldn't save the change", err);
       void qc.invalidateQueries({ queryKey: gameLineupKey(id) });
     },
   });
   const saveLineup = useMutation({
-    mutationFn: (l: GameLineup) => saveGameLineup(id, l),
+    mutationFn: (l: GameLineup) => saveGameLineup(qc, id, l),
     onSuccess: async () => {
       setLineupOpen(false);
       await qc.invalidateQueries({ queryKey: gameLineupKey(id) });
       toast({ title: "Lineup saved" });
     },
-    onError: (err) => toastError(toast, "Couldn't save the lineup", err),
+    onError: (err) => {
+      if (err instanceof LineupChanged) {
+        // What was being edited was made on a lineup that is gone: close it and show the one saved now.
+        setLineupOpen(false);
+        return void (err.behindRefusal || toast({ variant: "destructive", ...LINEUP_CHANGED, duration: 12000 }));
+      }
+      toastError(toast, "Couldn't save the lineup", err);
+    },
   });
   const [editOpen, setEditOpen] = useState(false);
   const [shareOpen, setShareOpen] = useState(false);
@@ -685,6 +730,8 @@ export default function BasketballGame() {
       : [];
   const presentCount = setup && lineup ? setup.players.length - lineup.absentIds.length : 0;
 
+  // Who stands at spots 1–5 in a shift, for telling "the same five" from "the same five at other spots".
+  const atSpots = (m: Map<CourtSpot, string>) => ([1, 2, 3, 4, 5] as CourtSpot[]).map((k) => m.get(k));
   const GridRow = ({ row, first }: { row: RotationRow; first: boolean }) => {
     const spots = spotsByShift.get(row.shift) ?? new Map<CourtSpot, string>();
     return (
@@ -710,7 +757,7 @@ export default function BasketballGame() {
               ) : (
                 <span className="font-semibold text-muted-foreground">Coach's pick</span>
               )}
-              {canEdit && row.pick !== undefined && rotation && row.shift === rotation.halves.flatMap((h) => h.rows).find((r) => r.flex)?.shift && (
+              {canEdit && !started && row.pick !== undefined && rotation && row.shift === rotation.halves.flatMap((h) => h.rows).find((r) => r.flex)?.shift && (
                 <Button size="sm" variant="outline" className="h-8" onClick={() => setFlexOpen(true)}>{row.pick ? "Change" : "Pick closing five"}</Button>
               )}
             </div>
@@ -728,7 +775,7 @@ export default function BasketballGame() {
                       name={nameOf(pid)}
                       color={color(pid)}
                       picked={pickedShift?.shift === row.shift && pickedShift.id === pid}
-                      dim={!!pickedShift && pickedShift.shift !== row.shift}
+                      dim={quickSave.isPending || (!!pickedShift && pickedShift.shift !== row.shift)}
                       label={`${nameOf(pid)}, ${row.clock}, spot ${spot}. Tap, then tap another player in this row to trade.`}
                       onTap={() => tapPlayer(row.shift, pid)}
                     />
@@ -748,7 +795,7 @@ export default function BasketballGame() {
                         color=""
                         muted
                         picked={pickedShift?.shift === row.shift && pickedShift.id === pid}
-                        dim={!!pickedShift && pickedShift.shift !== row.shift}
+                        dim={quickSave.isPending || (!!pickedShift && pickedShift.shift !== row.shift)}
                         label={`${nameOf(pid)}, ${row.clock}, sitting. Tap, then tap a player on the floor in this row to trade.`}
                         onTap={() => tapPlayer(row.shift, pid)}
                       />
@@ -763,7 +810,7 @@ export default function BasketballGame() {
                   <div><span className="font-bold text-red-700">Out</span> {row.out.join(", ")}</div>
                 </>
               ) : (
-                <span className="text-muted-foreground">Starters</span>
+                <span className="text-muted-foreground">{noSubLabel(row.shift, atSpots(spots), spotsByShift.has(row.shift - 1) ? atSpots(spotsByShift.get(row.shift - 1)!) : null)}</span>
               )}
             </td>
           </>
@@ -894,7 +941,7 @@ export default function BasketballGame() {
                         size="icon"
                         className="h-9 w-9"
                         aria-label="Shorter shifts"
-                        disabled={quickSave.isPending || shiftMinutes <= 0.5}
+                        disabled={quickSave.isPending || started || shiftMinutes <= 0.5}
                         onClick={() => okToRetime() && quickSave.mutate({ shiftMinutes: Math.max(0.5, shiftMinutes - 0.5) })}
                       >
                         −
@@ -906,7 +953,7 @@ export default function BasketballGame() {
                         size="icon"
                         className="h-9 w-9"
                         aria-label="Longer shifts"
-                        disabled={quickSave.isPending || shiftMinutes + 0.5 > setup.settings.halfMinutes}
+                        disabled={quickSave.isPending || started || shiftMinutes + 0.5 > setup.settings.halfMinutes}
                         onClick={() => okToRetime() && quickSave.mutate({ shiftMinutes: Math.min(setup.settings.halfMinutes, shiftMinutes + 0.5) })}
                       >
                         +
@@ -922,7 +969,7 @@ export default function BasketballGame() {
                           type="button"
                           role="radio"
                           aria-checked={lineup.subSize === n}
-                          disabled={quickSave.isPending}
+                          disabled={quickSave.isPending || started}
                           onClick={() => {
                             if (n === lineup.subSize) return;
                             const here = setup.players.length - lineup.absentIds.length;
@@ -935,7 +982,7 @@ export default function BasketballGame() {
                                   : { customShifts: null }),
                             });
                           }}
-                          className={`h-9 w-9 rounded-md border-2 text-sm font-bold ${lineup.subSize === n ? "border-primary bg-primary text-primary-foreground" : "border-border bg-background hover:bg-muted"}`}
+                          className={`h-9 w-9 rounded-md border-2 text-sm font-bold ${lineup.subSize === n ? "border-primary bg-primary text-primary-foreground" : "border-border bg-background hover:bg-muted"} ${started ? "cursor-not-allowed opacity-60" : ""}`}
                         >
                           {n}
                         </button>
@@ -947,7 +994,7 @@ export default function BasketballGame() {
                     <FlexLengthField
                       value={flexChoice}
                       maxMinutes={setup.settings.halfMinutes}
-                      disabled={quickSave.isPending}
+                      disabled={quickSave.isPending || started}
                       onChange={(choice) => {
                         if (!okToRetime()) return;
                         const f = flexSettings(choice, setup);
@@ -956,6 +1003,12 @@ export default function BasketballGame() {
                     />
                   </div>
                   {quickSave.isPending && <Loader2 className="h-4 w-4 animate-spin text-muted-foreground" />}
+                  {/* Once started, the game is run from the court display's own copy. Said once, here, for these controls and the trades below. */}
+                  {started && (
+                    <p className="basis-full text-sm text-muted-foreground" data-testid="plan-controls-off">
+                      {planOffNote({ finished: game.status === "completed", noRealPlay: !!live?.state && startedWithoutPlay(live.state) })}
+                    </p>
+                  )}
                 </div>
               )}
               {lineupLoading || !setup ? (
@@ -988,19 +1041,22 @@ export default function BasketballGame() {
                       <p aria-hidden="true" className="invisible col-start-1 row-start-1 px-3 py-2 font-semibold">
                         {setup.players.reduce((longest, p) => (p.name.length > longest.length ? p.name : longest), "")} picked at 20:00. Now tap who they trade with in the same row. This changes who starts.
                       </p>
-                      <p aria-hidden={pickedShift !== null} className={`col-start-1 row-start-1 rounded-md bg-muted px-3 py-2 ${pickedShift ? "invisible" : ""}`}>
+                      <p aria-hidden={pickedShift !== null || quickSave.isPending} className={`col-start-1 row-start-1 rounded-md bg-muted px-3 py-2 ${pickedShift || quickSave.isPending ? "invisible" : ""}`}>
                         <b>To change a shift, tap a player, then another in the same row</b>: they trade. Tap someone on the bench to bring them in.
                       </p>
-                      {pickedShift && (
+                      {quickSave.isPending && (
+                        <p className="col-start-1 row-start-1 flex items-center gap-2 rounded-md bg-muted px-3 py-2 font-semibold" data-testid="trade-saving">
+                          <Loader2 className="h-4 w-4 shrink-0 animate-spin" aria-hidden="true" /> Saving… Taps wait until it's saved.
+                        </p>
+                      )}
+                      {pickedShift && !quickSave.isPending && (
                         <p className="col-start-1 row-start-1 rounded-md bg-primary px-3 py-2 font-semibold text-primary-foreground">
                           {nameOf(pickedShift.id)} picked at {rotation.halves.flatMap((h) => h.rows).find((r) => r.shift === pickedShift.shift)?.clock}. Now tap who they trade with in the same row.
                           {pickedShift.shift === 0 ? " This changes who starts." : ""}
                         </p>
                       )}
                     </div>
-                  ) : canEdit && started && game.status !== "completed" ? (
-                    <p className="mb-2 rounded-md bg-muted px-3 py-2 text-sm" data-testid="trade-hint">The game has started, so the plan can't be changed here. Changes are made on the court display.</p>
-                  ) : canEdit && editProblem && game.status !== "completed" ? (
+                  ) : canEdit && !started && editProblem && game.status !== "completed" ? (
                     <p className="mb-2 rounded-md bg-muted px-3 py-2 text-sm" data-testid="trade-hint">{editProblem}</p>
                   ) : null}
                   <div className="overflow-x-auto">
@@ -1214,6 +1270,7 @@ export default function BasketballGame() {
           initial={lineup ?? null}
           onSave={(l) => saveLineup.mutate(l)}
           saving={saveLineup.isPending}
+          finished={game.status === "completed"}
         />
       )}
 

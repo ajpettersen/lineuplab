@@ -1,4 +1,4 @@
-import { useRef, type TouchEvent } from "react";
+import { createContext, useRef, type TouchEvent } from "react";
 
 /**
  * A finger that drifts less than this is counted as a tap the moment it lifts (the same 8 px the hold-to-drag
@@ -88,3 +88,6 @@ export function useTileTap(tap: (id: string) => void) {
     },
   };
 }
+
+/** For screens whose tiles sit several components down (the court display): the page's taps, handed to each tile. */
+export const TileTaps = createContext<Pick<ReturnType<typeof useTileTap>, "touch" | "click"> | null>(null);

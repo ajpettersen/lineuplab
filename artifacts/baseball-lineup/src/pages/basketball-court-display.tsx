@@ -1,6 +1,7 @@
 import { AddPlayerDialog, OvertimeDialog } from "@/components/basketball/overtime-dialogs";
 import { SpotSelect } from "@/components/basketball/spot-select";
-import { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import { useCallback, useContext, useEffect, useMemo, useRef, useState } from "react";
+import { TileTaps, useTileTap } from "@/components/basketball/use-tile-tap";
 import {
   DndContext,
   DragOverlay,
@@ -71,6 +72,8 @@ import {
   fetchBasketballSetup,
   fetchGameLineup,
   saveGameLineup,
+  LineupChanged,
+  LINEUP_CHANGED,
   timeoutRuleFor,
   type GameLineup,
   normalizeLineup,
@@ -256,7 +259,10 @@ function usePlayerDnd(id: string) {
     drag.setNodeRef(node);
     drop.setNodeRef(node);
   };
-  return { ref, attributes: drag.attributes, listeners: drag.listeners, isDragging: drag.isDragging, isOver: drop.isOver && !drag.isDragging };
+  // One press is one tap, however long the finger stays down (see useTileTap).
+  const taps = useContext(TileTaps);
+  const listeners = taps ? { ...drag.listeners, ...taps.touch(id, drag.listeners?.onTouchStart) } : drag.listeners;
+  return { ref, attributes: drag.attributes, listeners, tap: (fallback: (id: string) => void) => (taps ? taps.click(id) : fallback(id)), isDragging: drag.isDragging, isOver: drop.isOver && !drag.isDragging };
 }
 
 /** A foul button gets louder as the player nears fouling out. */
@@ -286,7 +292,7 @@ function CourtToken({
   minutes: string;
   onTap: (id: string) => void;
 }) {
-  const { ref, attributes, listeners, isDragging, isOver } = usePlayerDnd(id);
+  const { ref, attributes, listeners, tap, isDragging, isOver } = usePlayerDnd(id);
   const [x, y] = SPOT_XY[spot];
   return (
     <button
@@ -294,7 +300,7 @@ function CourtToken({
       type="button"
       {...attributes}
       {...listeners}
-      onClick={() => onTap(id)}
+      onClick={() => tap(onTap)}
       aria-label={`${spot} ${SPOT_LABEL[spot]}: ${name}. Drag onto a bench player to sub, or tap.`}
       className={`absolute flex -translate-x-1/2 -translate-y-1/2 touch-none select-none flex-col items-center ${isDragging ? "opacity-30" : ""}`}
       style={{ left: `${(x / 500) * 100}%`, top: `${((y + 14) / 470) * 100}%` }}
@@ -385,7 +391,7 @@ function BenchRow({
   status?: "owed" | "on-track" | "over";
   pace?: Parameters<typeof PaceChip>[0]["pace"];
 }) {
-  const { ref, attributes, listeners, isDragging, isOver } = usePlayerDnd(id);
+  const { ref, attributes, listeners, tap, isDragging, isOver } = usePlayerDnd(id);
   return (
     <li
       className={`flex min-h-0 items-center gap-2 overflow-hidden rounded-md border px-2 ${compact ? "py-1.5" : "py-0.5"} ${isDragging ? "opacity-30" : ""} ${
@@ -397,7 +403,7 @@ function BenchRow({
         type="button"
         {...attributes}
         {...listeners}
-        onClick={() => onTap(id)}
+        onClick={() => tap(onTap)}
         aria-label={`${name} on the bench. Drag onto a player on the court to sub, or tap.`}
         className={`flex min-w-0 flex-1 touch-none select-none items-center gap-2 text-left ${compact ? "min-h-10" : "h-full min-h-9"}`}
       >
@@ -830,10 +836,13 @@ export default function BasketballCourtDisplay({ framed = false }: { /** Already
 
   // Drop a player on another to swap them (bench ↔ court, or across groups),
   // or on the out-of-game area to take them out.
-  const onDragEnd = ({ active, over }: DragEndEvent) => {
+  const onDragEnd = ({ active, over, delta }: DragEndEvent) => {
     setDragging(null);
-    if (!over) return;
     const from = String(active.id).replace(/^player:/, "");
+    // A finger that rested on a player and lifted without going anywhere: a tap, not a drag.
+    if (taps.dragEndWasTap(from, delta)) return;
+    setSelected(null);
+    if (!over) return;
     if (over.id === "out") return act((s, t) => takeOut(s, t, from));
     const to = String(over.id).replace(/^player:/, "");
     if (to !== from) swap(from, to);
@@ -845,6 +854,7 @@ export default function BasketballCourtDisplay({ framed = false }: { /** Already
     if (selected === id) return setSelected(null);
     swap(selected, id);
   };
+  const taps = useTileTap(tapPlayer);
 
   if (isLoading || !view) {
     return (
@@ -1341,8 +1351,10 @@ export default function BasketballCourtDisplay({ framed = false }: { /** Already
           ids: ids ? ids.filter((id) => /^\d+$/.test(id)).map(Number) : gameLineup.flex?.ids ?? [],
         },
       };
+      const save = saveGameLineup(qc, gameId, next);
       qc.setQueryData(gameLineupKey(gameId), next);
-      saveGameLineup(gameId, next).catch((err) => {
+      save.catch((err) => {
+        if (err instanceof LineupChanged) return void (err.behindRefusal || toast({ variant: "destructive", ...LINEUP_CHANGED, duration: 12000 }));
         toastError(toast, "Couldn't save the flex", err);
         void qc.invalidateQueries({ queryKey: gameLineupKey(gameId) });
       });
@@ -1864,12 +1876,14 @@ export default function BasketballCourtDisplay({ framed = false }: { /** Already
         sensors={sensors}
         onDragStart={(e: DragStartEvent) => {
           setDragging(String(e.active.id).replace(/^player:/, ""));
-          setSelected(null);
+          taps.dragStart();
           setFoulNote(null);
         }}
+        onDragMove={({ delta }) => taps.dragMove(delta)}
         onDragCancel={() => setDragging(null)}
         onDragEnd={onDragEnd}
       >
+      <TileTaps.Provider value={taps}>
       <main
         className={`flex flex-1 flex-col gap-2 p-2 pad:grid pad:min-h-0 pad:gap-3 pad:px-5 pad:py-3 low:py-1.5 pad:portrait:grid-rows-[minmax(0,1fr)_auto] pad:landscape:grid-cols-[minmax(0,1.15fr)_minmax(0,1fr)] pad:landscape:grid-rows-1`}
       >
@@ -1929,6 +1943,7 @@ export default function BasketballCourtDisplay({ framed = false }: { /** Already
           <span className="rounded-full border-2 border-primary bg-background px-3 py-1.5 text-lg font-bold shadow-lg">{nameOf(dragging)}</span>
         )}
       </DragOverlay>
+      </TileTaps.Provider>
       </DndContext>
       )}
 
