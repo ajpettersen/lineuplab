@@ -363,7 +363,7 @@ function SetLineupDialog({
                   ))}
                 </div>
                 <p className="mt-2 text-xs text-muted-foreground">
-                  The starters show where they play. Pick another spot and whoever has it trades with them. Use the arrows (or drag) to change who starts. Everyone below the starters comes in, in this order, for a player in the same group.
+                  The starters show where they play. Pick another spot and whoever has it trades with them. To change who starts, tap two players in the same column and they trade places, hold and drag one, or use the arrows. Everyone below the starters comes in, in this order, for a player in the same group.
                 </p>
                 {!keepPlan && <SeasonPriorityNotes notes={priority.notes} />}
               </>
