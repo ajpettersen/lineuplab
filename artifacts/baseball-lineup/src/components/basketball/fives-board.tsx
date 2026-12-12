@@ -77,19 +77,23 @@ export function FivesBoard({ fives, onChange, nameOf, detailOf }: { fives: Fives
     <DndContext
       sensors={sensors}
       collisionDetection={pointerWithin}
-      onDragStart={(e) => {
-        setDragging(String(e.active.id));
-        setPicked(null);
-      }}
+      onDragStart={(e) => setDragging(String(e.active.id))}
       onDragCancel={() => setDragging(null)}
-      onDragEnd={({ active, over }) => {
+      onDragEnd={({ active, over, delta }) => {
         setDragging(null);
+        // A finger resting on a tile a moment longer than a quick tap starts a drag and the click never comes: lifted without moving, it was a tap.
+        if (Math.hypot(delta.x, delta.y) < 8) return void tap(String(active.id));
+        setPicked(null);
         if (over && over.id !== active.id) trade(String(active.id), String(over.id));
       }}
     >
-      <p className={`mb-2 rounded-md px-3 py-2 text-sm font-semibold ${picked ? "bg-primary text-primary-foreground" : "bg-muted"}`} aria-live="polite">
-        {picked ? `Now tap who ${nameOf(picked)} trades places with.` : "To change it, tap two players and they trade places (or drag one onto the other). Use the spot menu to move someone on the floor."}
-      </p>
+      {/* Both wordings share one grid cell, so the bar keeps the height of the longer one and no tile moves when a player is picked. */}
+      <div className="mb-2 grid text-sm font-semibold" aria-live="polite">
+        <p aria-hidden={picked !== null} className={`col-start-1 row-start-1 rounded-md bg-muted px-3 py-2 ${picked ? "invisible" : ""}`}>
+          To change it, tap two players and they trade places (or drag one onto the other). Use the spot menu to move someone on the floor.
+        </p>
+        {picked && <p className="col-start-1 row-start-1 rounded-md bg-primary px-3 py-2 text-primary-foreground">Now tap who {nameOf(picked)} trades places with.</p>}
+      </div>
       <div className="grid grid-cols-2 gap-2 sm:gap-3">
         {list("First five", "Starts the game", fives.first, true)}
         {hasSecond && list("Second five", "In at the first sub", fives.second, false)}
