@@ -1343,7 +1343,7 @@ export function undoLast(s: LiveState, now: number): LiveState {
   const forgotten = new Set(leaving.filter(unused));
   const without = <T>(byId: Record<string, T>) => Object.fromEntries(Object.entries(byId).filter(([id]) => !forgotten.has(id)));
   const nextFive = settled.nextFive ?? previous.nextFive ?? null;
-  return {
+  const back: LiveState = {
     ...settled,
     ...previous,
     // In overtime there are no planned subs to go back to.
@@ -1356,6 +1356,10 @@ export function undoLast(s: LiveState, now: number): LiveState {
     outIds: [...new Set([...settled.outIds, ...leaving])].filter((id) => !inQueues.has(id) && !forgotten.has(id)),
     undo: settled.undo.slice(0, -1),
   };
+  // Undo can go back to a lineup saved with no floor: a change made before tip-off (nothing is saved until
+  // Start), or one made before floors were saved. In a started game the floor is then saved as it is drawn
+  // from scratch, so the open page and a device opening the page now draw the same five at the same spots.
+  return back.phase !== "pregame" && !back.script && !floorNow(back) ? { ...back, floor: asFloor(spotsAsIs(back)) } : back;
 }
 
 /** The spots the coach traded to, while those five are the ones on court. */
@@ -1367,11 +1371,18 @@ export function spotsNow(s: LiveState): Record<string, CourtSpot> | null {
 type Pair = { in: string; out: string };
 type Floor = Record<string, CourtSpot>;
 
-/** Do these spots name exactly the players on court, each at a spot of their own? */
+/**
+ * Do these spots name exactly the players on court, each at a spot of their own, 1 to 5?
+ * Anything else (a list, text, a spot of 9 or "left", two players at one spot, a player missing or extra) is
+ * not a floor: it is ignored and the floor is placed as if none were saved. The app never writes one, but the
+ * court page must not go blank mid-game over bad saved data.
+ */
 function fitsCourt(s: LiveState, spots: Floor): boolean {
+  if (typeof spots !== "object" || spots === null || Array.isArray(spots)) return false;
   const on = onCourtIds(s);
   const ids = Object.keys(spots);
-  return on.length === ids.length && on.every((id) => spots[id]) && new Set(Object.values(spots)).size === ids.length;
+  const isSpot = (x: unknown) => typeof x === "number" && Number.isInteger(x) && x >= 1 && x <= 5;
+  return on.length === ids.length && on.every((id) => Object.hasOwn(spots, id) && isSpot(spots[id])) && new Set(Object.values(spots)).size === ids.length;
 }
 
 const sameSpots = (a: Floor, b: Floor) => Object.keys(a).length === Object.keys(b).length && Object.keys(a).every((id) => a[id] === b[id]);
