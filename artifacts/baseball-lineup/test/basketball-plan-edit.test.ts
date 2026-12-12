@@ -11,7 +11,7 @@ import { savedFives, savedStarterSpots } from "../src/lib/basketball-fives.ts";
 import {
   handEditProblem, notesAdded, planMinutes, planRows, plannedShiftNumbers, plannedShifts, shiftNotes, toSave, tradeInShift, withOwnPlan,
 } from "../src/lib/basketball-plan-edit.ts";
-import { courtSpots, currentShift, makeSub, settle, startClock, startState, subDue } from "../src/lib/basketball-live.ts";
+import { courtSpots, currentShift, makeSub, moveOnCourt, settle, startClock, startState, subDue, undoLast } from "../src/lib/basketball-live.ts";
 
 const guards: BasketballPlayer[] = ["1", "2", "3", "4"].map((id) => ({ id, name: `G${id}`, role: "guard", position: null }));
 const fronts: BasketballPlayer[] = ["5", "6", "7", "8", "9", "10"].map((id) => ({ id, name: `F${id}`, role: "front" }));
@@ -188,6 +188,31 @@ const spotsOf = (input: RotationInput) =>
     }
   }
   assert.ok(tried >= 12, `${tried} same-five spot trades played`);
+}
+
+// 5c. A coach's own move on the floor lands on the floor as drawn. (Auditor 3's S1: with a quiet sub waiting, the
+//     drawing showed the plan's new spots but the move was applied to the old ones, so a third player moved.)
+{
+  const five = players.slice(0, 5);
+  const game: RotationInput = { players: five, settings: { ...settings, shiftMinutes: 0.5, halfMinutes: 4, flexShifts: 0 }, order: five.map((p) => p.id) };
+  const [a, b, c, d, e] = five.map((p) => p.id);
+  // Shift 1 as it comes; shifts 2 and 3 the same five with spots 1 and 3 traded.
+  const plan = plannedShifts(game).map((f, k) => (k === 0 ? [a, b, c, d, e] : k < 3 ? [c, b, a, d, e] : f));
+  let live = startClock(startState(withOwnPlan(game, plan)), 0);
+  assert.deepEqual(courtSpots(settle(live, 20_000)).map((x) => x.id), [a, b, c, d, e]);
+  // Past 0:30, nobody has pressed anything: the drawing is the plan's second shift.
+  live = settle(live, 38_000);
+  const drawn = courtSpots(live);
+  assert.deepEqual(drawn.map((x) => x.id), [c, b, a, d, e]);
+  // The coach trades the players drawn at spots 1 and 2.
+  const moved = moveOnCourt(live, 38_000, drawn, c, 2);
+  assert.deepEqual(courtSpots(moved).map((x) => x.id), [b, c, a, d, e], "exactly those two trade; nobody else moves");
+  // It holds for the rest of that shift, and Undo puts the drawing back.
+  assert.deepEqual(courtSpots(settle(moved, 55_000)).map((x) => x.id), [b, c, a, d, e]);
+  assert.deepEqual(courtSpots(undoLast(moved, 40_000)).map((x) => x.id), [c, b, a, d, e]);
+  // A move with no quiet sub waiting is as it always was.
+  const early = settle(startClock(startState(withOwnPlan(game, plan)), 0), 10_000);
+  assert.deepEqual(courtSpots(moveOnCourt(early, 10_000, courtSpots(early), a, 2)).map((x) => x.id), [b, a, c, d, e]);
 }
 
 // 6. Many made-up games: the round trip is exact, a trade changes one shift, a saved plan is never read back as
