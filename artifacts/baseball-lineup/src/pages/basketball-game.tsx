@@ -48,6 +48,7 @@ import { toastError } from "@/lib/toast-error";
 import { QuickScoreDialog } from "@/components/quick-score-dialog";
 import { LimitWarning } from "@/components/basketball/limit-warning";
 import { handEditProblem, planRows, toSave, tradeInShift } from "@/lib/basketball-plan-edit";
+import { noSubLabel } from "@/lib/basketball-sub-label";
 import { AlertDialog, AlertDialogAction, AlertDialogCancel, AlertDialogContent, AlertDialogDescription, AlertDialogFooter, AlertDialogHeader, AlertDialogTitle } from "@/components/ui/alert-dialog";
 import { SeasonPriorityButton, SeasonPriorityNotes, useSeasonPriority } from "@/components/basketball/season-priority";
 import { FlexFiveDialog, FlexLengthField, type FlexChoice } from "@/components/basketball/flex-controls";
@@ -644,6 +645,8 @@ export default function BasketballGame() {
       : [];
   const presentCount = setup && lineup ? setup.players.length - lineup.absentIds.length : 0;
 
+  // Who stands at spots 1–5 in a shift, for telling "the same five" from "the same five at other spots".
+  const atSpots = (m: Map<CourtSpot, string>) => ([1, 2, 3, 4, 5] as CourtSpot[]).map((k) => m.get(k));
   const GridRow = ({ row, first }: { row: RotationRow; first: boolean }) => {
     const spots = spotsByShift.get(row.shift) ?? new Map<CourtSpot, string>();
     return (
@@ -722,7 +725,7 @@ export default function BasketballGame() {
                   <div><span className="font-bold text-red-700">Out</span> {row.out.join(", ")}</div>
                 </>
               ) : (
-                <span className="text-muted-foreground">Starters</span>
+                <span className="text-muted-foreground">{noSubLabel(row.shift, atSpots(spots), spotsByShift.has(row.shift - 1) ? atSpots(spotsByShift.get(row.shift - 1)!) : null)}</span>
               )}
             </td>
           </>
