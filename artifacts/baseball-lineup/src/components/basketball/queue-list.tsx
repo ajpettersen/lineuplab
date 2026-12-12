@@ -1,13 +1,14 @@
-import { useState, type ReactNode } from "react";
+import { useState, type ReactNode, type TouchEvent } from "react";
 import { createPortal } from "react-dom";
 import { DndContext, DragOverlay, MouseSensor, TouchSensor, pointerWithin, useDraggable, useDroppable, useSensor, useSensors } from "@dnd-kit/core";
 import { ArrowDown, ArrowUp, GripVertical } from "lucide-react";
 import { Button } from "@/components/ui/button";
+import { useTileTap } from "@/components/basketball/use-tile-tap";
 import { SpotSelect } from "@/components/basketball/spot-select";
 import type { BasketballPlayer, CourtSpot } from "@/lib/basketball-rotation";
 
 /** One player's tile: tap it to pick it, or hold and drag it. The drop target is the whole row. */
-function Row({ id, name, starter, picked, dragging, canMove, onTap, before, children, after }: { id: string; name: string; starter: boolean; picked: boolean; dragging: boolean; canMove: boolean; onTap: () => void; before: ReactNode; children: ReactNode; after: ReactNode }) {
+function Row({ id, name, starter, picked, dragging, canMove, onTap, touch, before, children, after }: { id: string; name: string; starter: boolean; picked: boolean; dragging: boolean; canMove: boolean; onTap: () => void; touch: (start?: Function) => object; before: ReactNode; children: ReactNode; after: ReactNode }) {
   const drag = useDraggable({ id, disabled: !canMove });
   const drop = useDroppable({ id, disabled: !canMove });
   const over = drop.isOver && !drag.isDragging;
@@ -24,6 +25,7 @@ function Row({ id, name, starter, picked, dragging, canMove, onTap, before, chil
           type="button"
           ref={drag.setNodeRef}
           {...drag.listeners}
+          {...touch(drag.listeners?.onTouchStart)}
           onClick={onTap}
           aria-pressed={picked}
           aria-label={`${name}. Tap, then tap another player to trade places, or hold and drag.`}
@@ -78,15 +80,21 @@ export function QueueList({ title, players, onReorder, spots, onSpot, disabled =
   };
   // The picked player left this list (marked away, or moved to another group).
   const pickedPlayer = players.find((p) => p.id === picked) ?? null;
+  const taps = useTileTap(tap);
   const nameOf = (id: string) => players.find((p) => p.id === id)?.name ?? "";
 
   return (
     <div>
       <div className="eyebrow mb-2 text-muted-foreground">{title}</div>
-      {pickedPlayer && (
-        <p className="mb-1.5 rounded-md bg-primary px-2.5 py-1.5 text-sm font-semibold text-primary-foreground" aria-live="polite">
-          Now tap who {pickedPlayer.name} trades places with.
-        </p>
+      {/* This line's room is always there, and the "now tap" line lies on top of it: picking a player must not move
+          any tile by a pixel, or the next tap in the same place lands on another player. */}
+      {!disabled && players.length > 0 && (
+        <div className="relative mb-1.5 flex min-h-14 items-center rounded-md bg-muted px-2.5 py-1 text-xs leading-tight text-muted-foreground">
+          <p className={pickedPlayer ? "invisible" : ""} aria-hidden={!!pickedPlayer}>Tap two players to trade places, or hold and drag.</p>
+          <p className={`absolute inset-0 flex items-center overflow-hidden rounded-md bg-primary px-2.5 py-0.5 text-sm font-semibold leading-tight text-primary-foreground ${pickedPlayer ? "" : "invisible"}`} aria-live="polite">
+            <span className="line-clamp-3 [overflow-wrap:anywhere]">{pickedPlayer ? `Now tap who ${pickedPlayer.name} trades places with.` : ""}</span>
+          </p>
+        </div>
       )}
       {players.length === 0 ? (
         <p className="rounded-md border border-dashed p-3 text-sm text-muted-foreground">Nobody here.</p>
@@ -96,11 +104,17 @@ export function QueueList({ title, players, onReorder, spots, onSpot, disabled =
           collisionDetection={pointerWithin}
           onDragStart={(e) => {
             setDragging(String(e.active.id));
-            setPicked(null);
+            taps.dragStart();
+          }}
+          onDragMove={({ delta }) => {
+            taps.dragMove(delta);
           }}
           onDragCancel={() => setDragging(null)}
-          onDragEnd={({ active, over }) => {
+          onDragEnd={({ active, over, delta }) => {
             setDragging(null);
+            // Went nowhere (under the 8 px a resting finger is allowed): a tap.
+            if (taps.dragEndWasTap(String(active.id), delta)) return;
+            setPicked(null);
             if (!over || over.id === active.id) return;
             const from = players.findIndex((p) => p.id === String(active.id));
             const to = players.findIndex((p) => p.id === String(over.id));
@@ -117,7 +131,8 @@ export function QueueList({ title, players, onReorder, spots, onSpot, disabled =
                 picked={pickedPlayer?.id === p.id}
                 dragging={dragging === p.id}
                 canMove={!disabled}
-                onTap={() => tap(p.id)}
+                onTap={() => taps.click(p.id)}
+                touch={(start) => taps.touch(p.id, start)}
                 before={
                   <>
                     {!disabled && <GripVertical className="hidden h-4 w-4 shrink-0 text-muted-foreground sm:block" aria-hidden="true" />}
