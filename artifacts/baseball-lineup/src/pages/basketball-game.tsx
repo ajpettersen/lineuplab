@@ -46,6 +46,7 @@ import { usePermission } from "@/hooks/use-permission";
 import { useTeamSettings } from "@/hooks/use-team-settings";
 import { toastError } from "@/lib/toast-error";
 import { QuickScoreDialog } from "@/components/quick-score-dialog";
+import { LimitWarning } from "@/components/basketball/limit-warning";
 import { SeasonPriorityButton, SeasonPriorityNotes, useSeasonPriority } from "@/components/basketball/season-priority";
 import { FlexFiveDialog, FlexLengthField, type FlexChoice } from "@/components/basketball/flex-controls";
 import { ResetGame } from "@/components/basketball/reset-game";
@@ -830,6 +831,7 @@ export default function BasketballGame() {
                       </AlertDescription>
                     </Alert>
                   )}
+                  <LimitWarning className="mb-4" rules={setup.rules} result={rotation} input={gameRotationInput(setup, lineup)} />
                   <div className="overflow-x-auto">
                     <table className="w-full min-w-[760px] text-sm">
                       <thead>
