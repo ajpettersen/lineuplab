@@ -99,6 +99,8 @@ export default function BenchSheetPage() {
   const { teamName, sportProfile } = useTeamSettings();
   const { data, isLoading, isError, refetch } = useQuery({ queryKey: QUERY_KEY, queryFn: fetchSetup, select: normalizeSetup });
   const [draft, setDraft] = useState<Draft | null>(null);
+  // Usual spots the app filled in and the coach hasn't saved yet (shown dashed), and what they replaced.
+  const [suggested, setSuggested] = useState<Record<number, Tags["position"]> | null>(null);
   const [dirty, setDirty] = useState(false);
   const layout: GroupLayoutId = data?.settings.groupLayout ?? "guards-front";
 
@@ -129,6 +131,7 @@ export default function BenchSheetPage() {
     },
     onSuccess: async () => {
       setDirty(false);
+      setSuggested(null);
       await qc.invalidateQueries({ queryKey: QUERY_KEY });
       toast({ title: "Bench sheet saved" });
     },
@@ -290,8 +293,6 @@ export default function BenchSheetPage() {
   const readOnly = !canEdit;
   const setTags = (id: number, change: Partial<Tags>) =>
     update((d) => ({ ...d, tags: { ...d.tags, [id]: { ...d.tags[id], ...change } } }));
-  // Usual spots the app filled in and the coach hasn't saved yet (shown dashed), and what they replaced.
-  const [suggested, setSuggested] = useState<Record<number, Tags["position"]> | null>(null);
   const setSetting = (key: keyof BasketballSettings, value: number) =>
     update((d) => ({ ...d, settings: { ...d.settings, [key]: value } }));
   const setGameDay = (change: Partial<GameDay>) => update((d) => ({ ...d, gameDay: { ...d.gameDay, ...change } }));
