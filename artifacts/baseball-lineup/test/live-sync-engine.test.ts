@@ -113,4 +113,38 @@ function display(storage: Map<string, string>, local: () => LiveState | null = (
   assert.equal(d.seen.applied?.phase, "live");
 }
 
+// This device saved the game last and has since lost its copy (browser data cleared, or another coach signed
+// in on it): the first look takes the game back from the server, and sends nothing.
+{
+  Object.assign(server, { live: null, deleted: false, puts: 0 });
+  const played = addPoints(game, "us", 2, 1000);
+  save(played, "d_ipad", null);
+  const d = display(new Map(), () => null);
+  await d.engine.tick();
+  assert.equal(d.seen.applied?.score?.us, 2, "the game it saved comes back");
+  assert.equal(server.puts, 0);
+  assert.equal(d.engine.version, 1);
+}
+// This device saved the game last and still has its copy: nothing is taken (its own copy is the game).
+{
+  Object.assign(server, { live: null, deleted: false, puts: 0 });
+  const played = addPoints(game, "us", 2, 1000);
+  save(played, "d_ipad", null);
+  const d = display(new Map(), () => played);
+  await d.engine.tick();
+  assert.equal(d.seen.applied, null);
+  assert.equal(server.puts, 0);
+}
+// Only on the first look: while the page is open, its own saves coming back are never applied over the screen.
+{
+  Object.assign(server, { live: null, deleted: false, puts: 0 });
+  let local: LiveState | null = null;
+  const d = display(new Map(), () => local);
+  await d.engine.tick(); // first look: no game on the server yet
+  save(game, "d_ipad", null); // (as if saved from this device in another tab)
+  await d.engine.tick();
+  assert.equal(d.seen.applied, null, "not the first look, so its own save isn't applied");
+  local = game;
+}
+
 console.log("live-sync-engine: ok");

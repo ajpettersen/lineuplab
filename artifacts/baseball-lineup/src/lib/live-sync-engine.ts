@@ -176,6 +176,11 @@ export function createLiveSync(o: LiveSyncOptions) {
             if (live.updatedBy !== o.me) {
               o.applyRemote(live.state);
               o.on.activity({ name: live.updatedByName ?? "Another coach", change: live.lastChange ?? "updated the game", at: Date.parse(live.updatedAt) || Date.now(), mine: false });
+            } else if (first && !o.localState?.()) {
+              // This device saved the game last, but no longer has its copy (browser data cleared, or another
+              // coach signed in here since): take it back. Otherwise the page shows a fresh game with Start,
+              // and pressing it would replace the game that was played.
+              o.applyRemote(live.state);
             }
           }
         }
