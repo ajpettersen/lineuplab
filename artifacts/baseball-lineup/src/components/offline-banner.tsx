@@ -3,10 +3,14 @@ import { useQueryClient } from "@tanstack/react-query";
 import { CloudOff } from "lucide-react";
 import { useNetworkStatus } from "@/hooks/use-network-status";
 import { useOfflineFallback } from "@/lib/offline-session";
+import { useAuth } from "@/lib/auth";
+import { usePermission } from "@/hooks/use-permission";
+import { offlineBannerNote } from "@/lib/session-role";
 
 /**
- * Thin banner under the header shown ONLY while offline: tells the
- * coach they're looking at saved data and how old it is. Pages render
+ * Thin banner under the header shown while offline, or while the server
+ * can't be reached: tells the coach they're looking at saved data, how old
+ * it is, and that their changes will save when the connection is back. Pages render
  * from the persisted React Query cache when offline, so "how old" is
  * the newest successful `dataUpdatedAt` across cached queries — the
  * moment we last heard from the server about anything.
@@ -17,15 +21,17 @@ import { useOfflineFallback } from "@/lib/offline-session";
  */
 export function OfflineBanner() {
   const { online } = useNetworkStatus();
-  // Offline AND signed out: the cached team is readable but nothing can
-  // be written, so say so rather than promising the edits will sync.
-  const signedOut = useOfflineFallback();
+  const legacyFallback = useOfflineFallback();
+  const { isSignedIn, isVerified } = useAuth();
+  const { tier } = usePermission();
   const qc = useQueryClient();
-  const [label, setLabel] = useState<string | null>(null);
+  const [age, setAge] = useState<string | null>(null);
+  const banner = offlineBannerNote({ offline: !online, signedIn: isSignedIn, verified: isVerified, legacyFallback, tier });
+  const showing = banner !== null;
 
   useEffect(() => {
-    if (online) {
-      setLabel(null);
+    if (!showing) {
+      setAge(null);
       return;
     }
     const compute = () => {
@@ -35,25 +41,25 @@ export function OfflineBanner() {
         if (t > newest) newest = t;
       }
       if (!newest) {
-        setLabel("You're offline — showing saved data");
+        setAge("showing saved data");
         return;
       }
       const mins = Math.max(0, Math.round((Date.now() - newest) / 60000));
-      setLabel(
+      setAge(
         mins < 1
-          ? "You're offline — showing data from moments ago"
+          ? "showing data from moments ago"
           : mins < 60
-            ? `You're offline — showing data from ${mins} min ago`
-            : `You're offline — showing data from ${Math.round(mins / 60)}h ago`,
+            ? `showing data from ${mins} min ago`
+            : `showing data from ${Math.round(mins / 60)}h ago`,
       );
     };
     compute();
-    // Refresh the "N min ago" once a minute while offline.
+    // Refresh the "N min ago" once a minute.
     const id = window.setInterval(compute, 60_000);
     return () => window.clearInterval(id);
-  }, [online, qc]);
+  }, [showing, qc]);
 
-  if (online || !label) return null;
+  if (!banner || !age) return null;
 
   return (
     <div
@@ -62,10 +68,7 @@ export function OfflineBanner() {
     >
       <CloudOff className="h-3.5 w-3.5 shrink-0" />
       <span>
-        {label}.{" "}
-        {signedOut
-          ? "Your sign-in expired, so this is view-only — sign in again once you're back online."
-          : "Your changes are saved on this device and sync when wifi returns."}
+        {banner.lead === "offline" ? "You're offline" : "Can't reach Lineup Lab"} — {age}.{banner.note ? ` ${banner.note}` : ""}
       </span>
     </div>
   );
