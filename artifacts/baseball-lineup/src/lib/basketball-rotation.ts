@@ -226,6 +226,10 @@ export interface RotationInput {
   pairing?: PairingRules | null;
   /** Shifts the coach locked (numbers as in shiftSlots): Rebalance leaves them as they are (lib/basketball-locks.ts). */
   lockedShifts?: number[];
+  /** Players the coach placed by hand in a shift of the plan (lib/basketball-locks.ts). */
+  handMoves?: { shift: number; playerId: string }[];
+  /** "app": customShifts is the app's plan, saved because a shift was locked or changed by hand. */
+  planSource?: "own" | "app";
   /** The five picked for the flex at the end (player ids), if chosen ahead of time. */
   flexIds?: string[] | null;
   /**

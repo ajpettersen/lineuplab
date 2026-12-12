@@ -11,6 +11,7 @@ import {
   playersTable,
   PERMISSION_RANK,
   type BasketballGameDay,
+  type BasketballPlanMarks,
   type BasketballPlayerTags,
 } from "@workspace/db";
 import { assertPermission, gateWrites, getUserPermission } from "../lib/permissions";
@@ -490,6 +491,10 @@ const GameLineupZ = z.object({
     .optional(),
   /** Locked shifts, counted from 0 in plan order. Left out = unchanged (cleared when the plan goes back to generated). */
   lockedShifts: z.array(z.number().int().min(0).max(119)).max(120).optional(),
+  /** Players the coach placed by hand in a shift of the plan. Left out = unchanged. */
+  handMoves: z.array(z.object({ shift: z.number().int().min(0).max(119), playerId: z.number().int().positive() })).max(600).optional(),
+  /** Whose plan customShifts is: the coach's own, or the app's saved because of a lock or hand move. Left out = unchanged. */
+  planSource: z.enum(["own", "app"]).optional(),
 });
 
 router.get("/basketball-games/:gameId/lineup", async (req, res): Promise<void> => {
@@ -513,7 +518,9 @@ router.get("/basketball-games/:gameId/lineup", async (req, res): Promise<void> =
           flexShifts: row.flexShifts,
           customShifts: row.customShifts ?? null,
           flex: row.flex ?? null,
-          lockedShifts: row.lockedShifts ?? [],
+          lockedShifts: row.customShifts?.length ? (row.planMarks?.locked ?? []) : [],
+          handMoves: row.customShifts?.length ? (row.planMarks?.hand ?? []) : [],
+          planSource: row.customShifts?.length ? (row.planMarks?.source ?? "own") : null,
           updatedAt: row.updatedAt,
         }
       : null,
@@ -534,6 +541,32 @@ router.put("/basketball-games/:gameId/lineup", async (req, res): Promise<void> =
   }
   const known = new Set((await rosterFor(userId)).map((p) => p.id));
   const keep = (ids: number[]) => [...new Set(ids.filter((id) => known.has(id)))];
+  // Only this team's players; a shift can't list someone twice.
+  const customShifts = parsed.data.customShifts?.length
+    ? parsed.data.customShifts.map((shift) => [...new Set(shift.filter((id) => known.has(id)))])
+    : null;
+  // The marks belong to the plan: no plan, no marks. A field left out keeps what's saved.
+  let planMarks: BasketballPlanMarks | null = null;
+  if (customShifts) {
+    const { lockedShifts, handMoves, planSource } = parsed.data;
+    const saved =
+      lockedShifts === undefined || handMoves === undefined || planSource === undefined
+        ? (
+            await db
+              .select({ planMarks: basketballGameLineupsTable.planMarks, customShifts: basketballGameLineupsTable.customShifts })
+              .from(basketballGameLineupsTable)
+              .where(and(eq(basketballGameLineupsTable.gameId, gameId), eq(basketballGameLineupsTable.userId, userId)))
+          )[0]
+        : undefined;
+    const before = saved?.customShifts?.length ? saved.planMarks : null;
+    const locked = [...new Set(lockedShifts ?? before?.locked ?? [])].filter((i) => i < customShifts.length).sort((a, b) => a - b);
+    const seen = new Set<string>();
+    const hand = (handMoves ?? before?.hand ?? []).filter(
+      (m) => customShifts[m.shift]?.includes(m.playerId) && !seen.has(`${m.shift}:${m.playerId}`) && !!seen.add(`${m.shift}:${m.playerId}`),
+    );
+    const source = planSource ?? before?.source ?? "own";
+    planMarks = locked.length || hand.length || source === "app" ? { locked, hand, source } : null;
+  }
   const values = {
     userId,
     absentIds: keep(parsed.data.absentIds),
@@ -543,19 +576,11 @@ router.put("/basketball-games/:gameId/lineup", async (req, res): Promise<void> =
     subSize: parsed.data.subSize,
     shiftMinutes: parsed.data.shiftMinutes ?? null,
     flexShifts: parsed.data.flexShifts ?? null,
-    // Only this team's players; a shift can't list someone twice.
-    customShifts: parsed.data.customShifts
-      ? parsed.data.customShifts.map((shift) => [...new Set(shift.filter((id) => known.has(id)))])
-      : null,
+    customShifts,
     ...(parsed.data.flex === undefined
       ? {}
       : { flex: parsed.data.flex ? { minutes: parsed.data.flex.minutes, ids: keep(parsed.data.flex.ids) } : null }),
-    // A lock holds a shift of the coach's own plan: without one there is nothing to hold.
-    ...(!parsed.data.customShifts?.length
-      ? { lockedShifts: [] }
-      : parsed.data.lockedShifts === undefined
-        ? {}
-        : { lockedShifts: [...new Set(parsed.data.lockedShifts)].filter((i) => i < parsed.data.customShifts!.length).sort((a, b) => a - b) }),
+    planMarks,
     updatedAt: new Date(),
   };
   await db

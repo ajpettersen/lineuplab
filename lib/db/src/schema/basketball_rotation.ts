@@ -113,6 +113,16 @@ export type BasketballGameStats = typeof basketballGameStatsTable.$inferSelect;
  * shift-by-shift rotation is computed from this plus the team's Bench Sheet
  * roles and game settings, so it's never stored itself.
  */
+/** The coach's marks on a game's shift plan (basketball_game_lineups.plan_marks). */
+export interface BasketballPlanMarks {
+  /** Shifts the coach locked, counted from 0 in plan order: Rebalance leaves them as they are. */
+  locked: number[];
+  /** Players the coach placed by hand, and in which shift. */
+  hand: { shift: number; playerId: number }[];
+  /** "own": the coach wrote the plan. "app": the app's plan, saved because a shift was locked or changed by hand. */
+  source: "own" | "app";
+}
+
 export const basketballGameLineupsTable = pgTable("basketball_game_lineups", {
   gameId: integer("game_id").primaryKey(),
   userId: text("user_id").notNull(),
@@ -135,11 +145,10 @@ export const basketballGameLineupsTable = pgTable("basketball_game_lineups", {
   /** The flex at the end: how many minutes (null = whole shifts, see flexShifts) and the players picked for it. */
   flex: jsonb("flex").$type<{ minutes: number | null; ids: number[] } | null>(),
   /**
-   * Shifts the coach locked, counted from 0 in plan order: Rebalance leaves
-   * them as they are. Only kept with a plan of the coach's own (custom_shifts).
-   * Added by lib/db/sql/basketball-shift-locks.sql.
+   * What the coach marked on the plan in custom_shifts; null = nothing.
+   * Only kept with a plan (custom_shifts). Added by lib/db/sql/basketball-plan-marks.sql.
    */
-  lockedShifts: integer("locked_shifts").array().notNull().default([]),
+  planMarks: jsonb("plan_marks").$type<BasketballPlanMarks | null>(),
   updatedAt: timestamp("updated_at", { withTimezone: true }).notNull().defaultNow(),
 }, (table) => [index("basketball_game_lineups_user_id_idx").on(table.userId)]);
 

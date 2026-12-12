@@ -20,7 +20,7 @@
 // Pure functions, tested in test/basketball-rebalance.test.ts.
 
 import type { BasketballRole, CourtSpot, PositionGroup } from "./basketball-rotation.ts";
-import { pairingProblem } from "./basketball-pairing.ts";
+import { pairingProblem, pairingProblems } from "./basketball-pairing.ts";
 import { outOfRangeNote, placeFive, ruleCost, ruleCostNumber, stepsOver, type OutOfRange, type PlacementPlayer } from "./basketball-placement.ts";
 
 export { pairingProblem } from "./basketball-pairing.ts";
@@ -279,9 +279,17 @@ export function rebalance(input: RebalanceInput, nameOf: (id: string) => string 
           stepsOver(placementPlayers([x], input.groups, groupOf, homeOf)[0], spot) * 10 + (homeOf(x) === null ? 0 : Math.abs(homeOf(x)! - spot));
         const open = ranked.filter((x) => !used.has(x));
         if (open.length === 0) return [];
-        const pick = open.reduce((a, b) => (over(b) < over(a) ? b : a));
+        // The team's pairing rules come first: someone who breaks none with the four who stay, if there is one.
+        const breaks = (x: string) => pairingProblems([...used, x], input.rules, available, nameOf).filter((p) => p.kind === "never");
+        const unmet = (x: string) => pairingProblems([...used, x], input.rules, available, nameOf).length;
+        const cost = (x: string) => unmet(x) * 1000 + over(x);
+        const pick = open.reduce((a, b) => (cost(b) < cost(a) ? b : a));
+        const broken = breaks(pick);
         used.add(pick);
-        warnings.push(`Shift ${k + 1} is locked, but ${nameOf(id)} can't play: ${nameOf(pick)} takes that place.`);
+        warnings.push(
+          `Shift ${k + 1} is locked, but ${nameOf(id)} can't play: ${nameOf(pick)} takes that place.` +
+            (broken.length ? ` Nobody else could, so a team rule is broken there: ${broken.map((p) => p.text).join("; ")}.` : ""),
+        );
         return [pick];
       });
       record(placed, length);

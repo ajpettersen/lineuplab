@@ -157,6 +157,8 @@ export interface LiveState extends Lineup {
   pageEdits?: string[];
   /** Shifts the coach locked before the game (numbers as in shiftSlots): Rebalance keeps their five and counts their minutes. */
   lockedShifts?: number[];
+  /** Players the coach placed by hand in a shift of the plan (before the game, or for a shift still ahead): shown as the coach's move. */
+  handMoves?: { shift: number; playerId: string }[];
   /** Each time our five on court changed (game seconds), for minutes together by lineup. */
   lineupLog?: { at: number; on: string[] }[];
 }
@@ -487,6 +489,7 @@ export function startState(input: RotationInput): LiveState {
     outIds: [],
     flexIds: input.flexIds?.length ? [...input.flexIds] : null,
     ...(input.lockedShifts?.length ? { lockedShifts: [...input.lockedShifts] } : {}),
+    ...(input.handMoves?.length ? { handMoves: input.handMoves.map((m) => ({ ...m })) } : {}),
     ...(!script && (input.homes ?? input.starterSpots) ? { homes: { ...(input.homes ?? input.starterSpots) } } : {}),
     phase: "pregame",
     half: 1,
@@ -1509,6 +1512,56 @@ export function upcomingPlan(s: LiveState): { shifts: string[][]; firstShift: nu
     shifts.push(fiveBySpot(x));
   }
   return { shifts, firstShift: first };
+}
+
+/** The planned shifts still ahead that can be locked or changed by hand (shift numbers as in shiftSlots). */
+export function shiftsAhead(s: LiveState): number[] {
+  if (s.phase === "final" || s.phase === "pregame") return [];
+  const { first } = planStart(s);
+  return shiftSlots(s.settings).flatMap((x, i) => (i >= first && !x.flex ? [i] : []));
+}
+
+/**
+ * During the game: lock or unlock a shift still ahead. The first lock pins
+ * the rest of the game as it's planned now (the same fives at the same spots),
+ * so Rebalance has something to keep. Unlocking forgets the hand moves in
+ * that shift. A shift already played, the flex, or one that doesn't exist: no change.
+ */
+export function lockAhead(s: LiveState, now: number, shift: number, locked: boolean): LiveState {
+  const ahead = shiftsAhead(settle(s, now));
+  if (!ahead.includes(shift)) return s;
+  const has = !!s.lockedShifts?.includes(shift);
+  if (has === locked) return s;
+  const pinned = locked && !s.script ? applyRebalance(s, now, upcomingPlan(settle(s, now))) : withUndo(s, now, (x) => x);
+  const lockedShifts = locked ? [...(pinned.lockedShifts ?? []), shift].sort((a, b) => a - b) : (pinned.lockedShifts ?? []).filter((i) => i !== shift);
+  const handMoves = locked ? pinned.handMoves : pinned.handMoves?.filter((m) => m.shift !== shift);
+  const { lockedShifts: _l, handMoves: _h, ...rest } = pinned;
+  return { ...rest, ...(lockedShifts.length ? { lockedShifts } : {}), ...(handMoves?.length ? { handMoves } : {}) };
+}
+
+/**
+ * During the game: change one shift still ahead by hand. `a` and `b` both in
+ * its five trade spots; one in it and one not trade places. Only that shift
+ * changes; it locks, and the players placed are remembered. No change when
+ * there's nothing to trade or the shift isn't ahead.
+ */
+export function editAhead(s: LiveState, now: number, shift: number, a: string, b: string): LiveState {
+  const settled = settle(s, now);
+  const plan = upcomingPlan(settled);
+  const row = shiftsAhead(settled).indexOf(shift);
+  const five = plan.shifts[row];
+  if (row < 0 || !five?.length || a === b) return s;
+  const [i, j] = [five.indexOf(a), five.indexOf(b)];
+  const here = (id: string) => settled.players.some((p) => p.id === id) && !settled.outIds.includes(id);
+  if ((i < 0 && j < 0) || !here(a) || !here(b)) return s;
+  const next = [...five];
+  if (i >= 0) next[i] = b;
+  if (j >= 0) next[j] = a;
+  const changed = applyRebalance(s, now, { shifts: plan.shifts.map((x, k) => (k === row ? next : x)), firstShift: plan.firstShift });
+  const placed = [a, b].filter((id) => next.includes(id));
+  const handMoves = [...(changed.handMoves ?? []).filter((m) => !(m.shift === shift && (placed.includes(m.playerId) || !next.includes(m.playerId)))), ...placed.map((playerId) => ({ shift, playerId }))];
+  const lockedShifts = [...new Set([...(changed.lockedShifts ?? []), shift])].sort((x, y) => x - y);
+  return { ...changed, lockedShifts, handMoves };
 }
 
 /** Who ended up going in for whom after several subs in a row (A for B, then C for A reads as C for B). */
