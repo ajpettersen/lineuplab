@@ -18,7 +18,7 @@
 
 import { basketsFrom, withoutBasket, type Basket } from "@workspace/scoring/basketball";
 import { placeInSpots, rebalance, type RebalanceResult, type RebalanceRules } from "./basketball-rebalance.ts";
-import { asCourtSpot, fitsTheRule, homeSpotOf, type PlacementPlayer } from "./basketball-placement.ts";
+import { anyOwnHome, asCourtSpot, fitsTheRule, homeSpotOf, type PlacementPlayer } from "./basketball-placement.ts";
 import {
   CUSTOM_GROUP,
   gameLength,
@@ -696,13 +696,24 @@ export function secondsToFlex(s: LiveState): number | null {
 export function flexFive(s: LiveState): string[] {
   const five = coverFive(s, s.flexIds ?? []);
   const role = (id: string) => s.players.find((p) => p.id === id)?.role ?? null;
-  return five.length ? placeInSpots(fiveBySpot(s), five, groupsFor(s.settings), role, (id) => homeIn(s, id)) : [];
+  return five.length ? placeInSpots(fiveBySpot(s), five, groupsFor(s.settings), role, (id) => homeIn(s, id), (id) => coachSpotIn(s, id)) : [];
 }
 
-/** A player's home spot in this game: where the coach put them, else their own; null = none. */
+/**
+ * A player's home spot in this game: where the coach put them, else their
+ * own; null = none. Always null on a team where no player has a home spot of
+ * their own: there the home-spot rule is off, and everything that asks this
+ * works as it did before there were home spots.
+ */
 export function homeIn(s: Pick<LiveState, "players" | "homes">, id: string): CourtSpot | null {
+  if (!anyOwnHome(s.players)) return null;
   const player = s.players.find((p) => p.id === id);
   return player ? homeSpotOf(player, s.homes) : asCourtSpot(s.homes?.[id]);
+}
+
+/** Where the coach put this player in this game (a starter spot, the fives, a move on court); null = nowhere. */
+function coachSpotIn(s: Pick<LiveState, "homes">, id: string): CourtSpot | null {
+  return asCourtSpot(s.homes?.[id]);
 }
 
 /** The players as the home-spot rule sees them (free within their own group without a home spot). */
@@ -1349,7 +1360,8 @@ export function moveOnCourt(s: LiveState, now: number, current: { spot: CourtSpo
       if (to > Math.min(5, queue.length)) return x;
       const other = queue[to - 1];
       [queue[from - 1], queue[to - 1]] = [queue[to - 1], queue[from - 1]];
-      // Remembered as their spots for this game, so a later Rebalance keeps them within a step.
+      // With home spots: remembered as their spots for this game, so a later Rebalance keeps them there.
+      if (!anyOwnHome(x.players)) return { ...x, queues: [queue] };
       return { ...x, queues: [queue], homes: { ...x.homes, [id]: to, ...(other ? { [other]: from } : {}) } };
     });
   }
@@ -1453,6 +1465,8 @@ export function planRebalance(
         on: on.has(p.id) && s.phase !== "halftime" ? true : on.has(p.id),
         stintSec: stintSec(s, p.id),
         home: homeIn(s, p.id),
+        coachSpot: coachSpotIn(s, p.id),
+        ownHome: asCourtSpot(p.position),
       })),
       spotOrder: fiveBySpot(s),
       currentLeftSec,
