@@ -6,6 +6,7 @@ import {
   DndContext,
   DragOverlay,
   MouseSensor,
+  pointerWithin,
   TouchSensor,
   useDraggable,
   useDroppable,
@@ -14,6 +15,8 @@ import {
   type DragEndEvent,
   type DragStartEvent,
 } from "@dnd-kit/core";
+import { underFinger } from "@/components/basketball/drag-copy";
+import { DRAG_COPY_BOX } from "@/lib/drag-under-finger";
 import { Link, useRoute } from "wouter";
 import { BASKETBALL_SEASON_KEY, fetchBasketballSeason, normalizeSeason } from "@/lib/basketball-season";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
@@ -1865,6 +1868,9 @@ export default function BasketballCourtDisplay({ framed = false }: { /** Already
       {(page === "court" || page === "plays") && (
       <DndContext
         sensors={sensors}
+        // The drop goes to the tile under the finger, not to wherever the dragged row's box overlaps most
+        // (a bench row is far wider than a court tile, so its box reached the neighbouring spot).
+        collisionDetection={pointerWithin}
         onDragStart={(e: DragStartEvent) => {
           setDragging(String(e.active.id).replace(/^player:/, ""));
           taps.dragStart();
@@ -1929,9 +1935,11 @@ export default function BasketballCourtDisplay({ framed = false }: { /** Already
           />
         </section>
       </main>
-      <DragOverlay dropAnimation={null}>
+      <DragOverlay dropAnimation={null} modifiers={[underFinger]}>
         {dragging && (
-          <span className="rounded-full border-2 border-primary bg-background px-3 py-1.5 text-lg font-bold shadow-lg">{nameOf(dragging)}</span>
+          <div className={DRAG_COPY_BOX}>
+            <span className="whitespace-nowrap rounded-full border-2 border-primary bg-background px-3 py-1.5 text-lg font-bold shadow-lg">{nameOf(dragging)}</span>
+          </div>
         )}
       </DragOverlay>
       </TileTaps.Provider>
