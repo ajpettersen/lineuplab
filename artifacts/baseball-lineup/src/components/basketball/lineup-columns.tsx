@@ -118,6 +118,10 @@ export function LineupColumns({ starters, bench, canTrade, onTrade, tradeHint, l
     <DndContext
       sensors={sensors}
       collisionDetection={pointerWithin}
+      // Off: near the window's bottom edge it slid the list up under the pointer, and the drop landed on whoever had
+      // moved under it. The window still scrolls by wheel or finger; a tile that is off screen is reached by scrolling
+      // first, or by tapping one player and then the other.
+      autoScroll={false}
       onDragStart={(e) => {
         setDragging(String(e.active.id));
         taps.dragStart();
