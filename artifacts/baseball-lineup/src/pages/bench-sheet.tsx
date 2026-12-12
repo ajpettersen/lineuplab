@@ -18,6 +18,7 @@ import { GameSheetPrint } from "@/components/basketball/game-sheet-print";
 import { QueueList } from "@/components/basketball/queue-list";
 import { SeasonPriorityButton, SeasonPriorityNotes, useSeasonPriority } from "@/components/basketball/season-priority";
 import { FixOrderForRules } from "@/components/basketball/fix-order-button";
+import { LimitWarning } from "@/components/basketball/limit-warning";
 import {
   BASKETBALL_SETUP_KEY,
   fetchBasketballSetup,
@@ -472,6 +473,7 @@ export default function BenchSheetPage() {
         </CardContent>
       </Card>
 
+      <LimitWarning rules={data?.rules} result={rotation} input={{ players: sheetPlayers, settings: { ...draft.settings, groupLayout: layout, subSize: data?.defaultSubSize ?? 2 }, order: draft.gameDay.order.map(String), absentIds, pairing }} />
       {rotation.halves.length > 0 ? (
         <Card>
           <CardHeader className="flex flex-row flex-wrap items-center justify-between gap-2 space-y-0">

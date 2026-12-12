@@ -1,6 +1,6 @@
 import type { BasketballPlayer, BasketballRole, BasketballSettings, CourtSpot, HomePosition, RotationInput } from "@/lib/basketball-rotation";
 import type { TimeoutRule } from "@/lib/basketball-live";
-import { fivesOrder, homeSpots, savedFives, savedStarterSpots, type Fives } from "@/lib/basketball-fives";
+import { fivesOrder, homeSpots, readSavedPlan, type Fives } from "@/lib/basketball-fives";
 import { DEFAULT_FAIRNESS, type FairnessRule } from "@/lib/basketball-fairness";
 import { DEFAULT_REBALANCE_RULES, type RebalanceRules } from "@/lib/basketball-rebalance";
 
@@ -109,6 +109,17 @@ export interface GameLineup {
   customShifts?: number[][] | null;
   /** The flex at the end of the game: its length (null = whole shifts, see flexShifts) and who's picked for it. */
   flex?: GameFlex | null;
+  /** Shifts the coach locked (lib/basketball-locks.ts). Missing = none. On save: left out = unchanged. */
+  lockedShifts?: number[];
+  /** Players the coach placed by hand in a shift of the plan. On save: left out = unchanged. */
+  handMoves?: { shift: number; playerId: number }[];
+  /**
+   * Whose plan customShifts is. "own": the coach wrote it ("Follow my own
+   * plan"). "app": the app's plan, saved because a shift was locked or changed
+   * by hand; subs at a time and the starting order still apply around the locks.
+   * Null with no plan. On save: left out = unchanged.
+   */
+  planSource?: "own" | "app" | null;
 }
 
 export interface GameFlex {
@@ -155,6 +166,9 @@ export function normalizeLineup(raw: GameLineup | null): GameLineup | null {
     subSize: typeof raw.subSize === "number" ? raw.subSize : 2,
     customShifts: Array.isArray(raw.customShifts) && raw.customShifts.length ? raw.customShifts : null,
     flex: raw.flex && typeof raw.flex === "object" ? { minutes: raw.flex.minutes ?? null, ids: Array.isArray(raw.flex.ids) ? raw.flex.ids : [] } : null,
+    lockedShifts: Array.isArray(raw.lockedShifts) ? raw.lockedShifts.filter((i) => Number.isInteger(i) && i >= 0) : [],
+    handMoves: Array.isArray(raw.handMoves) ? raw.handMoves.filter((m) => !!m && Number.isInteger(m.shift) && m.shift >= 0 && Number.isInteger(m.playerId)) : [],
+    planSource: Array.isArray(raw.customShifts) && raw.customShifts.length ? (raw.planSource === "app" ? "app" : "own") : null,
   };
 }
 
@@ -176,19 +190,29 @@ export async function saveGameLineup(gameId: number, lineup: GameLineup): Promis
   }
 }
 
+/** The game's saved plan, read by the one rule (readSavedPlan): two fives, starter spots, or a shift-by-shift plan. */
+function savedPlan(setup: BasketballSetup, lineup: GameLineup | null | undefined) {
+  const here = setup.players.filter((p) => !lineup?.absentIds.includes(p.id)).map((p) => String(p.id));
+  return readSavedPlan(lineup ? { ...lineup, customShifts: lineup.customShifts?.map((shift) => shift.map(String)) ?? null } : null, (lineup?.order ?? []).map(String), here);
+}
+
 /** The coach's two fives for this game, or null when it's generated or follows a full plan. */
 export function gameFives(setup: BasketballSetup, lineup: GameLineup | null | undefined): Fives | null {
-  if (!lineup?.customShifts) return null;
-  const here = setup.players.filter((p) => !lineup.absentIds.includes(p.id)).map((p) => String(p.id));
-  return savedFives(lineup.customShifts.map((shift) => shift.map(String)), lineup.subSize, lineup.order.map(String), here);
+  return savedPlan(setup, lineup).fives;
 }
 
 /** The spots the coach gave this game's starters (1–4 subs at a time), or null. */
 export function gameStarterSpots(lineup: GameLineup | null | undefined): Record<string, CourtSpot> | null {
-  return lineup?.customShifts ? savedStarterSpots(lineup.customShifts.map((shift) => shift.map(String)), lineup.subSize) : null;
+  // A one-shift plan with a lock or hand move on it is a plan, not starter spots.
+  return readSavedPlan(lineup ? { ...lineup, customShifts: lineup.customShifts?.map((shift) => shift.map(String)) ?? null } : null, [], []).starterSpots;
 }
 
-/** True when the game follows a full shift-by-shift plan of the coach's own. */
+/** True when the saved plan is the app's, kept because a shift was locked or changed by hand (not "Follow my own plan"). */
+export function isPinnedPlan(setup: BasketballSetup, lineup: GameLineup | null | undefined): boolean {
+  return lineup?.planSource === "app" && hasOwnPlan(setup, lineup);
+}
+
+/** True when the game follows a full shift-by-shift plan (the coach's own, or the app's pinned: see isPinnedPlan). */
 export function hasOwnPlan(setup: BasketballSetup, lineup: GameLineup | null | undefined): boolean {
   return !!lineup?.customShifts?.length && !gameFives(setup, lineup) && !gameStarterSpots(lineup);
 }
@@ -217,6 +241,10 @@ export function gameRotationInput(setup: BasketballSetup, lineup: GameLineup | n
     absentIds: day.absentIds.map(String),
     pairing: { neverTogether: setup.rules?.neverTogether ?? [], atLeastOne: setup.rules?.atLeastOne ?? [] },
     customShifts: lineup?.customShifts && hasOwnPlan(setup, lineup) ? lineup.customShifts.map((shift) => shift.map(String)) : null,
+    // Only when there are some, so a game without locks starts exactly as before.
+    ...(lineup?.lockedShifts?.length ? { lockedShifts: [...lineup.lockedShifts] } : {}),
+    ...(lineup?.handMoves?.length ? { handMoves: lineup.handMoves.map((m) => ({ shift: m.shift, playerId: String(m.playerId) })) } : {}),
+    ...(lineup?.planSource === "app" && hasOwnPlan(setup, lineup) ? { planSource: "app" as const } : {}),
   };
 }
 

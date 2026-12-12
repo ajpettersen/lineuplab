@@ -1152,7 +1152,8 @@ export default function BasketballCourtDisplay({ framed = false }: { /** Already
                 className={`flex min-h-16 min-w-0 flex-col items-center justify-center rounded-xl border-2 px-2 py-1 hover:bg-muted pad:min-h-24 [@media(max-height:600px)]:min-h-11 ${basket.by === id ? "border-amber-500 bg-amber-100 dark:bg-amber-900/40" : "border-primary/60"}`}
               >
                 <span className="max-w-full text-xl font-bold leading-tight [overflow-wrap:anywhere] pad:text-3xl [@media(max-height:600px)]:text-base">{nameOf(id)}</span>
-                {numberOf(id) !== null && <span className="text-base font-semibold text-muted-foreground pad:text-xl [@media(max-height:600px)]:text-xs">#{numberOf(id)}</span>}
+                {/* Two players with the same name already carry their number in the name ("Avery 4"). */}
+                {numberOf(id) !== null && !nameOf(id).endsWith(` ${numberOf(id)}`) && <span className="text-base font-semibold text-muted-foreground pad:text-xl [@media(max-height:600px)]:text-xs">#{numberOf(id)}</span>}
               </button>
             ))}
             <button type="button" onClick={() => setScoreNote(null)} className="min-h-16 rounded-xl border-2 border-dashed text-xl font-semibold text-muted-foreground hover:bg-muted pad:min-h-24 pad:text-2xl [@media(max-height:600px)]:min-h-11 [@media(max-height:600px)]:text-base">Skip</button>

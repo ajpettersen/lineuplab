@@ -13,6 +13,7 @@ import {
   type BasketballGameDay,
   type BasketballPlayerTags,
 } from "@workspace/db";
+import { GameLineupZ, marksToSave, needsSaved, readMarks } from "../lib/planMarks";
 import { assertPermission, gateWrites, getUserPermission } from "../lib/permissions";
 import { filterOwnedPlayerIds, getOwnedGame } from "../lib/ownership";
 import { basketsFrom } from "@workspace/scoring/basketball";
@@ -471,25 +472,6 @@ router.delete("/basketball-games/:gameId/stats", async (req, res): Promise<void>
 /** Season totals per player: games played, starts, and seconds on court. */
 // ── Per-game lineup (game page → Set Lineup) ───────────────────────────────
 
-const GameLineupZ = z.object({
-  absentIds: z.array(z.number().int().positive()).max(100),
-  /** Starting order across all position groups. */
-  order: z.array(z.number().int().positive()).max(100).optional(),
-  guardOrder: z.array(z.number().int().positive()).max(100).optional(),
-  frontOrder: z.array(z.number().int().positive()).max(100).optional(),
-  subSize: z.number().int().min(1).max(5),
-  /** This game only; null/absent = the team's Bench Sheet setting. */
-  shiftMinutes: z.number().min(0.5).max(60).nullable().optional(),
-  flexShifts: z.number().int().min(0).max(20).nullable().optional(),
-  /** A custom plan: per planned shift, the player ids at spots 1–5. */
-  customShifts: z.array(z.array(z.number().int().positive()).min(1).max(5)).max(120).nullable().optional(),
-  /** The flex at the end: length in minutes (null = whole shifts) and who's picked. Left out = unchanged. */
-  flex: z
-    .object({ minutes: z.number().min(0.25).max(59).nullable(), ids: z.array(z.number().int().positive()).max(5) })
-    .nullable()
-    .optional(),
-});
-
 router.get("/basketball-games/:gameId/lineup", async (req, res): Promise<void> => {
   const userId = req.ownerUserId!;
   const gameId = gameIdParam(req.params.gameId);
@@ -511,6 +493,8 @@ router.get("/basketball-games/:gameId/lineup", async (req, res): Promise<void> =
           flexShifts: row.flexShifts,
           customShifts: row.customShifts ?? null,
           flex: row.flex ?? null,
+          // Only marks made on the plan saved now (an older page or server may have saved a different plan since).
+          ...readMarks(row.customShifts, row.planMarks),
           updatedAt: row.updatedAt,
         }
       : null,
@@ -531,6 +515,26 @@ router.put("/basketball-games/:gameId/lineup", async (req, res): Promise<void> =
   }
   const known = new Set((await rosterFor(userId)).map((p) => p.id));
   const keep = (ids: number[]) => [...new Set(ids.filter((id) => known.has(id)))];
+  // Only this team's players; a shift can't list someone twice.
+  const customShifts = parsed.data.customShifts?.length
+    ? parsed.data.customShifts.map((shift) => [...new Set(shift.filter((id) => known.has(id)))])
+    : null;
+  // The marks belong to the plan they were made on (lib/planMarks.ts). A field left out keeps what's saved.
+  const sent = { lockedShifts: parsed.data.lockedShifts, handMoves: parsed.data.handMoves, planSource: parsed.data.planSource };
+  const saved = needsSaved(customShifts, sent)
+    ? (
+        await db
+          .select({ planMarks: basketballGameLineupsTable.planMarks, customShifts: basketballGameLineupsTable.customShifts })
+          .from(basketballGameLineupsTable)
+          .where(and(eq(basketballGameLineupsTable.gameId, gameId), eq(basketballGameLineupsTable.userId, userId)))
+      )[0]
+    : undefined;
+  const decided = marksToSave(customShifts, sent, saved, parsed.data.customShifts);
+  if ("error" in decided) {
+    res.status(400).json({ error: decided.error });
+    return;
+  }
+  const planMarks = decided.planMarks;
   const values = {
     userId,
     absentIds: keep(parsed.data.absentIds),
@@ -540,13 +544,11 @@ router.put("/basketball-games/:gameId/lineup", async (req, res): Promise<void> =
     subSize: parsed.data.subSize,
     shiftMinutes: parsed.data.shiftMinutes ?? null,
     flexShifts: parsed.data.flexShifts ?? null,
-    // Only this team's players; a shift can't list someone twice.
-    customShifts: parsed.data.customShifts
-      ? parsed.data.customShifts.map((shift) => [...new Set(shift.filter((id) => known.has(id)))])
-      : null,
+    customShifts,
     ...(parsed.data.flex === undefined
       ? {}
       : { flex: parsed.data.flex ? { minutes: parsed.data.flex.minutes, ids: keep(parsed.data.flex.ids) } : null }),
+    planMarks,
     updatedAt: new Date(),
   };
   await db

@@ -457,6 +457,10 @@ export interface InvitePreview {
   teamName: string;
   teamShortName: string;
   expiresAt: string;
+  /** Only when status is "already_member": the team's id, to switch to it. */
+  ownerUserId?: string;
+  /** Only when status is "already_member": your own permission on that team. */
+  permission?: "full" | "partial" | "upload" | "view";
 }
 
 export function useInvitePreview(token: string) {

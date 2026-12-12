@@ -123,6 +123,48 @@ export function fivesToShifts(f: Fives): string[][] {
   return [first, f.second.map((id) => id ?? first[0])];
 }
 
+/**
+ * Does the saved plan carry the coach's marks (a lock, a hand move, or the
+ * app's pinned plan)? Then `customShifts` is a shift-by-shift plan however
+ * short it is. Without them, one or two lists are read as before: starter
+ * spots, or the coach's two fives.
+ */
+export function planIsMarked(lineup: { planSource?: "own" | "app" | null; lockedShifts?: readonly number[] | null; handMoves?: readonly unknown[] | null } | null | undefined): boolean {
+  return lineup?.planSource === "app" || !!lineup?.lockedShifts?.length || !!lineup?.handMoves?.length;
+}
+
+/** How a game's saved `customShifts` is read: the two fives, the starters' spots, a shift-by-shift plan, or nothing saved. */
+export function savedPlanKind(
+  lineup: { customShifts?: readonly (readonly unknown[])[] | null; subSize: number; planSource?: "own" | "app" | null; lockedShifts?: readonly number[] | null; handMoves?: readonly unknown[] | null } | null | undefined,
+): "none" | "fives" | "starter-spots" | "plan" {
+  const shifts = lineup?.customShifts;
+  if (!lineup || !shifts?.length) return "none";
+  if (planIsMarked(lineup)) return "plan";
+  if (lineup.subSize === 5 && shifts.length <= 2) return "fives";
+  if (lineup.subSize !== 5 && shifts.length === 1 && shifts[0].length === 5) return "starter-spots";
+  return "plan";
+}
+
+/**
+ * A game's saved `customShifts`, read: the coach's two fives, the starters'
+ * spots, or a shift-by-shift plan (exactly one of them, or none). The one
+ * place that decides it; lib/basketball-setup.ts reads games through this.
+ */
+export function readSavedPlan(
+  lineup: { customShifts?: string[][] | null; subSize: number; planSource?: "own" | "app" | null; lockedShifts?: readonly number[] | null; handMoves?: readonly unknown[] | null } | null | undefined,
+  order: string[],
+  here: string[],
+): { kind: "none" | "fives" | "starter-spots" | "plan"; fives: Fives | null; starterSpots: Record<string, CourtSpot> | null; plan: string[][] | null } {
+  const kind = savedPlanKind(lineup);
+  const shifts = lineup?.customShifts ?? null;
+  return {
+    kind,
+    fives: kind === "fives" ? savedFives(shifts, lineup!.subSize, order, here) : null,
+    starterSpots: kind === "starter-spots" ? savedStarterSpots(shifts, lineup!.subSize) : null,
+    plan: kind === "plan" ? shifts : null,
+  };
+}
+
 /** The fives of a saved game, or null when it has none (or a full plan of the coach's own). */
 export function savedFives(customShifts: string[][] | null | undefined, subSize: number, order: string[], here: string[]): Fives | null {
   if (subSize !== 5 || !customShifts || customShifts.length < 1 || customShifts.length > 2) return null;

@@ -9,6 +9,9 @@
 //   - the home-spot rule: a player with a home spot plays it or the one next to
 //     it (lib/basketball-placement.ts). It gives way to the limits and the
 //     minimum above, and comes before evening out the minutes.
+//   - locked shifts (`locked`): the coach's five for that shift stay exactly as
+//     set, spots included. Their minutes and stretches count for everyone, and
+//     only the other shifts are chosen.
 // Rules that can't all be met don't fail silently: they come back as warnings.
 //
 // Greedy, shift by shift: each shift takes the five who most need time
@@ -17,8 +20,8 @@
 // Pure functions, tested in test/basketball-rebalance.test.ts.
 
 import type { BasketballRole, CourtSpot, PositionGroup } from "./basketball-rotation.ts";
-import { pairingProblem } from "./basketball-pairing.ts";
-import { coachPins, outOfRangeNote, ownOutOfRange, placeFive, ruleCost, ruleCostNumber, type OutOfRange, type PlacementPlayer } from "./basketball-placement.ts";
+import { pairingProblem, pairingProblems } from "./basketball-pairing.ts";
+import { coachPins, outOfRangeNote, ownOutOfRange, placeFive, ruleCost, ruleCostNumber, stepsOver, type OutOfRange, type PlacementPlayer } from "./basketball-placement.ts";
 
 export { pairingProblem } from "./basketball-pairing.ts";
 
@@ -68,6 +71,11 @@ export interface RebalanceInput {
   shifts: number[];
   groups: PositionGroup[];
   rules: RebalanceRules;
+  /**
+   * Locked shifts, lined up with `shifts`: the coach's five in spot order for a
+   * shift that must stay as it is, null (or left out) for one to plan.
+   */
+  locked?: (string[] | null)[] | null;
 }
 
 export interface RebalanceResult {
@@ -228,36 +236,97 @@ export function rebalance(input: RebalanceInput, nameOf: (id: string) => string 
   const share = ids.length ? ((input.players.reduce((s, p) => s + p.playedSec, 0) + input.currentLeftSec * Math.min(ON_COURT, ids.length) + totalLeft * Math.min(ON_COURT, ids.length)) / ids.length) : 0;
   const minSec = Math.max(0, share - rules.minShareGapSec);
 
+  // Locked shifts. Without any, nothing below changes.
+  const lockedAt = (k: number) => input.locked?.[k] ?? null;
+  const hasLocks = input.shifts.some((_, k) => lockedAt(k));
+  /** Locked time still to come for a player after shift k: it counts as played already when choosing. */
+  const lockedAhead = (id: string, k: number) =>
+    hasLocks ? input.shifts.reduce((n, sec, j) => (j > k && lockedAt(j)?.includes(id) ? n + sec : n), 0) : 0;
+  /** How long the locked shifts right after shift k keep a player on (or off) without a break. */
+  const lockedRun = (id: string, k: number, on: boolean) => {
+    let sec = 0;
+    for (let j = k + 1; hasLocks && j < input.shifts.length && lockedAt(j) && lockedAt(j)!.includes(id) === on; j++) sec += input.shifts[j];
+    return sec;
+  };
+  const record = (placed: string[], length: number) => {
+    shifts.push(placed);
+    for (const id of ids) {
+      const on = placed.includes(id);
+      if (on) projected.set(id, projected.get(id)! + length);
+      const st = stint.get(id)!;
+      stint.set(id, st.on === on ? { on, sec: st.sec + length } : { on, sec: length });
+    }
+    previous = placed;
+  };
+
   let previous = input.spotOrder.filter((id) => available.has(id));
   const shifts: string[][] = [];
   input.shifts.forEach((length, k) => {
-    const left = input.shifts.slice(k).reduce((a, b) => a + b, 0);
+    // Time and shifts the app can still give out from this shift on (locked ones are spoken for).
+    const left = input.shifts.slice(k).reduce((a, b, j) => (lockedAt(k + j) ? a : a + b), 0);
+    const shiftsLeft = input.shifts.slice(k).filter((_, j) => !lockedAt(k + j)).length;
+    const soFar = (id: string) => projected.get(id)! + lockedAhead(id, k);
     // Need: behind target most first; players below the minimum come first of all.
     const need = (id: string) => {
       const p = byId.get(id)!;
-      const proj = projected.get(id)!;
+      const proj = soFar(id);
       const belowMin = proj < minSec ? (minSec - proj) * 3 : 0;
       return p.targetSec - proj + belowMin + (previous.includes(id) ? 1 : 0); // tiny nudge to keep continuity
     };
     const ranked = [...ids].sort((a, b) => need(b) - need(a));
-    const mustSit = new Set(ids.filter((id) => stint.get(id)!.on && stint.get(id)!.sec + length > rules.maxOnSec));
-    const mustPlay = ids.filter((id) => !stint.get(id)!.on && stint.get(id)!.sec + length > rules.maxBenchSec && !mustSit.has(id));
+
+    const lock = lockedAt(k);
+    if (lock) {
+      // The coach's five, exactly. Someone who can't play: only that place is filled.
+      const want = [...new Set(lock)].slice(0, ON_COURT);
+      const used = new Set(want.filter((id) => available.has(id)));
+      const placed = want.flatMap((id, i) => {
+        if (available.has(id)) return [id];
+        // The others keep their spots, so the fill-in is whoever can play this one: in range
+        // (their home spot, or their group's spots), nearest home first, then the neediest.
+        const spot = (i + 1) as CourtSpot;
+        const over = (x: string) =>
+          stepsOver(placementPlayers([x], input.groups, groupOf, homeOf)[0], spot) * 10 + (homeOf(x) === null ? 0 : Math.abs(homeOf(x)! - spot));
+        const open = ranked.filter((x) => !used.has(x));
+        if (open.length === 0) return [];
+        // The team's pairing rules come first: someone who breaks none with the four who stay, if there is one.
+        const breaks = (x: string) => pairingProblems([...used, x], input.rules, available, nameOf).filter((p) => p.kind === "never");
+        const unmet = (x: string) => pairingProblems([...used, x], input.rules, available, nameOf).length;
+        const cost = (x: string) => unmet(x) * 1000 + over(x);
+        const pick = open.reduce((a, b) => (cost(b) < cost(a) ? b : a));
+        const broken = breaks(pick);
+        used.add(pick);
+        warnings.push(
+          `Shift ${k + 1} is locked, but ${nameOf(id)} can't play: ${nameOf(pick)} takes that place.` +
+            (broken.length ? ` Nobody else could, so a team rule is broken there: ${broken.map((p) => p.text).join("; ")}.` : ""),
+        );
+        return [pick];
+      });
+      record(placed, length);
+      return;
+    }
+
+    const onNow = (id: string) => stint.get(id)!.on;
+    const mustSit = new Set(ids.filter((id) =>
+      (onNow(id) ? stint.get(id)!.sec : 0) + length + lockedRun(id, k, true) > rules.maxOnSec && (onNow(id) || lockedRun(id, k, true) > 0)));
+    const mustPlay = ids.filter((id) =>
+      (onNow(id) ? 0 : stint.get(id)!.sec) + length + lockedRun(id, k, false) > rules.maxBenchSec && (!onNow(id) || lockedRun(id, k, false) > 0) && !mustSit.has(id));
     const pool = ranked.filter((id) => !mustSit.has(id));
     // If resting everyone who hit the limit leaves fewer than five, the least-tired play on.
     const extra = [...mustSit].sort((a, b) => stint.get(a)!.sec - stint.get(b)!.sec);
     // The minimum comes before home spots: whoever can't reach it any more if they sit this shift plays it.
     const lastChance = homeSpots
-      ? pool.filter((id) => !mustPlay.includes(id) && projected.get(id)! + 1 < minSec && projected.get(id)! + (left - length) + 1 < minSec)
+      ? pool.filter((id) => !mustPlay.includes(id) && soFar(id) + 1 < minSec && soFar(id) + (left - length) + 1 < minSec)
       : [];
     const forced = [...mustPlay.sort((a, b) => need(b) - need(a)), ...lastChance].slice(0, ON_COURT);
     // A group with more minimum minutes still owed than its own spots can give in the shifts left
     // (seven guards for two guard spots): its players may take a spot next door, within a step of home.
     const behind = new Set<string>();
     if (homeSpots && groupSlots) {
-      const shiftsOwed = (id: string) => Math.ceil(Math.max(0, minSec - projected.get(id)! - 1) / length);
+      const shiftsOwed = (id: string) => Math.ceil(Math.max(0, minSec - soFar(id) - 1) / length);
       for (const [g, slots] of groupSlots) {
         const own = ids.filter((id) => groupOf(id) === g);
-        if (own.reduce((n, id) => n + shiftsOwed(id), 0) > slots * (input.shifts.length - k)) own.filter((id) => shiftsOwed(id) > 0).forEach((id) => behind.add(id));
+        if (own.reduce((n, id) => n + shiftsOwed(id), 0) > slots * shiftsLeft) own.filter((id) => shiftsOwed(id) > 0).forEach((id) => behind.add(id));
       }
     }
     let five = chooseFive(pool.length >= Math.min(ON_COURT, ids.length) ? pool : [...pool, ...extra], forced, groupOf, groupSlots, rules, fitsRule, behind);
@@ -285,15 +354,42 @@ export function rebalance(input: RebalanceInput, nameOf: (id: string) => string 
     for (const x of ownOutOfRange(byRule?.outOfRange ?? [], ownHomeOf)) {
       warnings.push(`Shift ${k + 1}: ${outOfRangeNote(x, nameOf)}. Nobody nearer that spot could play within your limits.`);
     }
-    shifts.push(placed);
-    for (const id of ids) {
-      const on = placed.includes(id);
-      if (on) projected.set(id, projected.get(id)! + length);
-      const st = stint.get(id)!;
-      stint.set(id, st.on === on ? { on, sec: st.sec + length } : { on, sec: length });
-    }
-    previous = placed;
+    record(placed, length);
   });
+
+  // Locks that keep the minutes from evening out: say who ends over and under.
+  if (hasLocks && ids.length > ON_COURT) {
+    const spread = (sec: Map<string, number>) => Math.max(...ids.map((id) => sec.get(id)!)) - Math.min(...ids.map((id) => sec.get(id)!));
+    const free = rebalance({ ...input, locked: null }, nameOf);
+    if (spread(projected) > spread(free.projectedSec) + 60) {
+      const most = Math.max(...ids.map((id) => projected.get(id)!));
+      const least = Math.min(...ids.map((id) => projected.get(id)!));
+      const list = (xs: string[]) => (xs.length <= 2 ? xs.join(" and ") : `${xs.slice(0, -1).join(", ")} and ${xs[xs.length - 1]}`);
+      const min = (sec: number) => `${Math.round(sec / 6) / 10} min`;
+      const top = ids.filter((id) => projected.get(id)! > most - 30).map(nameOf);
+      const bottom = ids.filter((id) => projected.get(id)! < least + 30).map(nameOf);
+      warnings.push(`With the locked shifts, ${list(top)} ${top.length === 1 ? "ends" : "end"} on ${min(most)} and ${list(bottom)} on ${min(least)}. Unlock a shift to even this out.`);
+    }
+    // A lock can also keep a player sitting past the limit (they're in the next locked shift, so they wait for it,
+    // or the locked five leaves no room): say so, where it's longer than the same plan without locks would sit them.
+    const longestSit = (plan: string[][]) => {
+      const run = new Map(input.players.map((p) => [p.id, p.on ? 0 : p.stintSec + input.currentLeftSec]));
+      const worst = new Map(run);
+      plan.forEach((five, k) => {
+        for (const id of ids) {
+          run.set(id, five.includes(id) ? 0 : run.get(id)! + input.shifts[k]);
+          worst.set(id, Math.max(worst.get(id)!, run.get(id)!));
+        }
+      });
+      return worst;
+    };
+    const [sat, satFree] = [longestSit(shifts), longestSit(free.shifts)];
+    for (const id of ids) {
+      if (sat.get(id)! > rules.maxBenchSec && sat.get(id)! > satFree.get(id)!) {
+        warnings.push(`With the locked shifts, ${nameOf(id)} sits ${Math.round(sat.get(id)! / 60)} min in a row, past the ${Math.round(rules.maxBenchSec / 60)} min limit. Unlock a shift to fix it.`);
+      }
+    }
+  }
 
   const short = ids.filter((id) => projected.get(id)! + 1 < minSec);
   if (short.length) {
