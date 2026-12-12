@@ -42,8 +42,6 @@ export interface TeamRules {
   fairness?: FairnessRule;
   /** Players in the upper half; everyone else is the lower half. Only sent to coaches (partial access and up). */
   upperHalf?: string[];
-  /** Games (by id) whose minutes were entered by hand after the game. Only the server writes this. */
-  handMinutes?: string[];
 }
 
 /** The team's fairness targets with the default filled in. */

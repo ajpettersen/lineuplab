@@ -78,6 +78,8 @@ export interface BasketballRules {
    * tracked on the court display. Only the hand-minutes route writes this.
    */
   handMinutes?: string[];
+  /** For those games: how long the game was (seconds) when its minutes were entered. Season shares are of this. */
+  handGameSec?: Record<string, number>;
   /** Player ids in the upper half (coaches only). */
   upperHalf?: string[];
 }

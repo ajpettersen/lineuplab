@@ -112,7 +112,13 @@ router.get("/basketball-rotation", async (req, res): Promise<void> => {
         }
       : { ...DEFAULTS, groupLayout: "guards-front" },
     // Which half a player is in is for coaches, not parents with view access.
-    rules: tier && PERMISSION_RANK[tier] >= PERMISSION_RANK.partial ? saved?.rules ?? {} : { ...saved?.rules, upperHalf: undefined },
+    // The hand-entry bookkeeping (which games, how long) is the server's own; the game's stats say "entered by hand".
+    rules: {
+      ...saved?.rules,
+      handMinutes: undefined,
+      handGameSec: undefined,
+      ...(tier && PERMISSION_RANK[tier] >= PERMISSION_RANK.partial ? {} : { upperHalf: undefined }),
+    },
     players: roster.map((p) => ({
       id: p.id,
       name: p.name,
@@ -354,56 +360,73 @@ router.put("/basketball-games/:gameId/stats", async (req, res): Promise<void> =>
     res.status(400).json({ error: parsed.error.issues[0]?.message ?? "Invalid game stats" });
     return;
   }
-  const [existing] = await db
-    .select({
-      starterIds: basketballGameStatsTable.starterIds,
-      playedSec: basketballGameStatsTable.playedSec,
-      updatedAt: basketballGameStatsTable.updatedAt,
-    })
-    .from(basketballGameStatsTable)
-    .where(and(eq(basketballGameStatsTable.gameId, gameId), eq(basketballGameStatsTable.userId, userId)));
-  const kept = keepStoredStats({
-    completed: game.status === "completed",
-    gameDate: game.gameDate,
-    stored: existing ?? null,
-    incoming: parsed.data,
-    ageSec: parsed.data.ageSec ?? null,
-    now: new Date(),
-  });
-  if (kept) {
-    res.json({ ok: false, kept });
+  const incoming = parsed.data;
+  const completed = game.status === "completed";
+  const save = async (q: Db): Promise<{ ok: true } | { ok: false; kept: string }> => {
+    const [existing] = await q
+      .select({
+        starterIds: basketballGameStatsTable.starterIds,
+        playedSec: basketballGameStatsTable.playedSec,
+        updatedAt: basketballGameStatsTable.updatedAt,
+      })
+      .from(basketballGameStatsTable)
+      .where(and(eq(basketballGameStatsTable.gameId, gameId), eq(basketballGameStatsTable.userId, userId)));
+    const kept = keepStoredStats({
+      completed,
+      gameDate: game.gameDate,
+      stored: existing ?? null,
+      incoming,
+      ageSec: incoming.ageSec ?? null,
+      now: new Date(),
+    });
+    if (kept) return { ok: false, kept };
+    const scorers = (incoming.log ?? []).flatMap((e) => ("by" in e && e.by ? [Number(e.by)] : []));
+    const mentioned = [...new Set([...incoming.starterIds, ...Object.keys(incoming.playedSec).map(Number), ...scorers])];
+    const owned = new Set(await filterOwnedPlayerIds(userId, mentioned));
+    const values = {
+      userId,
+      starterIds: incoming.starterIds.filter((id) => owned.has(id)),
+      playedSec: Object.fromEntries(
+        Object.entries(incoming.playedSec)
+          .filter(([id]) => owned.has(Number(id)))
+          .map(([id, sec]) => [id, Math.round(sec)]),
+      ),
+      ...(incoming.log
+        ? {
+            scoreLog: incoming.log.map((e) => {
+              const on = e.on.filter((id) => owned.has(Number(id)));
+              if (!("by" in e)) return { ...e, on };
+              const { by, ...rest } = e;
+              return { ...rest, on, ...(by && owned.has(Number(by)) ? { by } : {}) };
+            }) as unknown as (typeof basketballGameStatsTable.$inferInsert)["scoreLog"],
+          }
+        : {}),
+      updatedAt: new Date(),
+    };
+    await q
+      .insert(basketballGameStatsTable)
+      .values({ gameId, ...values })
+      .onConflictDoUpdate({ target: basketballGameStatsTable.gameId, set: values });
+    return { ok: true };
+  };
+  if (!completed) {
+    const result = await save(db);
+    // A reopened game played on the court display is tracked from here on, not entered by hand.
+    if (result.ok) await clearHandFlag(userId, gameId);
+    res.json(result);
     return;
   }
-  const scorers = (parsed.data.log ?? []).flatMap((e) => ("by" in e && e.by ? [Number(e.by)] : []));
-  const mentioned = [...new Set([...parsed.data.starterIds, ...Object.keys(parsed.data.playedSec).map(Number), ...scorers])];
-  const owned = new Set(await filterOwnedPlayerIds(userId, mentioned));
-  const values = {
-    userId,
-    starterIds: parsed.data.starterIds.filter((id) => owned.has(id)),
-    playedSec: Object.fromEntries(
-      Object.entries(parsed.data.playedSec)
-        .filter(([id]) => owned.has(Number(id)))
-        .map(([id, sec]) => [id, Math.round(sec)]),
-    ),
-    ...(parsed.data.log
-      ? {
-          scoreLog: parsed.data.log.map((e) => {
-            const on = e.on.filter((id) => owned.has(Number(id)));
-            if (!("by" in e)) return { ...e, on };
-            const { by, ...rest } = e;
-            return { ...rest, on, ...(by && owned.has(Number(by)) ? { by } : {}) };
-          }) as unknown as (typeof basketballGameStatsTable.$inferInsert)["scoreLog"],
-        }
-      : {}),
-    updatedAt: new Date(),
-  };
-  await db
-    .insert(basketballGameStatsTable)
-    .values({ gameId, ...values })
-    .onConflictDoUpdate({ target: basketballGameStatsTable.gameId, set: values });
-  // A reopened game played on the court display is tracked from here on, not entered by hand.
-  if (existing && game.status !== "completed") await clearHandFlag(userId, gameId);
-  res.json({ ok: true });
+  // A finished game: under the same lock as a hand entry of who played, so the two can't cross.
+  // What the coach entered by hand for a finished game is the coach's own last word: a court
+  // display's late save never replaces it (it can't be told from a stray run, and it would
+  // change the season's minutes with nobody watching). And once a save from a court display
+  // has landed, the hand route refuses (below), so tracked minutes are never overwritten.
+  const result = await db.transaction(async (tx) => {
+    const hand = await handEntry(tx, userId, gameId, true);
+    if (hand.byHand) return { ok: false as const, kept: "final" };
+    return save(tx);
+  });
+  res.json(result);
 });
 
 router.get("/basketball-games/:gameId/stats", async (req, res): Promise<void> => {
@@ -413,13 +436,13 @@ router.get("/basketball-games/:gameId/stats", async (req, res): Promise<void> =>
     res.status(404).json({ error: "Game not found" });
     return;
   }
-  const [[row], roster, byHand] = await Promise.all([
+  const [[row], roster, hand] = await Promise.all([
     db
       .select()
       .from(basketballGameStatsTable)
       .where(and(eq(basketballGameStatsTable.gameId, gameId), eq(basketballGameStatsTable.userId, userId))),
     rosterFor(userId),
-    enteredByHand(userId, gameId),
+    handEntry(db, userId, gameId),
   ]);
   if (!row) {
     res.json({ tracked: false, byHand: false, players: [] });
@@ -438,7 +461,8 @@ router.get("/basketball-games/:gameId/stats", async (req, res): Promise<void> =>
       points: points.get(String(p.id)) ?? 0,
     }))
     .filter((p) => p.started || p.seconds > 0 || p.points > 0);
-  res.json({ tracked: true, byHand, players });
+  // gameSec: how long that game was when it was entered, so editing it later uses the same length.
+  res.json({ tracked: true, byHand: hand.byHand, ...(hand.byHand ? { gameSec: hand.gameSec } : {}), players });
 });
 
 router.delete("/basketball-games/:gameId/stats", async (req, res): Promise<void> => {
@@ -464,13 +488,24 @@ router.delete("/basketball-games/:gameId/stats", async (req, res): Promise<void>
 // "Entered by hand" and let it be edited. A game tracked on the court display
 // is never overwritten.
 
-/** True when this game's minutes were entered by hand. */
-async function enteredByHand(userId: string, gameId: number): Promise<boolean> {
-  const [saved] = await db
+type Db = Parameters<Parameters<typeof db.transaction>[0]>[0] | typeof db;
+
+/**
+ * Whether this game's minutes were entered by hand, and how long the game was
+ * when they were (null for an entry saved before lengths were kept).
+ * `lock`: inside a transaction, hold the team's settings row until it ends, so
+ * a hand entry and a court display's save can't cross.
+ */
+async function handEntry(q: Db, userId: string, gameId: number, lock = false): Promise<{ byHand: boolean; gameSec: number | null }> {
+  if (lock) await q.insert(basketballRotationSettingsTable).values({ userId }).onConflictDoNothing();
+  const query = q
     .select({ rules: basketballRotationSettingsTable.rules })
     .from(basketballRotationSettingsTable)
     .where(eq(basketballRotationSettingsTable.userId, userId));
-  return (saved?.rules?.handMinutes ?? []).includes(String(gameId));
+  const [saved] = await (lock ? query.for("update") : query);
+  const byHand = (saved?.rules?.handMinutes ?? []).includes(String(gameId));
+  const sec = saved?.rules?.handGameSec?.[String(gameId)];
+  return { byHand, gameSec: byHand && typeof sec === "number" && sec > 0 ? sec : null };
 }
 
 /** Forget that a game was entered by hand (its minutes were reset, or it's now tracked). One statement, a no-op when it isn't flagged. */
@@ -479,7 +514,7 @@ async function clearHandFlag(userId: string, gameId: number): Promise<void> {
   const id = String(gameId);
   await db
     .update(t)
-    .set({ rules: sql`jsonb_set(${t.rules}, '{handMinutes}', (${t.rules}->'handMinutes') - ${id}::text)` })
+    .set({ rules: sql`jsonb_set(${t.rules} #- ARRAY['handGameSec', ${id}::text], '{handMinutes}', (${t.rules}->'handMinutes') - ${id}::text)` })
     .where(and(eq(t.userId, userId), sql`jsonb_exists(${t.rules}->'handMinutes', ${id}::text)`));
 }
 
@@ -538,8 +573,11 @@ router.post("/basketball-games/:gameId/hand-minutes", idempotent("basketballHand
     if (phase === "live" || phase === "halftime") {
       return { status: 409, error: "This game is being played on the Court Display right now." };
     }
+    // The game's real length is kept with the entry (season shares are of this, never of the sum entered),
+    // and editing the entry later keeps it, whatever the team's format is by then.
     const periods = rules.format?.periods === 4 ? 4 : 2;
-    const gameSec = Math.round(periods * (settings?.halfMinutes ?? DEFAULTS.halfMinutes) * 60);
+    const kept = byHand ? rules.handGameSec?.[String(gameId)] : undefined;
+    const gameSec = typeof kept === "number" && kept > 0 ? kept : Math.round(periods * (settings?.halfMinutes ?? DEFAULTS.halfMinutes) * 60);
     const problem = handMinutesProblem({ gameSec, rosterIds: roster.map((p) => p.id), entry: parsed.data });
     if (problem) return { status: 400, error: problem };
     const values = { userId, ...storedHandMinutes(parsed.data), scoreLog: [], updatedAt: new Date() };
@@ -547,10 +585,16 @@ router.post("/basketball-games/:gameId/hand-minutes", idempotent("basketballHand
       .insert(basketballGameStatsTable)
       .values({ gameId, ...values })
       .onConflictDoUpdate({ target: basketballGameStatsTable.gameId, set: values });
-    if (!byHand) {
+    if (!byHand || kept !== gameSec) {
       await tx
         .update(basketballRotationSettingsTable)
-        .set({ rules: { ...rules, handMinutes: [...(rules.handMinutes ?? []), String(gameId)] } })
+        .set({
+          rules: {
+            ...rules,
+            handMinutes: byHand ? rules.handMinutes : [...(rules.handMinutes ?? []), String(gameId)],
+            handGameSec: { ...rules.handGameSec, [String(gameId)]: gameSec },
+          },
+        })
         .where(eq(basketballRotationSettingsTable.userId, userId));
     }
     return { status: 200 };

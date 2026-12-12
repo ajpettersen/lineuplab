@@ -19,6 +19,7 @@ import {
   teamSettingsTable,
 } from "@workspace/db";
 import { handMinutesProblem } from "../src/lib/basketballHandMinutes";
+import { gameLengthSec } from "../src/lib/basketball-season";
 import { requireAuth } from "../src/middlewares/requireAuth";
 import basketballRouter from "../src/routes/basketball-rotation";
 
@@ -279,6 +280,87 @@ try {
   const lineups = (await call("GET", "/basketball-lineups", asCoach)).body!;
   for (const id of handGames) assert.ok(!lineups.games.some((g: any) => g.gameId === id), "no lineup or plus/minus rows for a hand entry");
   assert.ok(lineups.games.some((g: any) => g.gameId === opened), "the tracked game still has them");
+
+  // ── Audit fault 1: a court display's late save and a hand entry, in any order ──
+  // A device that lost its connection re-sends its totals after the final score is in. (It is
+  // accepted on an untracked finished game when it was recorded within a day of the game.)
+  const today = { gameDate: new Date() };
+  const late = (sec: number) => ({
+    starterIds: ids.slice(0, 5),
+    playedSec: Object.fromEntries(ids.map((id) => [String(id), sec])),
+    log: [{ kind: "lineup", at: 0, on: ids.slice(0, 5).map(String) }, { team: "us", pts: 2, at: 30, on: ids.slice(0, 5).map(String), by: String(ids[0]) }],
+    ageSec: 30,
+  });
+  // Hand entry first: the late save is refused, and nothing about the entry changes.
+  const handFirst = await addGame(coach, "Hand First", today);
+  assert.equal((await save(handFirst, even)).status, 200);
+  assert.deepEqual((await call("PUT", `/basketball-games/${handFirst}/stats`, asCoach, late(25 * MIN + 30))).body, { ok: false, kept: "final" }, "same starters, nobody's minutes lower: still refused");
+  assert.deepEqual([(await statsRow(handFirst)).playedSec, (await statsRow(handFirst)).scoreLog], [even.playedSec, []], "the hand entry is untouched");
+  assert.equal((await call("GET", `/basketball-games/${handFirst}/stats`, asCoach)).body!.byHand, true, "and still says entered by hand");
+  assert.equal((await save(handFirst, fewer)).status, 200, "the coach can still edit it");
+  assert.deepEqual((await call("PUT", `/basketball-games/${handFirst}/stats`, asCoach, late(30 * MIN))).body, { ok: false, kept: "final" });
+  assert.deepEqual((await statsRow(handFirst)).scoreLog, []);
+  // Late save first: it is tracked data from then on, and the hand route refuses.
+  const lateFirst = await addGame(coach, "Late First", today);
+  assert.deepEqual((await call("PUT", `/basketball-games/${lateFirst}/stats`, asCoach, late(25 * MIN))).body, { ok: true });
+  assert.equal((await save(lateFirst, even)).status, 409, "tracked, so no hand entry over it");
+  assert.equal((await statsRow(lateFirst)).scoreLog.length, 2, "the tracked log is still there");
+  assert.equal((await call("GET", `/basketball-games/${lateFirst}/stats`, asCoach)).body!.byHand, false);
+  assert.ok(!(await rulesOf(coach))!.handMinutes!.includes(String(lateFirst)));
+  // Both at the same moment: whichever lands first wins, and the other is refused. Never both.
+  for (let i = 0; i < 12; i++) {
+    const g = await addGame(coach, `Same Moment ${i}`, today);
+    const [put, post] = await Promise.all([call("PUT", `/basketball-games/${g}/stats`, asCoach, late(25 * MIN)), save(g, even)]);
+    const row = await statsRow(g);
+    const flagged = (await rulesOf(coach))!.handMinutes!.includes(String(g));
+    assert.ok(put.body!.ok !== (post.status === 200), `exactly one of the two is accepted (run ${i})`);
+    if (put.body!.ok) assert.deepEqual([post.status, row.scoreLog.length, flagged], [409, 2, false], "the court display's save stands, unmarked");
+    else assert.deepEqual([post.status, row.scoreLog.length, flagged], [200, 0, true], "the hand entry stands, marked");
+  }
+
+  // ── Audit fault 2: the game's real length is kept; no share over 100% ───
+  assert.equal(gameLengthSec(90 * MIN, [40 * MIN, 10 * MIN], false, undefined), 18 * MIN, "tracked: total ÷ 5, as before");
+  assert.equal(gameLengthSec(90 * MIN, [40 * MIN, 10 * MIN], true, 40 * MIN), 40 * MIN, "by hand: the length kept with the entry");
+  assert.equal(gameLengthSec(90 * MIN, [40 * MIN, 10 * MIN], true, undefined), 40 * MIN, "by hand with none kept: at least its longest player");
+  // The coach hands out 90 of the 200 player-minutes: Ava the whole 40, five others 10 each.
+  const partial = await addGame(coach, "Partly Entered");
+  const some = { starterIds: [ids[0]], playedSec: { [ids[0]]: 40 * MIN, ...Object.fromEntries(ids.slice(1, 6).map((id) => [String(id), 10 * MIN])) } };
+  assert.equal((await save(partial, some)).status, 200, "minutes may be left over");
+  assert.equal((await rulesOf(coach))!.handGameSec![String(partial)], 40 * MIN, "the 40-minute length is stored with the entry");
+  assert.equal((await call("GET", `/basketball-games/${partial}/stats`, asCoach)).body!.gameSec, 40 * MIN);
+  const shareOf = async (playerId: number, gameId: number) => {
+    const all = (await call("GET", `/basketball-season?gameIds=${gameId}`, asCoach)).body!;
+    return [all.games[0].gameSec, all.players.find((p: any) => p.playerId === playerId).pctAvailable];
+  };
+  assert.deepEqual(await shareOf(ids[0], partial), [40 * MIN, 1], "Ava played 100% of a 40-minute game (it read 222% of an 18-minute one)");
+  assert.deepEqual(await shareOf(ids[1], partial), [40 * MIN, 0.25]);
+  for (const p of (await call("GET", "/basketball-season", asCoach)).body!.players) assert.ok(p.pctAvailable === null || p.pctAvailable <= 1, "nobody over 100% across the season");
+  // The team moves to four 6-minute quarters: the old 40-minute entry can still be edited, at its own length.
+  await call("PATCH", "/basketball-rotation/rules", asCoach, { format: { periods: 4, periodMinutes: 6 } });
+  assert.equal((await save(partial, some)).status, 200, "a 40-minute player in an entry saved as a 40-minute game");
+  assert.equal((await save(partial, { ...some, playedSec: { ...some.playedSec, [ids[0]]: 41 * MIN } })).status, 400, "but not more than that game");
+  const quarters = await addGame(coach, "Short Quarters");
+  assert.equal((await save(quarters, { starterIds: [], playedSec: { [ids[0]]: 25 * MIN } })).status, 400, "a new entry follows today's 24-minute format");
+  assert.equal((await save(quarters, { starterIds: [], playedSec: { [ids[0]]: 24 * MIN } })).status, 200);
+  assert.equal((await rulesOf(coach))!.handGameSec![String(quarters)], 24 * MIN);
+  await call("PATCH", "/basketball-rotation/rules", asCoach, { format: { periods: 2, periodMinutes: 20 } });
+  // Saving again without one of the players doesn't shrink the game.
+  const { [String(ids[5])]: _gone, ...without } = some.playedSec as Record<string, number>;
+  assert.equal((await save(partial, { starterIds: [ids[0]], playedSec: without })).status, 200);
+  assert.deepEqual(await shareOf(ids[0], partial), [40 * MIN, 1], "still a 40-minute game");
+  // The bookkeeping is the server's own: nobody's setup lists which games were entered by hand.
+  for (const who of [asCoach, { user: assistant, team: coach }, { user: viewer, team: coach }]) {
+    const setup = (await call("GET", "/basketball-rotation", who)).body!;
+    assert.deepEqual([setup.rules.handMinutes, setup.rules.handGameSec], [undefined, undefined]);
+  }
+  assert.equal((await call("PATCH", "/basketball-rotation/rules", asCoach, { handGameSec: null } as unknown)).status, 200, "and a rules save can't name it");
+  assert.equal((await rulesOf(coach))!.handGameSec![String(partial)], 40 * MIN);
+  // A reopened game played on the court display drops its mark and its kept length together.
+  await db.update(gamesTable).set({ status: "upcoming" }).where(eq(gamesTable.id, quarters));
+  assert.deepEqual((await call("PUT", `/basketball-games/${quarters}/stats`, asCoach, run)).body, { ok: true });
+  const cleared = (await rulesOf(coach))!;
+  assert.deepEqual([cleared.handMinutes!.includes(String(quarters)), cleared.handGameSec![String(quarters)]], [false, undefined]);
+  assert.equal(cleared.handGameSec![String(partial)], 40 * MIN, "the others keep theirs");
 
   console.log("basketball-hand-minutes: all checks passed");
 } finally {

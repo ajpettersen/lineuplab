@@ -14,7 +14,7 @@ import { evenShare, MINUTE, ON_COURT, startingEntries, type Entries, type Entry,
 const BASE = import.meta.env.BASE_URL.replace(/\/$/, "");
 const fmt = (sec: number) => formatClock(sec / 60);
 
-interface GameStats { tracked: boolean; byHand?: boolean; players: StatsRow[] }
+interface GameStats { tracked: boolean; byHand?: boolean; gameSec?: number | null; players: StatsRow[] }
 
 /**
  * Game page → Game stats: for a finished game the Court Display never
@@ -52,7 +52,7 @@ export function WhoPlayed({ gameId, finished, canEdit, setup, lineup, rotation }
         <p className="text-muted-foreground">Didn't track this game? Tick who played so the season's minutes stay right.</p>
       )}
       {canEdit && (
-        <Button variant={byHand ? "outline" : "default"} size="sm" className="gap-2" onClick={() => setOpen(true)}>
+        <Button variant={byHand ? "outline" : "default"} className="h-11 gap-2" onClick={() => setOpen(true)}>
           {byHand ? <Pencil className="h-4 w-4" /> : <UserCheck className="h-4 w-4" />}
           {byHand ? "Edit" : "Add who played"}
         </Button>
@@ -64,6 +64,7 @@ export function WhoPlayed({ gameId, finished, canEdit, setup, lineup, rotation }
           lineup={lineup}
           rotation={rotation}
           saved={byHand ? stats.players : null}
+          savedGameSec={byHand ? stats.gameSec ?? null : null}
           onClose={() => setOpen(false)}
         />
       )}
@@ -71,17 +72,19 @@ export function WhoPlayed({ gameId, finished, canEdit, setup, lineup, rotation }
   );
 }
 
-function WhoPlayedDialog({ gameId, setup, lineup, rotation, saved, onClose }: {
+function WhoPlayedDialog({ gameId, setup, lineup, rotation, saved, savedGameSec, onClose }: {
   gameId: number;
   setup: BasketballSetup;
   lineup: GameLineup | null | undefined;
   rotation: RotationResult | null | undefined;
   saved: StatsRow[] | null;
+  /** An entry being edited keeps the game length it was saved with, whatever the team's format is now. */
+  savedGameSec: number | null;
   onClose: () => void;
 }) {
   const qc = useQueryClient();
   const { toast } = useToast();
-  const gameSec = Math.round(periodsOf(setup.settings) * setup.settings.halfMinutes * 60);
+  const gameSec = savedGameSec ?? Math.round(periodsOf(setup.settings) * setup.settings.halfMinutes * 60);
   const players = setup.players;
   const [entries, setEntries] = useState<Entries>(() =>
     startingEntries({ playerIds: players.map((p) => p.id), gameSec, saved, lineup, rotation }),
@@ -137,7 +140,7 @@ function WhoPlayedDialog({ gameId, setup, lineup, rotation, saved, onClose }: {
 
   return (
     <Dialog open onOpenChange={(o) => !o && !save.isPending && onClose()}>
-      <DialogContent className="max-h-[92dvh] max-w-lg overflow-y-auto">
+      <DialogContent className="max-h-[92dvh] w-[calc(100vw-1rem)] max-w-lg overflow-y-auto overflow-x-hidden p-4 sm:p-6">
         <DialogHeader>
           <DialogTitle>Who played</DialogTitle>
           <DialogDescription>
@@ -153,42 +156,43 @@ function WhoPlayedDialog({ gameId, setup, lineup, rotation, saved, onClose }: {
                 ? `${fmt(-left)} too many. Take some minutes off.`
                 : `Minutes left to hand out: ${fmt(left)}`}
           </p>
-          <Button type="button" variant="outline" size="sm" disabled={ticked.length === 0} onClick={splitEvenly}>Split evenly</Button>
+          <Button type="button" variant="outline" className="h-11" disabled={ticked.length === 0} onClick={splitEvenly}>Split evenly</Button>
         </div>
         <ul className="divide-y">
           {players.map((p) => {
             const e = entries[p.id] ?? { on: false, sec: 0, started: false };
             return (
-              <li key={p.id} className="flex min-h-12 items-center gap-2 py-1.5">
-                <label className="flex min-w-0 flex-1 cursor-pointer items-center gap-2">
-                  <Checkbox checked={e.on} onCheckedChange={(v) => toggle(p.id, v === true)} aria-label={`${p.name} played`} />
-                  <span className={`truncate ${e.on ? "font-medium" : "text-muted-foreground"}`}>
+              // On a narrow phone the star and minutes drop to a second line, so the name keeps its room.
+              <li key={p.id} className="flex flex-wrap items-center justify-end gap-x-2 gap-y-1 py-1.5">
+                <label className="flex min-h-11 min-w-[9rem] flex-1 cursor-pointer items-center gap-3">
+                  <Checkbox className="h-6 w-6" checked={e.on} onCheckedChange={(v) => toggle(p.id, v === true)} aria-label={`${p.name} played`} />
+                  <span className={`min-w-0 truncate ${e.on ? "font-medium" : "text-muted-foreground"}`}>
                     {p.number != null && <span className="mr-1 text-muted-foreground">#{p.number}</span>}
                     {p.name}
                   </span>
                 </label>
                 {e.on && (
-                  <>
+                  <div className="flex shrink-0 items-center gap-2">
                     <button
                       type="button"
                       aria-pressed={e.started}
                       aria-label={`${p.name} started`}
                       disabled={!e.started && starters >= ON_COURT}
                       onClick={() => set(p.id, { started: !e.started })}
-                      className={`flex h-9 w-9 shrink-0 items-center justify-center rounded-md border disabled:opacity-40 ${e.started ? "border-amber-400 bg-amber-100 text-amber-700" : "text-muted-foreground hover:bg-muted"}`}
+                      className={`flex h-11 w-11 shrink-0 items-center justify-center rounded-md border disabled:opacity-40 ${e.started ? "border-amber-400 bg-amber-100 text-amber-700" : "text-muted-foreground hover:bg-muted"}`}
                     >
                       <Star className="h-4 w-4" fill={e.started ? "currentColor" : "none"} />
                     </button>
                     <div className="flex shrink-0 items-center">
-                      <Button type="button" variant="outline" size="icon" className="h-9 w-9" aria-label={`One minute less for ${p.name}`} disabled={e.sec <= MINUTE} onClick={() => set(p.id, { sec: Math.max(MINUTE, e.sec - MINUTE) })}>
+                      <Button type="button" variant="outline" size="icon" className="h-11 w-11" aria-label={`One minute less for ${p.name}`} disabled={e.sec <= MINUTE} onClick={() => set(p.id, { sec: Math.max(MINUTE, e.sec - MINUTE) })}>
                         <Minus className="h-4 w-4" />
                       </Button>
-                      <span className="w-14 text-center font-mono tabular-nums">{fmt(e.sec)}</span>
-                      <Button type="button" variant="outline" size="icon" className="h-9 w-9" aria-label={`One minute more for ${p.name}`} disabled={e.sec >= gameSec} onClick={() => set(p.id, { sec: Math.min(gameSec, e.sec + MINUTE) })}>
+                      <span className="w-12 text-center font-mono tabular-nums">{fmt(e.sec)}</span>
+                      <Button type="button" variant="outline" size="icon" className="h-11 w-11" aria-label={`One minute more for ${p.name}`} disabled={e.sec >= gameSec} onClick={() => set(p.id, { sec: Math.min(gameSec, e.sec + MINUTE) })}>
                         <Plus className="h-4 w-4" />
                       </Button>
                     </div>
-                  </>
+                  </div>
                 )}
               </li>
             );
@@ -198,8 +202,8 @@ function WhoPlayedDialog({ gameId, setup, lineup, rotation, saved, onClose }: {
           Counts toward season minutes, games and starts. A game entered by hand has no points or +/−. Anyone left unticked counts as out{lineup ? ", unless this game's lineup says they were here" : ""}.
         </p>
         <DialogFooter className="gap-2">
-          <Button variant="outline" onClick={onClose} disabled={save.isPending}>Cancel</Button>
-          <Button onClick={submit} disabled={save.isPending || ticked.length === 0 || left < 0}>{save.isPending ? "Saving…" : "Save"}</Button>
+          <Button variant="outline" className="h-11" onClick={onClose} disabled={save.isPending}>Cancel</Button>
+          <Button className="h-11" onClick={submit} disabled={save.isPending || ticked.length === 0 || left < 0}>{save.isPending ? "Saving…" : "Save"}</Button>
         </DialogFooter>
       </DialogContent>
     </Dialog>
