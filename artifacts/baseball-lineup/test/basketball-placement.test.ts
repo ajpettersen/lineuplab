@@ -1,13 +1,17 @@
 import assert from "node:assert/strict";
 import { GROUP_LAYOUTS, groupsFor, type CourtSpot } from "../src/lib/basketball-rotation.ts";
 import {
+  OUT_OF_RANGE_ORDER,
   asCourtSpot,
+  everyGroupFits,
   fitsTheRule,
+  homeSpotCounts,
   homeSpotOf,
   inRange,
   outOfRangeNote,
   placeFive,
   ruleCost,
+  ruleCostNumber,
   stepsOver,
   suggestHomeSpots,
   type PlacementPlayer,
@@ -74,12 +78,59 @@ const at = (r: ReturnType<typeof placeFive>) => Object.fromEntries(r.spots.map((
   assert.deepEqual(r.outOfRange[0], { id: "b2", home: 2, spot: 4, stepsOver: 1 });
   assert.equal(at(r).e, 5);
   assert.equal(fitsTheRule({ players }), false);
-  assert.deepEqual(ruleCost({ players }), { players: 1, steps: 1 });
+  assert.deepEqual(ruleCost({ players }), { worst: 1, players: 1, steps: 1 });
   assert.equal(outOfRangeNote(r.outOfRange[0], (id) => (id === "b2" ? "Sam" : id)), "Sam (a 2) plays the 4");
   // Five point guards: 1, 2 in range; three out by 1, 2 and 3 steps.
   const all = placeFive({ players: ["a", "b", "c", "d", "e"].map((id) => p(id, 1)) });
-  assert.deepEqual(ruleCost({ players: ["a", "b", "c", "d", "e"].map((id) => p(id, 1)) }), { players: 3, steps: 6 });
+  assert.deepEqual(ruleCost({ players: ["a", "b", "c", "d", "e"].map((id) => p(id, 1)) }), { worst: 3, players: 3, steps: 6 });
   assert.deepEqual(all.spots.map((x) => x.id), ["a", "b", "c", "d", "e"], "ties go in the order given");
+}
+
+// When it can't be met, the worst case comes first: nobody further out than they must be.
+{
+  assert.deepEqual(OUT_OF_RANGE_ORDER, ["worst", "count", "total"]);
+  // Homes 1, 1, 1, 3, 3. Fewest-out would leave one player out, a 1 at the 5 (three steps past range).
+  // Worst-first: a 1 plays the 3 and a 3 plays the 5, two players out by one step each.
+  const players = [p("a", 1), p("b", 1), p("c", 1), p("d", 3), p("e", 3)];
+  const r = placeFive({ players });
+  assert.deepEqual(at(r), { a: 1, b: 2, c: 3, d: 4, e: 5 });
+  assert.deepEqual(r.outOfRange, [
+    { id: "c", home: 1, spot: 3, stepsOver: 1 },
+    { id: "e", home: 3, spot: 5, stepsOver: 1 },
+  ]);
+  assert.deepEqual(ruleCost({ players }), { worst: 1, players: 2, steps: 2 });
+  // As one number for comparing fives: in range is 0, and a worse worst case always costs more.
+  assert.equal(ruleCostNumber({ worst: 0, players: 0, steps: 0 }), 0);
+  assert.ok(ruleCostNumber({ worst: 1, players: 4, steps: 4 }) < ruleCostNumber({ worst: 2, players: 1, steps: 2 }));
+  assert.ok(ruleCostNumber({ worst: 1, players: 1, steps: 1 }) < ruleCostNumber({ worst: 1, players: 2, steps: 2 }));
+}
+
+// Ties: the earlier player stays at home.
+{
+  // Two 2s for the 1 and 2: the first keeps the 2 (as two guards both tagged "2" always did).
+  assert.deepEqual(at(placeFive({ players: [p("ava", 2), p("fin", 2)], spots: [1, 2] })), { fin: 1, ava: 2 });
+  assert.deepEqual(at(placeFive({ players: [p("ava", 1), p("fin", 1)], spots: [1, 2] })), { ava: 1, fin: 2 });
+  // Two 4s: the first keeps the 4, the second goes to the open 3.
+  assert.deepEqual(at(placeFive({ players: [p("a", 1), p("b", 2), p("d", 4), p("d2", 4), p("e", 5)] })), { a: 1, b: 2, d2: 3, d: 4, e: 5 });
+}
+
+// A home that isn't 1–5 is no home: it never switches the other rules off.
+{
+  const bad = [undefined, Number.NaN, 0, 6, 9, -1, 2.5, "7", "PG", {}] as unknown as (CourtSpot | null)[];
+  for (const home of bad) {
+    const odd: PlacementPlayer = { id: "x", home, groupSpots: [2, 3] };
+    assert.deepEqual([1, 2, 3, 4, 5].map((s) => stepsOver(odd, s as CourtSpot)), [1, 0, 0, 1, 2], `home ${String(home)} is free within the group`);
+    // b (a 2) is at the 3 and stays; with a bad home on someone else, b still keeps the 3 (x is fine at the 2 or the 3).
+    const players = [p("a", 1), p("b", 2), odd, p("d", 4), p("e", 5)];
+    const r = placeFive({ players, previous: { a: 1, b: 3, d: 4, e: 5 } });
+    assert.deepEqual(at(r), { a: 1, x: 2, b: 3, d: 4, e: 5 }, `home ${String(home)}`);
+    assert.deepEqual(r.outOfRange, []);
+    assert.ok(Number.isFinite(ruleCostNumber(ruleCost({ players }))));
+    // Same result as a plain null.
+    assert.deepEqual(r, placeFive({ players: [p("a", 1), p("b", 2), { id: "x", home: null, groupSpots: [2, 3] }, p("d", 4), p("e", 5)], previous: { a: 1, b: 3, d: 4, e: 5 } }));
+  }
+  // Bad group spots are dropped too.
+  assert.equal(stepsOver({ id: "x", home: null, groupSpots: [0, Number.NaN] as unknown as CourtSpot[] }, 5), 0);
 }
 
 // The coach's own placement always holds and is never reported.
@@ -143,6 +194,17 @@ const at = (r: ReturnType<typeof placeFive>) => Object.fromEntries(r.spots.map((
   assert.deepEqual(guards.spots, [{ spot: 1, id: "a" }, { spot: 2, id: "b" }]);
   const six = placeFive({ players: [p("a", 1), p("b", 2), p("c", 3), p("d", 4), p("e", 5), p("x", 3)] });
   assert.deepEqual(six.spots[5], { spot: null, id: "x" });
+  // Six players and the coach placed the sixth: the coach's player is on, at that spot; the last of the others is left over.
+  const sixth = placeFive({ players: [p("a", 1), p("b", 2), p("c", 3), p("d", 4), p("e", 5), p("x", 3)], pinned: { x: 1 } });
+  assert.deepEqual(sixth.spots, [
+    { spot: 1, id: "x" },
+    { spot: 2, id: "a" },
+    { spot: 3, id: "b" },
+    { spot: 4, id: "c" },
+    { spot: 5, id: "d" },
+    { spot: null, id: "e" },
+  ]);
+  assert.deepEqual(sixth.outOfRange, []);
   const twice = placeFive({ players: [p("a", 1), p("a", 1), p("b", 2)] });
   assert.equal(twice.spots.length, 2);
   assert.deepEqual(placeFive({ players: [] }), { spots: [], outOfRange: [] });
@@ -160,12 +222,15 @@ const at = (r: ReturnType<typeof placeFive>) => Object.fromEntries(r.spots.map((
     const players = homes.map((h, i) => p(`p${i}`, h));
     const cost = (perm: number[]) => homes.reduce((sum, h, i) => sum + Math.max(0, Math.abs(perm[i] - h) - 1), 0);
     const outs = (perm: number[]) => homes.filter((h, i) => Math.abs(perm[i] - h) > 1).length;
-    const fewest = Math.min(...all.map(outs));
-    const least = Math.min(...all.filter((x) => outs(x) === fewest).map(cost));
+    const worstOf = (perm: number[]) => Math.max(...homes.map((h, i) => Math.max(0, Math.abs(perm[i] - h) - 1)));
+    // Worst case first, then how many, then how much in all.
+    const worst = Math.min(...all.map(worstOf));
+    const fewest = Math.min(...all.filter((x) => worstOf(x) === worst).map(outs));
+    const least = Math.min(...all.filter((x) => worstOf(x) === worst && outs(x) === fewest).map(cost));
     const r = placeFive({ players });
     assert.equal(r.spots.length, 5);
     assert.equal(new Set(r.spots.map((x) => x.spot)).size, 5);
-    assert.deepEqual(ruleCost({ players }), { players: fewest, steps: least }, `homes ${homes.join("")}`);
+    assert.deepEqual(ruleCost({ players }), { worst, players: fewest, steps: least }, `homes ${homes.join("")}`);
     checked += 1;
   }
   assert.equal(checked, 3125);
@@ -194,7 +259,7 @@ const at = (r: ReturnType<typeof placeFive>) => Object.fromEntries(r.spots.map((
     ],
     groups,
   );
-  assert.deepEqual(tagged, { g1: 2, g2: 2, g3: 1, f1: 3, f2: 5, f3: 4, f4: 5, f5: 3 });
+  assert.deepEqual(tagged, { g1: 2, g2: 2, g3: 1, f1: 3, f2: 5, f3: 4, f4: 4, f5: 3 });
   // A saved 1–5 is kept when it's one of the group's spots; a stray one is replaced.
   assert.deepEqual(suggestHomeSpots([{ id: "f1", role: "front", position: "4" }, { id: "f2", role: "front", position: "1" }], groups), { f1: 4, f2: 3 });
   // Other layouts.
@@ -207,15 +272,77 @@ const at = (r: ReturnType<typeof placeFive>) => Object.fromEntries(r.spots.map((
   assert.deepEqual(gfc, { g: 1, f1: 3, f2: 4, c1: 5, c2: 5 });
   // A player whose role isn't one of the groups gets nothing (roles carry over elsewhere first).
   assert.deepEqual(suggestHomeSpots([{ id: "x", role: "big" }], groups), {});
-  // A suggested roster can always field a legal five from any two guards and three front players.
-  const homes = suggestHomeSpots(roster, groups);
-  const G = roster.filter((x) => x.role === "guard");
-  const F = roster.filter((x) => x.role === "front");
-  for (let a = 0; a < G.length; a++) for (let b = a + 1; b < G.length; b++)
-    for (let i = 0; i < F.length; i++) for (let j = i + 1; j < F.length; j++) for (let k = j + 1; k < F.length; k++) {
-      const players = [G[a], G[b], F[i], F[j], F[k]].map((x) => p(x.id, homes[x.id]));
-      assert.equal(ruleCost({ players }).steps, 0, `${players.map((x) => x.id + x.home).join(" ")}`);
+}
+
+// Three spots: never more than two homed at either end, the rest in the middle.
+{
+  const front: CourtSpot[] = [3, 4, 5];
+  assert.deepEqual(homeSpotCounts(3, front), [1, 1, 1]);
+  assert.deepEqual(homeSpotCounts(4, front), [1, 2, 1]);
+  assert.deepEqual(homeSpotCounts(6, front), [2, 2, 2]);
+  assert.deepEqual(homeSpotCounts(7, front), [2, 3, 2]);
+  assert.deepEqual(homeSpotCounts(10, front), [2, 6, 2]);
+  assert.deepEqual(homeSpotCounts(5, [1, 2]), [3, 2]);
+  assert.deepEqual(homeSpotCounts(7, [1, 2, 3, 4, 5]), [2, 2, 1, 1, 1]);
+  // The two rosters that used to break: three 3s (nobody for the 5) and three 5s (nobody for the 3).
+  assert.equal(everyGroupFits([3, 4, 5, 3, 4, 5, 3], front), false);
+  assert.equal(everyGroupFits([3, 4, 5, 5, 4, 5], front), false);
+  const groups = groupsFor({ groupLayout: "guards-front", guardSpots: 2, frontSpots: 3 });
+  const seven = suggestHomeSpots(["a", "b", "c", "d", "e", "f", "g"].map((id) => ({ id, role: "front" })), groups);
+  assert.deepEqual(Object.values(seven), [3, 4, 5, 3, 4, 5, 4]);
+  const bigs = suggestHomeSpots(["a", "b", "c", "d", "e", "f"].map((id, i) => ({ id, role: "front", big: i >= 3 })), groups);
+  assert.deepEqual(bigs, { a: 3, b: 4, c: 3, d: 5, e: 4, f: 5 });
+}
+
+// Every roster: any five the layout can field from the suggested spots can be arranged within the rule.
+{
+  const fits = (homes: CourtSpot[], spots: CourtSpot[]) => everyGroupFits(homes, spots);
+  let rosters = 0;
+  // Guards / Front: 2 to 6 guards, 3 to 7 front, every mix of Bigs among the front players (and of tagged 1s and 2s among guards).
+  const gf = groupsFor({ groupLayout: "guards-front", guardSpots: 2, frontSpots: 3 });
+  for (let g = 2; g <= 6; g++) for (let f = 3; f <= 7; f++) for (let mask = 0; mask < 2 ** f; mask++) {
+    const players = [
+      ...Array.from({ length: g }, (_, i) => ({ id: `g${i}`, role: "guard" })),
+      ...Array.from({ length: f }, (_, i) => ({ id: `f${i}`, role: "front", big: !!(mask & (1 << i)) })),
+    ];
+    const homes = suggestHomeSpots(players, gf);
+    assert.equal(Object.keys(homes).length, g + f);
+    assert.ok(fits(players.filter((x) => x.role === "front").map((x) => homes[x.id]), [3, 4, 5]), `guards ${g}, front ${f}, bigs ${mask.toString(2)}`);
+    assert.ok(fits(players.filter((x) => x.role === "guard").map((x) => homes[x.id]), [1, 2]));
+    // And put together: any two guards with any three front players, on all five spots.
+    if (mask === 0 || mask === 2 ** f - 1 || mask === 0b101) {
+      const G = players.filter((x) => x.role === "guard");
+      const F = players.filter((x) => x.role === "front");
+      for (let a = 0; a < G.length; a++) for (let b = a + 1; b < G.length; b++)
+        for (let i = 0; i < F.length; i++) for (let j = i + 1; j < F.length; j++) for (let k = j + 1; k < F.length; k++) {
+          const five = [G[a], G[b], F[i], F[j], F[k]].map((x) => p(x.id, homes[x.id]));
+          assert.equal(ruleCost({ players: five }).players, 0, five.map((x) => `${x.id}:${x.home}`).join(" "));
+        }
     }
+    rosters += 1;
+  }
+  assert.equal(rosters, 1240);
+  // Other spot counts for Guards / Front (3 + 2, 1 + 4, 4 + 1) and the other grouped layouts.
+  const layouts = [
+    groupsFor({ groupLayout: "guards-front", guardSpots: 3, frontSpots: 2 }),
+    groupsFor({ groupLayout: "guards-front", guardSpots: 1, frontSpots: 4 }),
+    groupsFor({ groupLayout: "guards-front", guardSpots: 4, frontSpots: 1 }),
+    GROUP_LAYOUTS["guards-forwards-center"].groups,
+    GROUP_LAYOUTS["perimeter-bigs"].groups,
+  ];
+  for (const groups of layouts) for (const group of groups) for (let n = 1; n <= 9; n++) {
+    const players = Array.from({ length: n }, (_, i) => ({ id: `p${i}`, role: group.key }));
+    const homes = suggestHomeSpots(players, groups);
+    assert.ok(Object.values(homes).every((h) => group.spots.includes(h)));
+    // Four spots hold at most six players this way: three who can reach the low end and three the high end
+    // (a seventh makes four on one side, and four from one side can't cover the far spot).
+    const possible = group.spots.length < 4 || n <= 6;
+    assert.equal(fits(Object.values(homes), group.spots), possible, `${group.key} ${group.spots.join("")} with ${n}`);
+  }
+  // One group of five ("Everyone flexes"): no home spots can make every five legal with a big roster, so it's an even spread and says so in its comment.
+  const nine = suggestHomeSpots(Array.from({ length: 9 }, (_, i) => ({ id: `p${i}`, role: "all" })), GROUP_LAYOUTS["five-out"].groups);
+  assert.deepEqual(Object.values(nine), [1, 2, 3, 4, 5, 1, 2, 3, 4]);
+  assert.equal(everyGroupFits(Object.values(nine), [1, 2, 3, 4, 5]), false);
 }
 
 console.log("basketball-placement: ok");
