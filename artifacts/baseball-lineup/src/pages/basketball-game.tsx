@@ -690,7 +690,7 @@ export default function BasketballGame() {
                       name={nameOf(pid)}
                       color={color(pid)}
                       picked={pickedShift?.shift === row.shift && pickedShift.id === pid}
-                      dim={!!pickedShift && pickedShift.shift !== row.shift}
+                      dim={quickSave.isPending || (!!pickedShift && pickedShift.shift !== row.shift)}
                       label={`${nameOf(pid)}, ${row.clock}, spot ${spot}. Tap, then tap another player in this row to trade.`}
                       onTap={() => tapPlayer(row.shift, pid)}
                     />
@@ -710,7 +710,7 @@ export default function BasketballGame() {
                         color=""
                         muted
                         picked={pickedShift?.shift === row.shift && pickedShift.id === pid}
-                        dim={!!pickedShift && pickedShift.shift !== row.shift}
+                        dim={quickSave.isPending || (!!pickedShift && pickedShift.shift !== row.shift)}
                         label={`${nameOf(pid)}, ${row.clock}, sitting. Tap, then tap a player on the floor in this row to trade.`}
                         onTap={() => tapPlayer(row.shift, pid)}
                       />
@@ -956,10 +956,15 @@ export default function BasketballGame() {
                       <p aria-hidden="true" className="invisible col-start-1 row-start-1 px-3 py-2 font-semibold">
                         {setup.players.reduce((longest, p) => (p.name.length > longest.length ? p.name : longest), "")} picked at 20:00. Now tap who they trade with in the same row. This changes who starts.
                       </p>
-                      <p aria-hidden={pickedShift !== null} className={`col-start-1 row-start-1 rounded-md bg-muted px-3 py-2 ${pickedShift ? "invisible" : ""}`}>
+                      <p aria-hidden={pickedShift !== null || quickSave.isPending} className={`col-start-1 row-start-1 rounded-md bg-muted px-3 py-2 ${pickedShift || quickSave.isPending ? "invisible" : ""}`}>
                         <b>To change a shift, tap a player, then another in the same row</b>: they trade. Tap someone on the bench to bring them in.
                       </p>
-                      {pickedShift && (
+                      {quickSave.isPending && (
+                        <p className="col-start-1 row-start-1 flex items-center gap-2 rounded-md bg-muted px-3 py-2 font-semibold" data-testid="trade-saving">
+                          <Loader2 className="h-4 w-4 shrink-0 animate-spin" aria-hidden="true" /> Saving… Taps wait until it's saved.
+                        </p>
+                      )}
+                      {pickedShift && !quickSave.isPending && (
                         <p className="col-start-1 row-start-1 rounded-md bg-primary px-3 py-2 font-semibold text-primary-foreground">
                           {nameOf(pickedShift.id)} picked at {rotation.halves.flatMap((h) => h.rows).find((r) => r.shift === pickedShift.shift)?.clock}. Now tap who they trade with in the same row.
                           {pickedShift.shift === 0 ? " This changes who starts." : ""}
