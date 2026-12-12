@@ -16,6 +16,7 @@ import { useTeamSettings } from "@/hooks/use-team-settings";
 import { BenchSheetTable } from "@/components/basketball/bench-sheet-table";
 import { GameSheetPrint } from "@/components/basketball/game-sheet-print";
 import { QueueList } from "@/components/basketball/queue-list";
+import { suggestHomeSpots } from "@/lib/basketball-placement";
 import { SeasonPriorityButton, SeasonPriorityNotes, useSeasonPriority } from "@/components/basketball/season-priority";
 import { FixOrderForRules } from "@/components/basketball/fix-order-button";
 import {
@@ -28,6 +29,8 @@ import {
 } from "@/lib/basketball-setup";
 import {
   buildRotation,
+  SPOT_CODES,
+  type CourtSpot,
   GROUP_LAYOUTS,
   groupedQueues,
   groupsFor,
@@ -287,6 +290,8 @@ export default function BenchSheetPage() {
   const readOnly = !canEdit;
   const setTags = (id: number, change: Partial<Tags>) =>
     update((d) => ({ ...d, tags: { ...d.tags, [id]: { ...d.tags[id], ...change } } }));
+  // Usual spots the app filled in and the coach hasn't saved yet (shown dashed), and what they replaced.
+  const [suggested, setSuggested] = useState<Record<number, Tags["position"]> | null>(null);
   const setSetting = (key: keyof BasketballSettings, value: number) =>
     update((d) => ({ ...d, settings: { ...d.settings, [key]: value } }));
   const setGameDay = (change: Partial<GameDay>) => update((d) => ({ ...d, gameDay: { ...d.gameDay, ...change } }));
@@ -327,48 +332,106 @@ export default function BenchSheetPage() {
             <Link href="/players" className="text-sm font-semibold text-primary hover:underline">Edit roster</Link>
           </CardHeader>
           <CardContent>
+            {(() => {
+              const rows = data.players.map((p) => {
+                const t = draft.tags[p.id] ?? p;
+                return { id: p.id, role: roleIn(layout, t), big: t.big, position: t.position };
+              });
+              const blank = rows.filter((r) => r.position == null).length;
+              if (suggested)
+                return (
+                  <div className="mb-3 flex flex-wrap items-center gap-2 rounded-lg border border-primary/40 bg-primary/5 p-3 text-sm">
+                    <span className="min-w-48 flex-1"><b>Suggested usual spots filled in</b> (dashed). Tap a dashed one to keep it, or another spot to change it. Nothing is saved until you press Save.</span>
+                    <Button
+                      type="button"
+                      variant="outline"
+                      className="min-h-11"
+                      onClick={() => {
+                        update((d) => ({ ...d, tags: Object.fromEntries(Object.entries(d.tags).map(([id, t]) => [id, Number(id) in suggested && t.position != null ? { ...t, position: suggested[Number(id)] } : t])) }));
+                        setSuggested(null);
+                      }}
+                    >
+                      Undo suggestions
+                    </Button>
+                  </div>
+                );
+              if (readOnly || blank === 0) return null;
+              return (
+                <div className="mb-3 flex flex-wrap items-center gap-2 rounded-lg border border-primary/40 bg-primary/5 p-3 text-sm">
+                  <span className="min-w-48 flex-1">
+                    <b>{blank === rows.length ? "No usual spots set yet." : `${blank} ${blank === 1 ? "player has" : "players have"} no usual spot.`}</b> A usual spot is where a player normally plays; the app moves them at most one spot from it. You can leave it blank.
+                  </span>
+                  <Button
+                    type="button"
+                    className="min-h-11"
+                    onClick={() => {
+                      const homes = suggestHomeSpots(rows.map((r) => ({ ...r, id: String(r.id) })), groups);
+                      const filled = rows.filter((r) => r.position == null && homes[String(r.id)]);
+                      update((d) => ({ ...d, tags: { ...d.tags, ...Object.fromEntries(filled.map((r) => [r.id, { ...(d.tags[r.id] ?? r), position: String(homes[String(r.id)]) as Tags["position"] }])) } }));
+                      setSuggested(Object.fromEntries(filled.map((r) => [r.id, null])));
+                    }}
+                  >
+                    Fill in suggestions
+                  </Button>
+                </div>
+              );
+            })()}
             <ul className="divide-y">
               {data.players.map((p) => {
                 const saved = draft.tags[p.id] ?? p;
                 // Shown in this team's position groups (roles saved under another layout carry over).
                 const t = { ...saved, role: roleIn(layout, saved) };
                 const group = groups.find((g) => g.key === t.role) ?? groups[0];
-                const tagsGuardSpot = group.spots.includes(1) && group.spots.includes(2) && groups.length > 1;
+                const isSuggested = !!suggested && p.id in suggested && t.position != null;
                 return (
-                  <li key={p.id} className="flex flex-wrap items-center gap-2 py-2">
-                    <span className="min-w-0 flex-1 basis-32 truncate font-medium">
+                  <li key={p.id} className="grid grid-cols-[minmax(0,1fr)_auto] items-center gap-x-2 gap-y-1.5 py-2 sm:grid-cols-[minmax(0,1fr)_auto_auto_auto]">
+                    <span className="min-w-0 truncate font-medium">
                       {p.number != null && <span className="mr-1.5 text-muted-foreground">#{p.number}</span>}
                       {p.name}
                     </span>
                     <select
                       value={t.role}
-                      onChange={(e) => setTags(p.id, { role: e.target.value })}
+                      onChange={(e) => {
+                        // A usual spot belongs to its group: moving groups clears one the new group doesn't have.
+                        const spots = groups.find((g) => g.key === e.target.value)?.spots ?? [];
+                        setTags(p.id, { role: e.target.value, ...(t.position && !spots.includes(Number(t.position) as CourtSpot) ? { position: null } : {}) });
+                      }}
                       disabled={readOnly}
                       aria-label={`${p.name} role`}
-                      className="h-9 rounded-md border border-input bg-background px-2 text-sm"
+                      className="h-11 rounded-md border border-input bg-background px-2 text-sm"
                     >
                       {groups.map((g) => (
                         <option key={g.key} value={g.key}>{g.one} ({g.spots.join("/")})</option>
                       ))}
                     </select>
-                    {tagsGuardSpot ? (
-                      <select
-                        value={t.position ?? ""}
-                        onChange={(e) => setTags(p.id, { position: e.target.value === "1" || e.target.value === "2" ? e.target.value : null })}
-                        disabled={readOnly}
-                        aria-label={`${p.name} guard spot`}
-                        className="h-9 w-28 rounded-md border border-input bg-background px-2 text-sm"
-                      >
-                        <option value="">Either</option>
-                        <option value="1">Plays the 1</option>
-                        <option value="2">Plays the 2</option>
-                      </select>
-                    ) : (
-                      <label className="flex h-9 w-28 items-center gap-2 rounded-md border border-input px-2 text-sm">
-                        <input type="checkbox" checked={t.big} onChange={(e) => setTags(p.id, { big: e.target.checked })} disabled={readOnly} className="h-4 w-4" />
-                        Big
-                      </label>
-                    )}
+                    <div role="group" aria-label={`${p.name}'s usual spot`} className="col-span-2 flex gap-1 sm:col-span-1">
+                      {group.spots.map((spot) => {
+                        const on = t.position === String(spot);
+                        return (
+                          <button
+                            key={spot}
+                            type="button"
+                            aria-pressed={on}
+                            aria-label={`${spot} ${SPOT_CODES[spot]}${on && isSuggested ? ", suggested, not saved yet" : ""}`}
+                            disabled={readOnly}
+                            onClick={() => {
+                              setTags(p.id, { position: on && !isSuggested ? null : (String(spot) as Tags["position"]) });
+                              if (suggested && p.id in suggested) setSuggested(Object.fromEntries(Object.entries(suggested).filter(([id]) => Number(id) !== p.id)));
+                            }}
+                            className={`flex h-11 min-w-11 flex-1 flex-col items-center justify-center rounded-md border-2 font-display text-base font-bold leading-none sm:w-11 sm:flex-none ${
+                              on && isSuggested ? "border-dashed border-primary bg-primary/10 text-primary" : on ? "border-primary bg-primary text-primary-foreground" : "border-border bg-background text-muted-foreground"
+                            }`}
+                          >
+                            {spot}
+                            <span className="text-[9px] font-medium tracking-wide">{SPOT_CODES[spot]}</span>
+                          </button>
+                        );
+                      })}
+                    </div>
+                    <label className={`col-span-2 flex h-11 items-center gap-2 rounded-md border border-input px-2 text-sm sm:col-span-1 sm:w-20 ${group.spots.some((x) => x >= 4) ? "" : "invisible max-sm:hidden"}`}>
+                      <input type="checkbox" checked={t.big} onChange={(e) => setTags(p.id, { big: e.target.checked })} disabled={readOnly || !group.spots.some((x) => x >= 4)} className="h-4 w-4" />
+                      Big
+                    </label>
                   </li>
                 );
               })}
