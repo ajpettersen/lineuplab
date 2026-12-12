@@ -284,7 +284,10 @@ function SetLineupDialog({
   const tradeHint = (id: string) => {
     if (fives) return "Tap any other player to trade places.";
     const group = groupLabel(id).toLowerCase();
-    return onFloor.has(id) ? `Tap another starter to trade spots, or a bench player from the ${group} to start them instead.` : `Tap a starter or bench player from the ${group} to trade places.`;
+    const name = nameOf(id);
+    // Why the other players dim: subs go by group at 1 to 4 at a time.
+    const why = `${name} subs with the ${group}, so the other group is dimmed. To move ${name} to another group, use Team → Bench Sheet.`;
+    return onFloor.has(id) ? `Tap another starter to trade spots, or a bench player to start them instead. ${why}` : `Tap a player to trade places. ${why}`;
   };
 
   return (
