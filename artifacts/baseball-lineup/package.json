@@ -29,6 +29,7 @@
     "test:basketball-home-spots": "node test/basketball-home-spots.test.ts",
     "test:basketball-no-home-same": "node test/basketball-no-home-same.test.ts",
     "test:basketball-coach-spots": "node test/basketball-coach-spots.test.ts",
+    "test:basketball-bench-board": "node test/basketball-bench-board.test.ts",
     "test:basketball-floor": "node test/basketball-floor.test.ts",
     "test:basketball-court-drawing": "node test/basketball-court-drawing.test.ts",
     "test:basketball-spots-agree": "node test/basketball-spots-agree.test.ts",
