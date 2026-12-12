@@ -1788,6 +1788,16 @@ export default function BasketballCourtDisplay({ framed = false }: { /** Already
           initial={view.flexIds ?? []}
           suggested={[...availableIds].sort((a, b) => owed(b) - owed(a)).slice(0, 5)}
           detailLabel="minutes played so far; most owed time is first"
+          suggestFrom={
+            canWrite
+              ? {
+                  gameId,
+                  roles: Object.fromEntries(view.players.map((p) => [p.id, p.role === "guard" || p.role === "front" ? p.role : undefined])),
+                  guardSpots: view.settings.guardSpots,
+                  frontSpots: view.settings.frontSpots,
+                }
+              : undefined
+          }
           length={
             canSetFlexMinutes(view) ? (
               <div>
