@@ -155,6 +155,8 @@ export interface LiveState extends Lineup {
    * never heard of that change (lib/basketball-live-edit.ts).
    */
   pageEdits?: string[];
+  /** Shifts the coach locked before the game (numbers as in shiftSlots): Rebalance keeps their five and counts their minutes. */
+  lockedShifts?: number[];
   /** Each time our five on court changed (game seconds), for minutes together by lineup. */
   lineupLog?: { at: number; on: string[] }[];
 }
@@ -484,6 +486,7 @@ export function startState(input: RotationInput): LiveState {
     subsMade: 0,
     outIds: [],
     flexIds: input.flexIds?.length ? [...input.flexIds] : null,
+    ...(input.lockedShifts?.length ? { lockedShifts: [...input.lockedShifts] } : {}),
     ...(!script && (input.homes ?? input.starterSpots) ? { homes: { ...(input.homes ?? input.starterSpots) } } : {}),
     phase: "pregame",
     half: 1,
@@ -1427,6 +1430,10 @@ export function planRebalance(
 ): RebalanceResult & { firstShift: number } {
   const { first, currentLeftSec } = planStart(s);
   const planned = shiftSlots(s.settings).filter((x, i) => i >= first && !x.flex).map((x) => x.minutes * 60);
+  // Locked shifts still to come keep the five the plan has for them now.
+  const plannedAt = shiftSlots(s.settings).flatMap((x, i) => (i >= first && !x.flex ? [i] : []));
+  const kept = s.lockedShifts?.some((i) => plannedAt.includes(i)) ? upcomingPlan(s).shifts : [];
+  const locked = plannedAt.map((i, j) => (s.lockedShifts?.includes(i) && kept[j]?.length ? kept[j] : null));
   const on = new Set(onCourtIds(s));
   // One queue (a plan or the coach's fives): go by the players' own groups.
   const ownRoles = !!s.script || (s.groups.length === 1 && s.groups[0].key === CUSTOM_GROUP.key);
@@ -1448,6 +1455,7 @@ export function planRebalance(
       shifts: planned,
       groups,
       rules,
+      ...(locked.some(Boolean) ? { locked } : {}),
     },
     nameOf,
   );

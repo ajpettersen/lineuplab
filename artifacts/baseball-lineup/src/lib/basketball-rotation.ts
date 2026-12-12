@@ -224,6 +224,8 @@ export interface RotationInput {
   customShifts?: string[][] | null;
   /** Pairing rules (never together / at least one on court); broken ones come back as warnings. */
   pairing?: PairingRules | null;
+  /** Shifts the coach locked (numbers as in shiftSlots): Rebalance leaves them as they are (lib/basketball-locks.ts). */
+  lockedShifts?: number[];
   /** The five picked for the flex at the end (player ids), if chosen ahead of time. */
   flexIds?: string[] | null;
   /**

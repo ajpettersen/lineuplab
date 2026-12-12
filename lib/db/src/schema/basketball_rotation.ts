@@ -134,6 +134,12 @@ export const basketballGameLineupsTable = pgTable("basketball_game_lineups", {
   customShifts: jsonb("custom_shifts").$type<number[][] | null>(),
   /** The flex at the end: how many minutes (null = whole shifts, see flexShifts) and the players picked for it. */
   flex: jsonb("flex").$type<{ minutes: number | null; ids: number[] } | null>(),
+  /**
+   * Shifts the coach locked, counted from 0 in plan order: Rebalance leaves
+   * them as they are. Only kept with a plan of the coach's own (custom_shifts).
+   * Added by lib/db/sql/basketball-shift-locks.sql.
+   */
+  lockedShifts: integer("locked_shifts").array().notNull().default([]),
   updatedAt: timestamp("updated_at", { withTimezone: true }).notNull().defaultNow(),
 }, (table) => [index("basketball_game_lineups_user_id_idx").on(table.userId)]);
 

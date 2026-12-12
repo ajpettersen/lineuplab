@@ -488,6 +488,8 @@ const GameLineupZ = z.object({
     .object({ minutes: z.number().min(0.25).max(59).nullable(), ids: z.array(z.number().int().positive()).max(5) })
     .nullable()
     .optional(),
+  /** Locked shifts, counted from 0 in plan order. Left out = unchanged (cleared when the plan goes back to generated). */
+  lockedShifts: z.array(z.number().int().min(0).max(119)).max(120).optional(),
 });
 
 router.get("/basketball-games/:gameId/lineup", async (req, res): Promise<void> => {
@@ -511,6 +513,7 @@ router.get("/basketball-games/:gameId/lineup", async (req, res): Promise<void> =
           flexShifts: row.flexShifts,
           customShifts: row.customShifts ?? null,
           flex: row.flex ?? null,
+          lockedShifts: row.lockedShifts ?? [],
           updatedAt: row.updatedAt,
         }
       : null,
@@ -547,6 +550,12 @@ router.put("/basketball-games/:gameId/lineup", async (req, res): Promise<void> =
     ...(parsed.data.flex === undefined
       ? {}
       : { flex: parsed.data.flex ? { minutes: parsed.data.flex.minutes, ids: keep(parsed.data.flex.ids) } : null }),
+    // A lock holds a shift of the coach's own plan: without one there is nothing to hold.
+    ...(!parsed.data.customShifts?.length
+      ? { lockedShifts: [] }
+      : parsed.data.lockedShifts === undefined
+        ? {}
+        : { lockedShifts: [...new Set(parsed.data.lockedShifts)].filter((i) => i < parsed.data.customShifts!.length).sort((a, b) => a - b) }),
     updatedAt: new Date(),
   };
   await db
