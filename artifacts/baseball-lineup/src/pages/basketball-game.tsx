@@ -669,7 +669,7 @@ export default function BasketballGame() {
               ) : (
                 <span className="font-semibold text-muted-foreground">Coach's pick</span>
               )}
-              {canEdit && row.pick !== undefined && rotation && row.shift === rotation.halves.flatMap((h) => h.rows).find((r) => r.flex)?.shift && (
+              {canEdit && !started && row.pick !== undefined && rotation && row.shift === rotation.halves.flatMap((h) => h.rows).find((r) => r.flex)?.shift && (
                 <Button size="sm" variant="outline" className="h-8" onClick={() => setFlexOpen(true)}>{row.pick ? "Change" : "Pick closing five"}</Button>
               )}
             </div>
@@ -853,7 +853,7 @@ export default function BasketballGame() {
                         size="icon"
                         className="h-9 w-9"
                         aria-label="Shorter shifts"
-                        disabled={quickSave.isPending || shiftMinutes <= 0.5}
+                        disabled={quickSave.isPending || started || shiftMinutes <= 0.5}
                         onClick={() => okToRetime() && quickSave.mutate({ shiftMinutes: Math.max(0.5, shiftMinutes - 0.5) })}
                       >
                         −
@@ -865,7 +865,7 @@ export default function BasketballGame() {
                         size="icon"
                         className="h-9 w-9"
                         aria-label="Longer shifts"
-                        disabled={quickSave.isPending || shiftMinutes + 0.5 > setup.settings.halfMinutes}
+                        disabled={quickSave.isPending || started || shiftMinutes + 0.5 > setup.settings.halfMinutes}
                         onClick={() => okToRetime() && quickSave.mutate({ shiftMinutes: Math.min(setup.settings.halfMinutes, shiftMinutes + 0.5) })}
                       >
                         +
@@ -881,7 +881,7 @@ export default function BasketballGame() {
                           type="button"
                           role="radio"
                           aria-checked={lineup.subSize === n}
-                          disabled={quickSave.isPending}
+                          disabled={quickSave.isPending || started}
                           onClick={() => {
                             if (n === lineup.subSize) return;
                             const here = setup.players.length - lineup.absentIds.length;
@@ -894,7 +894,7 @@ export default function BasketballGame() {
                                   : { customShifts: null }),
                             });
                           }}
-                          className={`h-9 w-9 rounded-md border-2 text-sm font-bold ${lineup.subSize === n ? "border-primary bg-primary text-primary-foreground" : "border-border bg-background hover:bg-muted"}`}
+                          className={`h-9 w-9 rounded-md border-2 text-sm font-bold ${lineup.subSize === n ? "border-primary bg-primary text-primary-foreground" : "border-border bg-background hover:bg-muted"} ${started ? "cursor-not-allowed opacity-60" : ""}`}
                         >
                           {n}
                         </button>
@@ -906,7 +906,7 @@ export default function BasketballGame() {
                     <FlexLengthField
                       value={flexChoice}
                       maxMinutes={setup.settings.halfMinutes}
-                      disabled={quickSave.isPending}
+                      disabled={quickSave.isPending || started}
                       onChange={(choice) => {
                         if (!okToRetime()) return;
                         const f = flexSettings(choice, setup);
@@ -915,6 +915,12 @@ export default function BasketballGame() {
                     />
                   </div>
                   {quickSave.isPending && <Loader2 className="h-4 w-4 animate-spin text-muted-foreground" />}
+                  {/* Like the trades below: once there has been play, the game is run from the court display's own copy. */}
+                  {started && (
+                    <p className="basis-full text-sm text-muted-foreground" data-testid="plan-controls-off">
+                      The game has started, so the plan can't be changed here. Changes are made on the court display.
+                    </p>
+                  )}
                 </div>
               )}
               {lineupLoading || !setup ? (
