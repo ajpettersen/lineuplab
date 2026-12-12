@@ -109,6 +109,8 @@ export interface GameLineup {
   customShifts?: number[][] | null;
   /** The flex at the end of the game: its length (null = whole shifts, see flexShifts) and who's picked for it. */
   flex?: GameFlex | null;
+  /** Shifts the coach locked (lib/basketball-locks.ts). Missing = none. */
+  lockedShifts?: number[];
 }
 
 export interface GameFlex {
@@ -155,6 +157,7 @@ export function normalizeLineup(raw: GameLineup | null): GameLineup | null {
     subSize: typeof raw.subSize === "number" ? raw.subSize : 2,
     customShifts: Array.isArray(raw.customShifts) && raw.customShifts.length ? raw.customShifts : null,
     flex: raw.flex && typeof raw.flex === "object" ? { minutes: raw.flex.minutes ?? null, ids: Array.isArray(raw.flex.ids) ? raw.flex.ids : [] } : null,
+    lockedShifts: Array.isArray(raw.lockedShifts) ? raw.lockedShifts.filter((i) => Number.isInteger(i) && i >= 0) : [],
   };
 }
 
@@ -217,6 +220,8 @@ export function gameRotationInput(setup: BasketballSetup, lineup: GameLineup | n
     absentIds: day.absentIds.map(String),
     pairing: { neverTogether: setup.rules?.neverTogether ?? [], atLeastOne: setup.rules?.atLeastOne ?? [] },
     customShifts: lineup?.customShifts && hasOwnPlan(setup, lineup) ? lineup.customShifts.map((shift) => shift.map(String)) : null,
+    // Only when there are some, so a game without locks starts exactly as before.
+    ...(lineup?.lockedShifts?.length ? { lockedShifts: [...lineup.lockedShifts] } : {}),
   };
 }
 

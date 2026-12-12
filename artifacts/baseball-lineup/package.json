@@ -24,6 +24,7 @@
     "test:basketball-spots": "node test/basketball-spots.test.ts",
     "test:basketball-placement": "node test/basketball-placement.test.ts",
     "test:basketball-home-spots": "node test/basketball-home-spots.test.ts",
+    "test:basketball-locks": "node test/basketball-locks.test.ts",
     "test:basketball-periods": "node test/basketball-periods.test.ts",
     "test:query-wipe": "node ./test/query-wipe.test.ts",
     "test:basketball-fives": "node test/basketball-fives.test.ts",
