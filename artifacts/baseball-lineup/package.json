@@ -17,6 +17,8 @@
     "test:basketball-priority": "node test/basketball-priority.test.ts",
     "test:basketball-pairing": "node test/basketball-pairing.test.ts",
     "test:basketball-lineups": "node test/basketball-lineups.test.ts",
+    "test:basketball-suggest": "node test/basketball-suggest.test.ts",
+    "test:basketball-suggest-games": "node test/basketball-suggest-games.test.ts",
     "test:basketball-upcoming-subs": "node test/basketball-upcoming-subs.test.ts",
     "test:basketball-live-sync": "node test/basketball-live-sync.test.ts",
     "test:basketball-flex": "node test/basketball-flex.test.ts",
@@ -43,7 +45,8 @@
     "test:basketball-no-change-sub": "node ./test/basketball-no-change-sub.test.ts",
     "test:roster-lines": "node ./test/roster-lines.test.ts",
     "test:player-names": "node ./test/player-names.test.ts",
-    "test:save-error": "node ./test/save-error.test.ts"
+    "test:save-error": "node ./test/save-error.test.ts",
+    "test:invite-notice": "node ./test/invite-notice.test.ts"
   },
   "devDependencies": {
     "@dnd-kit/core": "^6.3.1",

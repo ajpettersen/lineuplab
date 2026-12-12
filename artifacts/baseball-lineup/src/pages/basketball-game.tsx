@@ -965,6 +965,16 @@ export default function BasketballGame() {
             ...new Set([...rotation.flexSuggestionIds.slice(0, 5), ...[...rotation.minutes].sort((a, b) => a.minutes - b.minutes).map((m) => m.id)]),
           ].slice(0, 5)}
           detailLabel="planned minutes before the flex"
+          suggestFrom={
+            canEdit
+              ? {
+                  gameId: id,
+                  roles: Object.fromEntries(setup.players.map((p) => [String(p.id), p.role === "guard" || p.role === "front" ? p.role : undefined])),
+                  guardSpots: setup.settings.guardSpots,
+                  frontSpots: setup.settings.frontSpots,
+                }
+              : undefined
+          }
           saving={quickSave.isPending}
           onClose={() => setFlexOpen(false)}
           onSave={(ids) => {

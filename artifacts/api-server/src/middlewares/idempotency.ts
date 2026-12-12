@@ -19,6 +19,10 @@ import { db, idempotencyKeysTable } from "@workspace/db";
  *     claim so the client may retry the same key.
  *   - Claims are considered dead after CLAIM_STALE_MS without a stored
  *     response (handler crashed mid-flight) and can be re-claimed.
+ *   - A caller that hangs up before the handler has answered (a page
+ *     timing out a slow save) does NOT release the claim: the handler
+ *     is still running and its result is stored when it finishes, so a
+ *     retry of the same key replays it instead of writing twice.
  *   - Rows expire after ~24h; expired rows are opportunistically pruned.
  */
 
@@ -146,7 +150,8 @@ export function idempotent(routeName: string) {
 /**
  * Wrap res.json to persist the outcome under the claimed key:
  * 2xx → cache body for replays; anything else → release the claim so
- * the client may retry. Also releases on close-without-json.
+ * the client may retry. Also releases when the handler finished the
+ * response some other way than res.json.
  */
 function attachCapture(
   req: Request,
@@ -177,11 +182,22 @@ function attachCapture(
     return origJson(body as never);
   };
   res.on("close", () => {
-    if (!settled) {
-      settled = true;
-      // Handler ended without a JSON body (crash / non-json response) —
-      // release the claim so a retry can run the route for real.
-      void db.delete(idempotencyKeysTable).where(keyWhere).catch(() => {});
+    if (settled) return;
+    if (!res.writableEnded) {
+      // The caller went away before the handler answered. The handler
+      // is still running (or has died). Keep the claim: releasing it
+      // here let a retry of the same key run the route a second time
+      // while the first write was still landing, which is exactly the
+      // duplicate the key exists to stop. When the handler answers,
+      // res.json above stores the result for the retry to replay. If
+      // it never does, the claim goes stale after CLAIM_STALE_MS and a
+      // retry takes it over.
+      return;
     }
+    settled = true;
+    // Handler finished the response without a JSON body (an error
+    // page, a bare status) — release the claim so a retry can run the
+    // route for real.
+    void db.delete(idempotencyKeysTable).where(keyWhere).catch(() => {});
   });
 }
