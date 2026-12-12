@@ -690,14 +690,17 @@ export default function BasketballCourtDisplay({ framed = false }: { /** Already
   const previousSpots = useRef<Map<string, CourtSpot> | null>(null);
   const onCourtKey = view ? onCourt(view).map((g) => g.join(",")).join("|") : "";
   const spotsKey = view ? JSON.stringify(spotsNow(view)) : "";
+  // Following a plan, the plan says who stands where, and that can change at a sub time that changes nobody
+  // (the same five, other spots): the drawing follows whatever courtSpots gives.
+  const planFloorKey = view?.script ? courtSpots(view).map((x) => x.id).join(",") : "";
   const spots = useMemo(() => {
     if (!view) return [];
     const next = courtSpots(view, previousSpots.current);
     previousSpots.current = new Map(next.filter((x) => x.spot !== null).map((x) => [x.id, x.spot as CourtSpot]));
     return next;
-    // Only when who's on court changes, or the coach moves someone.
+    // Only when who's on court changes, the coach moves someone, or the plan moves its five between spots.
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [onCourtKey, spotsKey]);
+  }, [onCourtKey, spotsKey, planFloorKey]);
 
   // First names (plus an initial when two match): quick to read and fits a phone.
   const roster = view?.players;
@@ -1152,7 +1155,8 @@ export default function BasketballCourtDisplay({ framed = false }: { /** Already
                 className={`flex min-h-16 min-w-0 flex-col items-center justify-center rounded-xl border-2 px-2 py-1 hover:bg-muted pad:min-h-24 [@media(max-height:600px)]:min-h-11 ${basket.by === id ? "border-amber-500 bg-amber-100 dark:bg-amber-900/40" : "border-primary/60"}`}
               >
                 <span className="max-w-full text-xl font-bold leading-tight [overflow-wrap:anywhere] pad:text-3xl [@media(max-height:600px)]:text-base">{nameOf(id)}</span>
-                {numberOf(id) !== null && <span className="text-base font-semibold text-muted-foreground pad:text-xl [@media(max-height:600px)]:text-xs">#{numberOf(id)}</span>}
+                {/* Two players with the same name already carry their number in the name ("Avery 4"). */}
+                {numberOf(id) !== null && !nameOf(id).endsWith(` ${numberOf(id)}`) && <span className="text-base font-semibold text-muted-foreground pad:text-xl [@media(max-height:600px)]:text-xs">#{numberOf(id)}</span>}
               </button>
             ))}
             <button type="button" onClick={() => setScoreNote(null)} className="min-h-16 rounded-xl border-2 border-dashed text-xl font-semibold text-muted-foreground hover:bg-muted pad:min-h-24 pad:text-2xl [@media(max-height:600px)]:min-h-11 [@media(max-height:600px)]:text-base">Skip</button>

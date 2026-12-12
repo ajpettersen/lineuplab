@@ -20,9 +20,9 @@ import {
   Settings as SettingsIcon,
   Trophy,
 } from "lucide-react";
-import { useInvitePreview, useAcceptInvite, useSwitchTeam, type PermissionTier } from "@/hooks/use-team-context";
+import { useInvitePreview, useAcceptInvite, useSwitchTeam, useTeamContext, type PermissionTier } from "@/hooks/use-team-context";
 import { useTeamSettings } from "@/hooks/use-team-settings";
-import { accessSentence, stillInSetup, teamAddedNotice } from "@/lib/invite-notice";
+import { accessSentence, alreadyOnTeamNotice, stillInSetup, teamAddedNotice } from "@/lib/invite-notice";
 import { useToast } from "@/hooks/use-toast";
 
 const basePath = import.meta.env.BASE_URL.replace(/\/$/, "");
@@ -96,6 +96,8 @@ function AcceptFlow({ token }: { token: string }) {
   const preview = useInvitePreview(token);
   const accept = useAcceptInvite();
   const switchTeam = useSwitchTeam();
+  // Which team is open now, to tell "already on it" from "already have it open".
+  const teamContext = useTeamContext();
   // The team the coach is on now. Only read for the "kept on your own
   // team" notice, to tell whether they're still in its setup wizard.
   const ownTeam = useTeamSettings();
@@ -352,20 +354,50 @@ function AcceptFlow({ token }: { token: string }) {
   }
 
   if (p.status === "already_member") {
+    const teamId = p.ownerUserId;
+    const active = !!teamId && teamId === teamContext.data?.activeOwnerUserId;
+    const current = ownTeam.teamName?.trim() || "your team";
     return (
       <>
         <CardHeader className="text-center">
           <div className="mx-auto h-12 w-12 rounded-full bg-green-100 flex items-center justify-center mb-2">
             <CheckCircle2 className="h-6 w-6 text-green-700" />
           </div>
-          <CardTitle>You're already on this team</CardTitle>
-          <CardDescription>
-            You've already accepted an invite from {p.teamName}. Use the team
-            switcher in the header to jump in.
+          <CardTitle className="[overflow-wrap:anywhere]" data-testid="title-already-member">You're already on {p.teamName}</CardTitle>
+          <CardDescription className="mt-2 [overflow-wrap:anywhere]" data-testid="text-already-member">
+            {alreadyOnTeamNotice({ team: p.teamName, active, canSwitch: !!teamId, access: p.permission })}
           </CardDescription>
         </CardHeader>
-        <CardContent className="flex justify-center">
-          <Button onClick={() => setLocation("/")}>Continue</Button>
+        <CardContent className="flex flex-col gap-3">
+          {teamId && !active ? (
+            <>
+              <Button
+                className="min-h-11 w-full whitespace-normal [overflow-wrap:anywhere]"
+                disabled={switchTeam.isPending}
+                onClick={() =>
+                  switchTeam.mutate(teamId, {
+                    onSuccess: () => setLocation("/"),
+                    onError: () =>
+                      toast({
+                        title: `Couldn't open ${p.teamName}`,
+                        description: "Try again, or switch from the team menu later.",
+                        variant: "destructive",
+                      }),
+                  })
+                }
+                data-testid="button-already-go-to-team"
+              >
+                {switchTeam.isPending ? <Loader2 className="h-4 w-4 animate-spin" /> : `Go to ${p.teamName}`}
+              </Button>
+              <Button variant="outline" className="min-h-11 w-full whitespace-normal [overflow-wrap:anywhere]" disabled={switchTeam.isPending} onClick={() => setLocation("/")} data-testid="button-already-stay">
+                Stay on {current}
+              </Button>
+            </>
+          ) : (
+            <Button className="min-h-11 w-full whitespace-normal [overflow-wrap:anywhere]" onClick={() => setLocation("/")} data-testid="button-already-continue">
+              {active ? `Open ${p.teamName}` : "Continue"}
+            </Button>
+          )}
         </CardContent>
       </>
     );

@@ -31,6 +31,7 @@ import {
 } from "@workspace/db";
 import { assertPermission, getUserPermission, isMasterAdmin, isTeamOwnerUser } from "../lib/permissions";
 import { landingAfterAccept, type OwnedTeamFacts } from "../lib/inviteLanding";
+import { invitePreviewBody, type InviteStatus } from "../lib/invitePreview";
 
 const router: IRouter = Router();
 
@@ -1031,14 +1032,16 @@ router.get("/invites/:token", async (req, res): Promise<void> => {
   const labels = await fetchTeamLabels([invite.ownerUserId]);
   const team = labels[invite.ownerUserId]!;
 
-  let status: "ok" | "revoked" | "expired" | "accepted" | "self" | "already_member" = "ok";
+  let status: InviteStatus = "ok";
+  // The caller's own row on that team, read only to tell them they're already on it.
+  let ownMembership: { permission: string } | null = null;
   if (invite.revokedAt) status = "revoked";
   else if (invite.acceptedAt) status = "accepted";
   else if (invite.expiresAt.getTime() < Date.now()) status = "expired";
   else if (await isTeamOwnerUser(userId, invite.ownerUserId)) status = "self";
   else {
     const [m] = await db
-      .select({ id: teamMembershipsTable.id })
+      .select({ id: teamMembershipsTable.id, permission: teamMembershipsTable.permission })
       .from(teamMembershipsTable)
       .where(
         and(
@@ -1046,15 +1049,13 @@ router.get("/invites/:token", async (req, res): Promise<void> => {
           eq(teamMembershipsTable.memberUserId, userId),
         ),
       );
-    if (m) status = "already_member";
+    if (m) {
+      status = "already_member";
+      ownMembership = { permission: m.permission };
+    }
   }
 
-  res.json({
-    status,
-    teamName: team.teamName,
-    teamShortName: team.teamShortName,
-    expiresAt: invite.expiresAt,
-  });
+  res.json(invitePreviewBody({ status, team, expiresAt: invite.expiresAt, ownerUserId: invite.ownerUserId, ownMembership }));
 });
 
 /**

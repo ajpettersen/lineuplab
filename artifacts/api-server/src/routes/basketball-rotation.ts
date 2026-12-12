@@ -52,8 +52,30 @@ const GROUP_LAYOUTS = ["guards-front", "guards-forwards-center", "perimeter-bigs
 const TagsZ = z.object({
   role: z.enum(ROLE_KEYS),
   big: z.boolean(),
-  position: z.enum(["1", "2"]).nullable(),
+  /** Home spot, 1–5 (guards used to be the only ones with one, 1 or 2). */
+  position: z.enum(["1", "2", "3", "4", "5"]).nullable(),
 });
+
+/**
+ * The court spots each position group plays (GROUP_LAYOUTS on the web side;
+ * Guards / Front is sized by the team's spot counts). A home spot outside the
+ * player's own group isn't kept: it's what an older page sends for a player
+ * who used to be a guard.
+ */
+function spotsOfRole(role: (typeof ROLE_KEYS)[number], guardSpots: number, frontSpots: number): number[] {
+  const g = Math.min(5, Math.max(0, Math.floor(guardSpots)));
+  const f = Math.min(5 - g, Math.max(0, Math.floor(frontSpots)));
+  const range = (from: number, count: number) => Array.from({ length: count }, (_, i) => from + i);
+  switch (role) {
+    case "guard": return range(1, g);
+    case "front": return range(g + 1, f);
+    case "forward": return [3, 4];
+    case "center": return [5];
+    case "perimeter": return [1, 2, 3];
+    case "big": return [4, 5];
+    case "all": return [1, 2, 3, 4, 5];
+  }
+}
 
 const BodyZ = z.object({
   halfMinutes: z.number().min(1).max(60),
@@ -276,7 +298,11 @@ router.put("/basketball-rotation", async (req, res): Promise<void> => {
       .filter(([id]) => known.has(Number(id)))
       .map(([id, t]): [string, BasketballPlayerTags] => [
         id,
-        { role: t.role, big: t.role === "front" && t.big, position: t.role === "guard" ? t.position : null },
+        {
+          role: t.role,
+          big: t.role === "front" && t.big,
+          position: t.position && spotsOfRole(t.role, body.guardSpots, body.frontSpots).includes(Number(t.position)) ? t.position : null,
+        },
       ]),
   );
   const values = {
