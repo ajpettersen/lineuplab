@@ -1386,12 +1386,17 @@ export function moveOnCourt(s: LiveState, now: number, current: { spot: CourtSpo
 
 /** The on-court players at the 1–5 spots, keeping spots from `previous` where they can. */
 export function courtSpots(s: LiveState, previous: Map<string, CourtSpot> | null = null): { spot: CourtSpot | null; id: string }[] {
-  // The coach's plan says who plays where. A sub time that changes nobody is made quietly and may be
-  // waiting for the next action; where the coach locked or set shifts, its spots show from that time on.
-  if (s.script) {
-    const x = (s.lockedShifts?.length || s.handMoves?.length) && s.phase === "live" ? caughtUp(s) : s;
-    return (x.queues[0] ?? []).slice(0, 5).map((id, k) => ({ spot: (k + 1) as CourtSpot, id }));
-  }
+  // Following a plan with locks or hand moves: a sub time that changes nobody (the plan keeps the same five on)
+  // is made quietly, and may still be waiting for the next action. The plan's spots for that shift show from the
+  // moment its time comes, so two players the coach traded between spots do trade on the floor.
+  const marked = !!(s.lockedShifts?.length || s.handMoves?.length);
+  return spotsAsIs(s.script && marked && s.phase === "live" ? caughtUp(s) : s, previous);
+}
+
+/** courtSpots for the state exactly as it stands. Everything in this file uses this one (caughtUp reads spots itself). */
+function spotsAsIs(s: LiveState, previous: Map<string, CourtSpot> | null = null): { spot: CourtSpot | null; id: string }[] {
+  // The coach's plan says who plays where.
+  if (s.script) return (s.queues[0] ?? []).slice(0, 5).map((id, k) => ({ spot: (k + 1) as CourtSpot, id }));
   const on = onCourt(s);
   const set = spotsNow(s);
   if (set) return Object.entries(set).map(([id, spot]) => ({ spot, id })).sort((a, b) => a.spot - b.spot);
@@ -1442,7 +1447,7 @@ function planStart(s: LiveState): { first: number; currentLeftSec: number } {
 
 /** The current five in spot order (spot 1 first). */
 function fiveBySpot(s: LiveState): string[] {
-  return courtSpots(s)
+  return spotsAsIs(s)
     .slice()
     .sort((a, b) => (a.spot ?? 9) - (b.spot ?? 9))
     .map((x) => x.id);

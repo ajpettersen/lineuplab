@@ -10,7 +10,7 @@ import {
   applyLockChanges, editShift, lineupPatch, lockChanges, lockShift, plannedShifts, rebalanceLineup, shiftNotes, takeOwnPlan, withPlan,
 } from "../src/lib/basketball-locks.ts";
 import {
-  courtSpots, currentShift, editAhead, livePlanRows, lockAhead, lockPeriodAhead, makeSub, planRebalance, rebalanceSummary, settle, shiftsAhead, startClock,
+  courtSpots, currentShift, editAhead, livePlanRows, lockAhead, lockPeriodAhead, makeSub, planRebalance, rebalanceSummary, setNextFive, settle, shiftsAhead, startClock,
   startState, subDue, takeOut, undoLast, upcomingPlan, type LiveState,
 } from "../src/lib/basketball-live.ts";
 import { readSavedPlan, savedFives, savedPlanKind, savedStarterSpots } from "../src/lib/basketball-fives.ts";
@@ -155,6 +155,30 @@ function playTo(start: LiveState, from: number, k: number): { s: LiveState; now:
   const game = playTo(startClock(startState(pre), 0), 0, 3).s;
   assert.equal(currentShift(game), 3);
   assert.deepEqual(floor(game), same, "the hand-set spots are on the floor");
+}
+
+// B, continued: reading the floor never loops. (It did, with a lock in the game and the coach's own pick waiting
+// for the next sub: the quiet sub asked for the floor, which asked for the quiet sub.)
+{
+  const t = 30_000;
+  let s = settle(startClock(startState(base), 0), t);
+  s = lockAhead(s, t, 3, true);
+  const on = floor(s);
+  const bench = players.map((p) => p.id).filter((id) => !on.includes(id));
+  // The coach picks the next five by hand, then the sub time comes and goes.
+  s = setNextFive(s, [bench[0], ...on.slice(1)]);
+  for (let now = t; now < 12 * 60_000; now += 20_000) {
+    s = settle(s, now);
+    assert.equal(floor(s).length, 5);
+    if (subDue(s) && now % 60_000 === 0) s = makeSub(s, now);
+  }
+  // And with a pick against a plan that keeps the same five on.
+  const five = players.slice(0, 5);
+  const same: RotationInput = { players: five, settings, order: five.map((p) => p.id) };
+  let x = settle(startClock(startState(same), 0), t);
+  x = lockAhead(x, t, 2, true);
+  x = setNextFive(x, floor(x).slice().reverse());
+  for (let now = t; now < 8 * 60_000; now += 15_000) assert.equal(floor(settle(x, now)).length, 5);
 }
 
 // ── C. The coach's own plan and a lineup change: the preview is what apply does (nothing is filled, and it says so) ──
