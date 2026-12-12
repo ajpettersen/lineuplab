@@ -1,5 +1,6 @@
 import type { BasketballPlayer, BasketballRole, BasketballSettings, CourtSpot, HomePosition, RotationInput } from "@/lib/basketball-rotation";
 import type { TimeoutRule } from "@/lib/basketball-live";
+import { createStampBook } from "@/lib/lineup-stamp";
 import { fivesOrder, homeSpots, savedFives, savedStarterSpots, type Fives } from "@/lib/basketball-fives";
 import { DEFAULT_FAIRNESS, type FairnessRule } from "@/lib/basketball-fairness";
 import { DEFAULT_REBALANCE_RULES, type RebalanceRules } from "@/lib/basketball-rebalance";
@@ -109,8 +110,12 @@ export interface GameLineup {
   customShifts?: number[][] | null;
   /** The flex at the end of the game: its length (null = whole shifts, see flexShifts) and who's picked for it. */
   flex?: GameFlex | null;
-  /** When the saved lineup last changed, as the server gave it. Sent back with a save so the server can tell if it changed in between. */
-  updatedAt?: string;
+  /**
+   * When the saved lineup last changed, as the server gave it. It travels with the content: a save sends the
+   * stamp of the lineup its content was built from, so the server can tell if that one has been replaced.
+   * On a lineup handed to saveGameLineup: null = built on "no lineup yet"; left out = not known (the page's copy is asked).
+   */
+  updatedAt?: string | null;
 }
 
 export interface GameFlex {
@@ -185,7 +190,9 @@ interface LineupCache {
   cancelQueries: (filters: { queryKey: readonly unknown[] }) => Promise<void>;
 }
 
-/** The stamp to send with a save: the saved lineup's, null when the page read "none", undefined (no check) when it hasn't read yet. */
+const stamps = createStampBook();
+
+/** The stamp of the page's copy: the saved lineup's, null when the page read "none", undefined (no check) when it hasn't read yet. */
 export function baseStamp(cached: unknown): string | null | undefined {
   if (cached === undefined) return undefined;
   if (cached === null) return null;
@@ -208,14 +215,18 @@ export function saveGameLineup(cache: LineupCache, gameId: number, lineup: GameL
     const key = gameLineupKey(gameId);
     // A refetch still on its way would put an older copy back over what is about to be saved.
     await cache.cancelQueries({ queryKey: key });
-    const { updatedAt: _stamp, ...fields } = lineup;
-    const base = baseStamp(cache.getQueryData(key));
+    // The stamp of the lineup this content was built from, as the content carries it. Not the page's copy now:
+    // a re-read since then would give old content a fresh stamp (lib/lineup-stamp.ts).
+    const { updatedAt: builtOn, ...fields } = lineup;
+    const base = builtOn === undefined ? baseStamp(cache.getQueryData(key)) : stamps.toSend(gameId, builtOn);
     const r = await fetch(`${BASE}/api/basketball-games/${gameId}/lineup`, {
       method: "PUT",
       headers: { "Content-Type": "application/json" },
       body: JSON.stringify(base === undefined ? fields : { ...fields, baseUpdatedAt: base }),
     });
     const body = (await r.json().catch(() => null)) as { error?: string; updatedAt?: string; lineup?: GameLineup | null } | null;
+    if (r.status === 409) stamps.refused(gameId);
+    else if (r.ok && base !== undefined && typeof body?.updatedAt === "string") stamps.storedWith(gameId, base, body.updatedAt);
     if (r.status === 409 && body && "lineup" in body) {
       await cache.cancelQueries({ queryKey: key });
       cache.setQueryData(key, body.lineup ?? null);

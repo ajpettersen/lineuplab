@@ -1,4 +1,4 @@
-import { useMemo, useState } from "react";
+import { useMemo, useRef, useState } from "react";
 import { createPortal } from "react-dom";
 import { Link, useRoute } from "wouter";
 import { useQuery, useQueryClient, useMutation } from "@tanstack/react-query";
@@ -173,7 +173,7 @@ function SetLineupDialog({
   open,
   onClose,
   setup,
-  initial,
+  initial: latest,
   onSave,
   saving,
 }: {
@@ -184,6 +184,10 @@ function SetLineupDialog({
   onSave: (lineup: GameLineup) => void;
   saving: boolean;
 }) {
+  // The lineup as it was when this window opened. Everything in the window is built from it, and the save says
+  // so (its stamp). The page may re-read the lineup while the window is open; that must not reach in here, or
+  // what the coach is looking at would be saved as if it had been made on the newer lineup.
+  const [initial] = useState(latest);
   const players = useMemo(() => rotationPlayers(setup), [setup]);
   const start: GameLineup = initial ?? { ...setup.gameDay, subSize: setup.defaultSubSize ?? 0 };
   const [absent, setAbsent] = useState<Set<string>>(() => new Set(start.absentIds.map(String)));
@@ -442,6 +446,8 @@ function SetLineupDialog({
                 flexShifts: flexSettings(flex, setup).flexShifts,
                 flex: { minutes: flexSettings(flex, setup).flexMinutes, ids: (initial?.flex?.ids ?? []).filter((id) => !absent.has(String(id))) },
                 customShifts: keepPlan ? initial?.customShifts ?? null : fives ? withFives(fives).customShifts : starterShifts(),
+                // Made on the lineup this window opened with (null: there was none yet).
+                updatedAt: initial ? initial.updatedAt : null,
               })
             }
             className="gap-2"
@@ -541,6 +547,8 @@ export default function BasketballGame() {
   const [scoreOpen, setScoreOpen] = useState(() => typeof window !== "undefined" && new URLSearchParams(window.location.search).get("complete") === "1");
   const [lineupOpen, setLineupOpen] = useState(false);
   const [flexOpen, setFlexOpen] = useState(false);
+  // The closing five is picked in a window, from what the page showed when it opened: its save says so.
+  const flexBuiltOn = useRef<string | null | undefined>(undefined);
 
   const rotation = useMemo(
     () => (setup && lineup ? buildRotation(gameRotationInput(setup, lineup)) : null),
@@ -673,7 +681,7 @@ export default function BasketballGame() {
                 <span className="font-semibold text-muted-foreground">Coach's pick</span>
               )}
               {canEdit && !started && row.pick !== undefined && rotation && row.shift === rotation.halves.flatMap((h) => h.rows).find((r) => r.flex)?.shift && (
-                <Button size="sm" variant="outline" className="h-8" onClick={() => setFlexOpen(true)}>{row.pick ? "Change" : "Pick closing five"}</Button>
+                <Button size="sm" variant="outline" className="h-8" onClick={() => { flexBuiltOn.current = lineup?.updatedAt; setFlexOpen(true); }}>{row.pick ? "Change" : "Pick closing five"}</Button>
               )}
             </div>
           </td>
@@ -1132,7 +1140,10 @@ export default function BasketballGame() {
           saving={quickSave.isPending}
           onClose={() => setFlexOpen(false)}
           onSave={(ids) => {
-            quickSave.mutate({ flex: { minutes: lineup.flex?.minutes ?? null, ids: ids.map(Number) } });
+            quickSave.mutate({
+              flex: { minutes: lineup.flex?.minutes ?? null, ids: ids.map(Number) },
+              ...(flexBuiltOn.current === undefined ? {} : { updatedAt: flexBuiltOn.current }),
+            });
             setFlexOpen(false);
           }}
         />
