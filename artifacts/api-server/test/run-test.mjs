@@ -9,6 +9,7 @@ const allowedTests = new Set([
   "basketball-stats.test.ts",
   "basketball-watch.test.ts",
   "watch-route.test.ts",
+  "idempotency.test.ts",
   "passwords.test.ts",
   "pool-play-cap.test.ts",
   "scoring.test.ts",
