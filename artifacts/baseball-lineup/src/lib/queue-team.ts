@@ -8,8 +8,9 @@
  * sign-in). A player could be added to the wrong team.
  *
  * So the device notes the team it is working on, FREEZES that note while
- * anything is waiting, and before sending asks the server which team is
- * active now. Not the same team: nothing is sent, the saves stay, and the
+ * anything is waiting, and before EACH waiting save goes out asks the server
+ * which team is active now (a pass is never remembered: with two saves and a
+ * slow first one, the team could be switched on another device in between). Not the same team: nothing is sent, the saves stay, and the
  * coach is told to switch back. They go out when the active team is that
  * team again.
  *
@@ -24,7 +25,7 @@
  * and the coach is told, the same ending as a save the server refuses.
  *
  * What this can't cover: another device switching teams in the instant
- * between that check and the send. Closing that needs the server to refuse
+ * between the check for one save and that same save arriving. Closing that needs the server to refuse
  * a save that names a different team than the active one.
  */
 type Store = Pick<Storage, "getItem" | "setItem" | "removeItem">;
@@ -118,9 +119,8 @@ export function heldMessage(team: QueueTeam): string {
 }
 
 /**
- * Checked once after each load and each spell without a confirmed
- * connection, which is when the active team can have moved without this
- * device knowing. `confirmed` remembers a pass until then.
+ * Asked before every waiting save. A pass is not remembered; a refusal is,
+ * for ten seconds, so a held queue doesn't ask the server on every try.
  */
 export function createTeamCheck(o: {
   /** The server's active team right now, or null if it couldn't be asked. */
@@ -131,12 +131,10 @@ export function createTeamCheck(o: {
   now?: () => number;
 }) {
   const now = o.now ?? Date.now;
-  let confirmed = false;
   let lastRefusedAt = -Infinity;
   return {
     /** The connection or the sign-in was in doubt: check again before the next send. */
     reset() {
-      confirmed = false;
       lastRefusedAt = -Infinity;
     },
     async allows(): Promise<boolean> {
@@ -144,14 +142,10 @@ export function createTeamCheck(o: {
       if (!o.hasWaiting()) return true;
       const noted = readQueueTeam(o.store === undefined ? local() : o.store);
       if (!noted) return true;
-      if (confirmed) return true;
       // Just refused: don't ask the server again on every try.
       if (now() - lastRefusedAt < 10_000) return false;
       const active = await o.askActiveTeam();
-      if (active === noted.ownerUserId) {
-        confirmed = true;
-        return true;
-      }
+      if (active === noted.ownerUserId) return true;
       lastRefusedAt = now();
       if (active !== null) o.onHeld(noted);
       return false;

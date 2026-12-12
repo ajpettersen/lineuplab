@@ -74,17 +74,18 @@ function setup(active: string | null, waiting = true) {
   check.reset();
   assert.equal(await check.allows(), true);
 }
-// Still on Hoops: they go, and the server isn't asked again until the connection or sign-in is next in doubt.
+// Still on Hoops: they go, and the server is asked again before EVERY waiting save. A pass is never remembered.
 {
   const { s, check } = setup("team_hoops");
   assert.equal(await check.allows(), true);
   assert.equal(await check.allows(), true);
-  assert.equal(s.asked, 1);
-  // The connection dropped and came back; meanwhile another device moved the coach to Mine.
-  check.reset();
-  s.active = "team_mine";
-  assert.equal(await check.allows(), false, "a pass is never carried across a spell without a connection");
   assert.equal(s.asked, 2);
+  // Auditor 1's case: two saves waiting, the first is slow, and during it another device moves the coach to Mine.
+  // The second save asks again and is held, with no reset in between.
+  s.active = "team_mine";
+  assert.equal(await check.allows(), false, "the second save is not sent on the strength of the first one's check");
+  assert.equal(s.asked, 3);
+  assert.deepEqual(s.held, ["Hoops"]);
 }
 // Couldn't ask which team is active: nothing goes (and no message: nothing is known to be wrong).
 {
