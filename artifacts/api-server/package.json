@@ -17,6 +17,7 @@
     "test:scoring": "node ./test/run-test.mjs scoring.test.ts",
     "test:player-names": "node ./test/run-test.mjs player-names.test.ts",
     "test:invite-landing": "node ./test/run-test.mjs invite-landing.test.ts",
+    "test:invite-preview": "node ./test/run-test.mjs invite-preview.test.ts",
     "auth": "node ./scripts/run-auth-cli.mjs"
   },
   "dependencies": {
