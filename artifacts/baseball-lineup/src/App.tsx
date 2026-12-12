@@ -21,6 +21,11 @@ import { clearDeviceTeamData, deviceOwner, forgetSignedIn, hasWaitingDeviceSaves
 import { planSessionChange } from "@/lib/session-change";
 import { markSessionSettled } from "@/lib/session-gate";
 import { GatedQueryClient } from "@/lib/gated-query-client";
+import { shouldKeepSave } from "@/lib/interrupted-saves";
+import { createTeamCheck, heldMessage, noteActiveTeam, SAVES_HELD_EVENT, type QueueTeam } from "@/lib/queue-team";
+import { setTeamGate } from "@/lib/session-gate";
+import { teamContextQueryKey, type TeamContext } from "@/hooks/use-team-context";
+import { useToast } from "@/hooks/use-toast";
 import { resumeWaitingSaves } from "@/lib/resume-waiting-saves";
 import { bumpOfflineQueueCount } from "@/lib/offline-queue";
 import { registerMutationDefaults } from "@/lib/mutation-defaults";
@@ -174,6 +179,11 @@ function swapInSyncAwareFn<TData, TError, TVariables, TContext>(
 // signal would fire each save at once and fail it, instead of holding it until the connection is back
 // the way it does when the signal drops mid-session. Tell it how things stand at the start.
 if (typeof navigator !== "undefined" && navigator.onLine === false) onlineManager.setOnline(false);
+
+/** True when a save is waiting on this device: in the query client, or in one of the per-game queues. */
+function hasWaitingSaves(qc: QueryClient): boolean {
+  return hasWaitingDeviceSaves() || qc.getMutationCache().getAll().some((m) => m.state.isPaused);
+}
 
 /** Settles once the saved data and waiting saves have been read back from the device at start-up. */
 let markCacheRestored: () => void = () => {};
@@ -335,7 +345,7 @@ function AuthQueryClientCacheInvalidator() {
         nextVerified: now.verified,
         owner: deviceOwner(),
         explicitSignOut: signedOutBy === "user",
-        hasQueue: hasWaitingDeviceSaves() || qc.getMutationCache().getAll().some((m) => m.state.isPaused),
+        hasQueue: hasWaitingSaves(qc),
       });
       // See lib/session-change.ts for the rules. Order matters: the last coach's waiting saves are
       // dropped BEFORE the new coach is noted as the owner, which is what lets anything go out.
@@ -373,6 +383,87 @@ function AuthQueryClientCacheInvalidator() {
       if (plan.replay) void resumeWaitingSaves(qc);
     });
   }, [isLoaded, userId, isVerified, signedOutBy, email, displayName, qc]);
+
+  return null;
+}
+
+/**
+ * Keeps waiting saves on the team they were made on (lib/queue-team.ts).
+ * Notes the team this device is working on, and before anything waiting is
+ * sent, asks the server which team is active now. If it's a different one,
+ * nothing goes out and the coach is told to switch back.
+ */
+function QueueTeamGuard() {
+  const qc = useQueryClient();
+  const { toast } = useToast();
+  const { isVerified } = useAuth();
+  const recheck = useRef<(() => void) | null>(null);
+
+  useEffect(() => {
+    const check = createTeamCheck({
+      askActiveTeam: async () => {
+        try {
+          const r = await fetch(`${basePath}/api/team/context`, { credentials: "same-origin", cache: "no-store" });
+          if (!r.ok) return null;
+          const ctx = (await r.json()) as Partial<TeamContext> | null;
+          return typeof ctx?.activeOwnerUserId === "string" ? ctx.activeOwnerUserId : null;
+        } catch {
+          return null;
+        }
+      },
+      hasWaiting: () => hasWaitingSaves(qc),
+      onHeld: (team) => window.dispatchEvent(new CustomEvent<QueueTeam>(SAVES_HELD_EVENT, { detail: team })),
+    });
+    setTeamGate(() => check.allows());
+    const doubt = () => check.reset();
+    recheck.current = doubt;
+    window.addEventListener("offline", doubt);
+    window.addEventListener("online", doubt);
+
+    let lastToldAt = 0;
+    const told = (e: Event) => {
+      if (Date.now() - lastToldAt < 30_000) return;
+      lastToldAt = Date.now();
+      toast({ title: "Changes waiting", description: heldMessage((e as CustomEvent<QueueTeam>).detail), duration: 20000 });
+      // Show what the server has for the team that IS active, so the screen and the message agree.
+      void qc.invalidateQueries();
+    };
+    window.addEventListener(SAVES_HELD_EVENT, told);
+
+    // Note the active team whenever the app learns it; when it becomes the team the waiting saves
+    // were made on (the coach switched back), send them.
+    const see = () => {
+      const ctx = qc.getQueryData<TeamContext>(teamContextQueryKey);
+      if (!ctx?.activeOwnerUserId) return;
+      const all = [ctx.ownedTeam, ...(ctx.ownedTeams ?? []), ...(ctx.archivedTeams ?? []), ...(ctx.memberOf ?? [])];
+      const teamName = all.find((t) => t?.ownerUserId === ctx.activeOwnerUserId)?.teamName ?? null;
+      const waiting = hasWaitingSaves(qc);
+      const same = noteActiveTeam({ ownerUserId: ctx.activeOwnerUserId, teamName }, waiting);
+      if (waiting && same && lastSeen !== ctx.activeOwnerUserId && navigator.onLine !== false) {
+        check.reset();
+        void resumeWaitingSaves(qc);
+      }
+      lastSeen = ctx.activeOwnerUserId;
+    };
+    let lastSeen: string | null = null;
+    see();
+    const unsubscribe = qc.getQueryCache().subscribe((event) => {
+      if (event.type === "updated" && event.action.type === "success" && event.query.queryKey[0] === teamContextQueryKey[0] && event.query.queryKey[1] === teamContextQueryKey[1]) see();
+    });
+    return () => {
+      setTeamGate(null);
+      recheck.current = null;
+      window.removeEventListener("offline", doubt);
+      window.removeEventListener("online", doubt);
+      window.removeEventListener(SAVES_HELD_EVENT, told);
+      unsubscribe();
+    };
+  }, [qc, toast]);
+
+  // The sign-in was in doubt and is confirmed again: the active team may have moved meanwhile.
+  useEffect(() => {
+    recheck.current?.();
+  }, [isVerified]);
 
   return null;
 }
@@ -653,8 +744,10 @@ function AuthProviderWithRoutes() {
         // boot-time resume logic here instead.
         onSuccess={() => {
           markCacheRestored();
-          if (typeof navigator !== "undefined" && navigator.onLine) {
-            void queryClient.resumePausedMutations();
+          // Saves left from before the reload go out now, and then the lists are fetched again, so the
+          // page never shows older saved data (an empty roster) over a save that has landed.
+          if (typeof navigator !== "undefined" && navigator.onLine && hasWaitingSaves(queryClient)) {
+            void resumeWaitingSaves(queryClient);
           }
         }}
         persistOptions={{
@@ -675,12 +768,15 @@ function AuthProviderWithRoutes() {
           // After rehydrate, OnlineResumer calls `resumePausedMutations`
           // which re-runs each paused mutation against the saved
           // `mutationFn` default.
+          // ...plus a save that is being sent and can safely be sent again: if a reload cuts it off,
+          // it goes out again afterwards (lib/interrupted-saves.ts).
           dehydrateOptions: {
-            shouldDehydrateMutation: (m) => m.state.isPaused,
+            shouldDehydrateMutation: shouldKeepSave,
           },
         }}
       >
         <AuthQueryClientCacheInvalidator />
+        <QueueTeamGuard />
         <OnlineResumer />
         <OfflinePrefetcher />
         <ConflictListener />

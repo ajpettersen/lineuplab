@@ -30,6 +30,8 @@
     "test:session-change": "node ./test/session-change.test.ts",
     "test:session-role": "node ./test/session-role.test.ts",
     "test:offline-queue-gate": "node ./test/offline-queue-gate.test.ts",
+    "test:interrupted-saves": "node ./test/interrupted-saves.test.ts",
+    "test:queue-team": "node ./test/queue-team.test.ts",
     "test:basketball-fives": "node test/basketball-fives.test.ts",
     "test:basketball-points": "node test/basketball-points.test.ts",
     "test:basketball-undo-basket": "node test/basketball-undo-basket.test.ts",

@@ -113,6 +113,8 @@ const TEAM_DATA_PREFIXES = [
   "lineuplab:bench-side:",
   "lineuplab:no-closing-suggestion:",
   "ll:conflict-history",
+  // Which team the waiting saves were made on (lib/queue-team.ts).
+  "lineupLab.queueTeam.v1",
 ];
 
 function keysWith(prefixes: string[], store: Store | null): string[] {

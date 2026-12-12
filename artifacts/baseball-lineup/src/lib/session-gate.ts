@@ -20,7 +20,20 @@ export function setReplayGate(next: Gate | null): void {
 }
 
 export function mayReplay(): Promise<boolean> {
-  return gate ? gate().catch(() => false) : Promise.resolve(true);
+  if (!gate) return Promise.resolve(true);
+  return gate()
+    .then((ok) => (ok && teamGate ? teamGate() : ok))
+    .catch(() => false);
+}
+
+/**
+ * The second question: is the coach's active team still the one the waiting
+ * saves were made on (lib/queue-team.ts)? App.tsx supplies it.
+ */
+let teamGate: Gate | null = null;
+
+export function setTeamGate(next: Gate | null): void {
+  teamGate = next;
 }
 
 /** The gate's rule, separate so it can be tested. */
