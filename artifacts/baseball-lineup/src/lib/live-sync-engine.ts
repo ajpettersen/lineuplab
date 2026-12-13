@@ -65,6 +65,17 @@ export interface LiveChoice {
 /** A save the server refused for lack of access, kept so a reload still knows: the change, and the server's version it was made on. */
 export const refusedKey = (gameId: number) => `lineuplab:basketball-live-refused:${gameId}`;
 
+/** What a device's save is called when its coach chose to keep its game over the other devices'. */
+export const KEPT_CHANGE = "kept the game on this device";
+
+/** Another device replaced the shared game with its own. */
+export interface LiveTakenOver {
+  /** Whose device (the coach's name, when known). */
+  name: string;
+  /** The game it kept, now everyone's. */
+  state: LiveState;
+}
+
 type Store = Pick<Storage, "getItem" | "setItem" | "removeItem">;
 
 export interface LiveSyncOptions {
@@ -72,6 +83,8 @@ export interface LiveSyncOptions {
   me: string;
   base: string;
   name: () => string | null;
+  /** Another device kept its own game over the one this device was showing (its coach chose "Keep this one"). */
+  takenOver?: (t: LiveTakenOver) => void;
   canWrite: () => boolean;
   /** The server refused a save (null: saving works again, or the coach chose the saved game). */
   refused?: (r: LiveRefused | null) => void;
@@ -189,6 +202,12 @@ export function createLiveSync(o: LiveSyncOptions) {
       if (mine) o.on.choice?.({ mine, theirs: live.state });
       return false;
     }
+    if (live.lastChange === KEPT_CHANGE && live.updatedBy !== o.me && mine) {
+      // Not an ordinary change: another coach chose their device's game over this one. Say so, and keep
+      // the game this device was showing (put aside here), since nobody on this device chose.
+      if (mine.phase !== "pregame") putAside("device", mine);
+      o.takenOver?.({ name: live.updatedByName ?? "Another coach", state: live.state });
+    }
     o.applyRemote(live.state);
     setSeen(true);
     return true;
@@ -202,7 +221,7 @@ export function createLiveSync(o: LiveSyncOptions) {
     putAside("server", theirs.state);
     writeRefusal(null);
     const mine = o.localState?.() ?? null;
-    if (o.canWrite() && mine) push(mine, "kept the game on this device");
+    if (o.canWrite() && mine) push(mine, KEPT_CHANGE);
     else {
       keepingMine = true;
       aside = theirs;
@@ -306,12 +325,9 @@ export function createLiveSync(o: LiveSyncOptions) {
       setSeen(false);
       return;
     }
-    // A change made while "which game?" is still open is made on this device's game: that is keeping it.
-    if (held) {
-      putAside("server", held.state);
-      held = null;
-      o.on.choice?.(null);
-    }
+    // "Which game?" is still open: only its two buttons answer it. Before, any change made with it open (a tap,
+    // a drag, taking the clock) counted as keeping this device's game and sent it over the other devices'.
+    if (held) return;
     pending = { state, change, takeClock: opts.takeClock || pending?.takeClock };
     try { store()?.setItem(pendingKey(o.gameId), "1"); } catch { /* storage unavailable */ }
     void flush();
@@ -468,6 +484,10 @@ export function createLiveSync(o: LiveSyncOptions) {
     },
     keepMine,
     useTheirs,
+    /** The coach is being asked which game to keep, and hasn't answered. */
+    get asking() {
+      return held !== null;
+    },
     /** Reset on the court display: clear the shared copy too. */
     async clear() {
       noAccess = false;

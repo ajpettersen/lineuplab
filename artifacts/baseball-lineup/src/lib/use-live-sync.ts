@@ -51,6 +51,8 @@ export function useLiveSync({
   const [ready, setReady] = useState(false);
   // This device has a game the other devices don't, and theirs would replace it: the coach chooses.
   const [choice, setChoice] = useState<LiveChoice | null>(null);
+  // Another coach kept their device's game over the one shown here.
+  const [takenOver, setTakenOver] = useState<import("@/lib/live-sync-engine").LiveTakenOver | null>(null);
   // The game was deleted (the server says it doesn't exist): nothing here can be saved to it.
   const [gone, setGone] = useState(false);
   // The server refused a save: the role was lowered, or the sign-in ended, while the page was open.
@@ -63,6 +65,7 @@ export function useLiveSync({
         me,
         refused: setRefused,
         base: BASE,
+        takenOver: setTakenOver,
         name: () => latest.current.myName,
         canWrite: () => latest.current.canWrite,
         applyRemote: (s) => latest.current.applyRemote(s),
@@ -125,6 +128,11 @@ export function useLiveSync({
     keepMine: engine.keepMine,
     /** Take the other devices' game (this device's is put aside on the device). */
     useTheirs: engine.useTheirs,
+    /** Another coach's device replaced this game with its own (until dismissed). */
+    takenOver,
+    dismissTakenOver: () => setTakenOver(null),
+    /** True while "which game to keep" is unanswered (read when a change is made, not at render). */
+    asking: () => engine.asking,
     /** Reset on the court display: clear the shared copy too. */
     clear: engine.clear,
   };

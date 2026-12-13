@@ -22,11 +22,11 @@ import { BASKETBALL_SEASON_KEY, fetchBasketballSeason, normalizeSeason } from "@
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { minuteTargets, paceOf, seasonBeforeGame } from "@/lib/basketball-targets";
 import { useLiveSync } from "@/lib/use-live-sync";
-import { gameLabel } from "@/lib/basketball-unsent";
+import { gameLabel, takenOverNote } from "@/lib/basketball-unsent";
 import { clearPendingStats, gameStatsPayload, hasPendingStats, queueStats, sendPendingStats } from "@/lib/basketball-stats-outbox";
 import { describeChange } from "@/lib/basketball-live-sync";
 import { putBackReplaced } from "@/lib/basketball-live-edit";
-import { useTeamContext } from "@/hooks/use-team-context";
+import { teamContextQueryKey, useTeamContext } from "@/hooks/use-team-context";
 import { usePermission } from "@/hooks/use-permission";
 import { useAuth } from "@/lib/auth";
 import { refusedNote } from "@/lib/court-cant-save";
@@ -191,6 +191,10 @@ const SPOT_XY: Record<CourtSpot, [number, number]> = {
 };
 const HEADS_UP_SEC = 30;
 const SYNC_EVERY_MS = 30_000;
+/** While a coach without access is asked which game to keep: how often their role is read again. */
+const ACCESS_RECHECK_MS = 15_000;
+/** When "Choose which game to keep first" was last said (not on every tap). */
+let saidChooseFirst = 0;
 const NO_SPOTS: DrawnSpot[] = [];
 const RETRY_STATS_MS = 10_000;
 /** After a refused save: how often the coach's role is read again. */
@@ -705,9 +709,10 @@ export default function BasketballCourtDisplay({ framed = false }: { /** Already
   }, [cantSave, askRole]);
   const cantSaveRef = useRef(cantSave);
   cantSaveRef.current = cantSave;
-  // "The game went on without the changes made here": until the coach answers, nothing of this device's goes up.
+  // "Which game?" is open: until the coach answers, nothing of this device's goes up, playing time included
+  // (it belongs to the game the coach hasn't chosen yet).
   const lateAskRef = useRef(false);
-  lateAskRef.current = !!sync.choice?.late;
+  lateAskRef.current = !!sync.choice;
   const saidCantSave = useRef(0);
 
   const setState = useCallback(
@@ -722,6 +727,15 @@ export default function BasketballCourtDisplay({ framed = false }: { /** Already
       }
       // Note who went on or off (for the rebalance limits).
       const next = raw ? trackStints(raw) : raw;
+      // "Which game to keep" is unanswered: a tap must not answer it. Before, any change made with the question
+      // up counted as "Keep this one", so one stray +1 put this device's game over the other devices'.
+      if (raw && sync.asking()) {
+        if (Date.now() - saidChooseFirst > 4000) {
+          saidChooseFirst = Date.now();
+          toast({ title: "Not changed", description: "Choose which game to keep first." });
+        }
+        return;
+      }
       const prev = stateRef.current;
       stateRef.current = next;
       setStateRaw(next);
@@ -737,6 +751,20 @@ export default function BasketballCourtDisplay({ framed = false }: { /** Already
     // eslint-disable-next-line react-hooks/exhaustive-deps
     [gameId, sync.push, game?.opponent],
   );
+
+  // A coach who can't save was asked which game to keep, or kept theirs "here": once the head coach gives them
+  // access the question must come back (so the game can be sent) without the page being reopened. The app
+  // re-reads a coach's role only when the tab is hidden and shown, so ask every 15 seconds while this lasts.
+  const [keptHere, setKeptHere] = useState(false);
+  const waitingForAccess = !canWrite && (!!sync.choice || keptHere);
+  useEffect(() => {
+    if (!waitingForAccess) return;
+    const again = setInterval(() => void qc.invalidateQueries({ queryKey: teamContextQueryKey }), ACCESS_RECHECK_MS);
+    return () => clearInterval(again);
+  }, [waitingForAccess, qc]);
+  useEffect(() => {
+    if (canWrite) setKeptHere(false);
+  }, [canWrite]);
 
   // Until the game starts, the plan follows this game's lineup (game page →
   // Set Lineup), or the Bench Sheet if it doesn't have one.
@@ -1578,7 +1606,7 @@ export default function BasketballCourtDisplay({ framed = false }: { /** Already
               {clockLocked && view.phase !== "final" ? (
                 <Button
                   className="h-auto min-h-11 flex-1 whitespace-normal bg-amber-400 px-2 py-1 text-base font-bold leading-tight text-black hover:bg-amber-300 pad:h-11 pad:whitespace-nowrap pad:px-4"
-                  disabled={!canWrite}
+                  disabled={!canWrite || !!sync.choice}
                   title={sync.clockName ? `The clock is on ${sync.clockName}'s device` : "The clock is on another device"}
                   onClick={() => sync.push(state ?? view, "took over the clock", { takeClock: true })}
                 >
@@ -1711,9 +1739,10 @@ export default function BasketballCourtDisplay({ framed = false }: { /** Already
             <Button
               size="sm"
               variant={sync.choice.late ? "outline" : "default"}
-              className={sync.choice.late ? "h-11 border-white bg-transparent px-4 font-bold text-white hover:bg-white/15 hover:text-white" : "h-9 bg-white font-bold text-black hover:bg-white/90"}
+              className={sync.choice.late ? "h-11 border-white bg-transparent px-4 font-bold text-white hover:bg-white/15 hover:text-white" : "h-11 bg-white px-4 font-bold text-black hover:bg-white/90"}
               onClick={() => {
                 const mine = sync.choice?.mine;
+                if (!canWriteRef.current) setKeptHere(true);
                 sync.keepMine();
                 // The playing time goes with it (it is only sent when something changes).
                 if (mine && canWriteRef.current) syncGameStats(gameId, mine);
@@ -1722,11 +1751,19 @@ export default function BasketballCourtDisplay({ framed = false }: { /** Already
               {sync.choice.late ? "Keep mine" : canWrite ? "Keep this one" : "Keep it here"}
             </Button>
             {!sync.choice.late && (
-              <Button size="sm" variant="outline" className="h-9 border-white bg-transparent font-bold text-white hover:bg-white/15 hover:text-white" onClick={sync.useTheirs}>
+              <Button size="sm" variant="outline" className="h-11 border-white bg-transparent px-4 font-bold text-white hover:bg-white/15 hover:text-white" onClick={sync.useTheirs}>
                 Use the other
               </Button>
             )}
           </span>
+        </div>
+      )}
+
+      {/* Another coach chose their device's game over the one this screen was showing. */}
+      {sync.takenOver && (
+        <div role="status" data-testid="court-taken-over" className="flex shrink-0 flex-wrap items-center justify-center gap-x-3 gap-y-1 border-b border-amber-500 bg-amber-300 px-3 py-1.5 text-center text-sm font-bold leading-tight text-black pad:px-5 pad:py-2 pad:text-base">
+          <span>{takenOverNote(sync.takenOver.name, gameLabel(sync.takenOver.state, now))}</span>
+          <Button size="sm" variant="outline" className="h-11 border-black/40 bg-white px-4 text-black hover:bg-white/90" onClick={sync.dismissTakenOver}>OK</Button>
         </div>
       )}
 
