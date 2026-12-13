@@ -1,3 +1,4 @@
+import { RETURN_URL_KEY, rememberReturnUrl } from "@/lib/return-url";
 import { useEffect, useRef, lazy, Suspense } from "react";
 import { Switch, Route, Router as WouterRouter, useLocation, Redirect } from "wouter";
 import {
@@ -519,7 +520,6 @@ function QueueTeamGuard() {
  * they can finish accepting the invite.
  */
 const PENDING_INVITE_KEY = "lineupLab.pendingInviteToken";
-const RETURN_URL_KEY = "lineupLab.returnUrl";
 
 function PendingInviteRedirect() {
   const [, setLocation] = useLocation();
@@ -567,17 +567,7 @@ function StashAndRedirectToSignIn() {
   useEffect(() => {
     // Don't stash auth-flow paths or the bare home route — only meaningful
     // destinations like /games/123/display, /games/123, etc.
-    const skip =
-      location === "/" ||
-      location.startsWith("/sign-in") ||
-      location.startsWith("/sign-up") ||
-      location.startsWith("/join/");
-    if (skip) return;
-    try {
-      sessionStorage.setItem(RETURN_URL_KEY, location);
-    } catch {
-      // ignore
-    }
+    rememberReturnUrl(location);
   }, [location]);
   return <Redirect to="/sign-in" />;
 }
