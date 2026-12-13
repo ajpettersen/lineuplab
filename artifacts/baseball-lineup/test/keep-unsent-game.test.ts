@@ -19,6 +19,10 @@ const save = (state: LiveState, by: string, baseVersion: number | null) => {
   return { live: server.live, replaced };
 };
 const fakeFetch = (async (url: string, init: RequestInit = {}) => {
+  if (init.method === "DELETE") {
+    server.live = null;
+    return new Response(null, { status: 204 });
+  }
   if (init.method === "PUT") {
     server.puts++;
     const b = JSON.parse(String(init.body));
@@ -129,6 +133,11 @@ const reset = () => Object.assign(server, { live: null, puts: 0 });
   assert.equal(storage.has(pendingKey(7)), false);
   assert.ok(d.page.choice, "still asked");
   assert.equal(d.engine.asking, true);
+  // Nor Reset game (Auditor 3: it deleted the other device's game, which wasn't told): refused, no DELETE.
+  assert.equal(await d.engine.clear(), false, "Reset refused while asked");
+  assert.ok(server.live, "the other device's game is still there");
+  assert.equal(server.live!.state.score?.us ?? 0, 0);
+  assert.ok(d.page.choice, "still asked");
   // The buttons still work afterwards.
   d.engine.keepMine();
   await d.settle(); await d.settle();

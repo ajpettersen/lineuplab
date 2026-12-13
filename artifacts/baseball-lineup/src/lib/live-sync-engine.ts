@@ -488,8 +488,12 @@ export function createLiveSync(o: LiveSyncOptions) {
     get asking() {
       return held !== null;
     },
-    /** Reset on the court display: clear the shared copy too. */
-    async clear() {
+    /**
+     * Reset on the court display: clear the shared copy too. Not while "which game?" is open (it would delete
+     * the other devices' game before the coach chose): returns false and does nothing.
+     */
+    async clear(): Promise<boolean> {
+      if (held) return false;
       noAccess = false;
       writeRefusal(null);
       setRefused(null);
@@ -502,6 +506,7 @@ export function createLiveSync(o: LiveSyncOptions) {
       clearPendingFlag();
       setSeen(false);
       await doFetch(url, { method: "DELETE" }).catch(() => undefined);
+      return true;
     },
   };
 }
