@@ -23,7 +23,7 @@ import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { minuteTargets, paceOf, seasonBeforeGame } from "@/lib/basketball-targets";
 import { useLiveSync } from "@/lib/use-live-sync";
 import { gameLabel, takenOverNote } from "@/lib/basketball-unsent";
-import { clearPendingStats, gameStatsPayload, hasPendingStats, queueStats, sendPendingStats } from "@/lib/basketball-stats-outbox";
+import { clearPendingStats, gameStatsPayload, hasPendingStats, holdStats, queueStats, sendPendingStats } from "@/lib/basketball-stats-outbox";
 import { describeChange } from "@/lib/basketball-live-sync";
 import { putBackReplaced } from "@/lib/basketball-live-edit";
 import { teamContextQueryKey, useTeamContext } from "@/hooks/use-team-context";
@@ -713,6 +713,16 @@ export default function BasketballCourtDisplay({ framed = false }: { /** Already
   // (it belongs to the game the coach hasn't chosen yet).
   const lateAskRef = useRef(false);
   lateAskRef.current = !!sync.choice;
+  // The same hold for the app's own sends (the one on reconnect), set while asked.
+  // Lifted when the coach answers, or once the page has looked and nothing is asked (so a reload with the
+  // question still due doesn't let them go first).
+  const asked = !!sync.choice;
+  const wasAsked = useRef(false);
+  useEffect(() => {
+    if (asked) holdStats(gameId, true);
+    else if (wasAsked.current || sync.ready) holdStats(gameId, false);
+    wasAsked.current = asked;
+  }, [asked, sync.ready, gameId]);
   const saidCantSave = useRef(0);
 
   const setState = useCallback(
@@ -809,6 +819,10 @@ export default function BasketballCourtDisplay({ framed = false }: { /** Already
   const endSavedFor = useRef<LiveState | null>(null);
   useEffect(() => {
     if (!state || !view || view.phase === state.phase) return;
+    // "Which game?" is open: the end of the half belongs to whichever game the coach keeps. Recording it would
+    // be a change made without anyone touching anything (and, before, counted as keeping this device's game).
+    // It is recorded once the coach answers (this runs again then).
+    if (sync.choice) return;
     // Only the clock device records the end of a period (the other follows it).
     // (A coach who can't save has nothing to record: not a tap, so it mustn't bring up "Not changed".)
     if (cantSave) return;
@@ -818,7 +832,7 @@ export default function BasketballCourtDisplay({ framed = false }: { /** Already
       endSavedFor.current = state;
       syncGameStats(gameId, view);
     }
-  }, [state, view, setState, sync.clockOwner, canWrite, gameId, cantSave]);
+  }, [state, view, setState, sync.clockOwner, sync.choice, canWrite, gameId, cantSave]);
 
   // The five at their spots: what the game says right now, every time the page draws (lib/basketball-court-drawing).
   // It must not wait for "who's on court" or "the coach moved someone" to change: a device opening late draws the
@@ -1752,7 +1766,16 @@ export default function BasketballCourtDisplay({ framed = false }: { /** Already
               {sync.choice.late ? "Keep mine" : canWrite ? "Keep this one" : "Keep it here"}
             </Button>
             {!sync.choice.late && (
-              <Button size="sm" variant="outline" className="h-11 border-white bg-transparent px-4 font-bold text-white hover:bg-white/15 hover:text-white" onClick={sync.useTheirs}>
+              <Button
+                size="sm"
+                variant="outline"
+                className="h-11 border-white bg-transparent px-4 font-bold text-white hover:bg-white/15 hover:text-white"
+                onClick={() => {
+                  // The playing time recorded here belongs to the game being put aside.
+                  clearPendingStats(gameId);
+                  sync.useTheirs();
+                }}
+              >
                 Use the other
               </Button>
             )}
