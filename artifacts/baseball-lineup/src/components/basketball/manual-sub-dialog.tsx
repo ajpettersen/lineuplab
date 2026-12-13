@@ -2,6 +2,8 @@ import { useState } from "react";
 import { createPortal } from "react-dom";
 import { useTileTap } from "@/components/basketball/use-tile-tap";
 import { DndContext, DragOverlay, MouseSensor, TouchSensor, pointerWithin, useDraggable, useDroppable, useSensor, useSensors } from "@dnd-kit/core";
+import { underFinger } from "@/components/basketball/drag-copy";
+import { DRAG_COPY_BOX } from "@/lib/drag-under-finger";
 import { ArrowDown, ArrowUp } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { Dialog, DialogContent, DialogDescription, DialogHeader, DialogTitle } from "@/components/ui/dialog";
@@ -163,10 +165,10 @@ export function ManualSubDialog({
               {benchNow.map((id) => tile(id, onCourt.includes(id) ? "coming out" : null, onCourt.includes(id) ? "out" : "plain"))}
             </section>
           </div>
-          {/* Outside the dialog box: its centering would throw the name off the finger. */}
+          {/* Outside the dialog box: its centering would throw the name off the finger. The name rides under the finger, wherever the row was grabbed. */}
           {createPortal(
-            <DragOverlay dropAnimation={null} zIndex={100}>
-              {dragging && <span className="inline-block rounded-full border-2 border-primary bg-background px-4 py-2 text-lg font-bold shadow-lg">{nameOf(dragging)}</span>}
+            <DragOverlay dropAnimation={null} zIndex={100} modifiers={[underFinger]}>
+              {dragging && <div className={DRAG_COPY_BOX}><span className="inline-block rounded-full border-2 border-primary bg-background px-4 py-2 text-lg font-bold shadow-lg">{nameOf(dragging)}</span></div>}
             </DragOverlay>,
             document.body,
           )}

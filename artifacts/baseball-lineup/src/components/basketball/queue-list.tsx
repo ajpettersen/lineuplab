@@ -1,6 +1,8 @@
 import { useState, type ReactNode, type TouchEvent } from "react";
 import { createPortal } from "react-dom";
 import { DndContext, DragOverlay, MouseSensor, TouchSensor, pointerWithin, useDraggable, useDroppable, useSensor, useSensors } from "@dnd-kit/core";
+import { underFinger } from "@/components/basketball/drag-copy";
+import { DRAG_COPY_BOX } from "@/lib/drag-under-finger";
 import { ArrowDown, ArrowUp, GripVertical } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { useTileTap } from "@/components/basketball/use-tile-tap";
@@ -161,10 +163,10 @@ export function QueueList({ title, players, onReorder, spots, onSpot, disabled =
               </Row>
             ))}
           </ol>
-          {/* Outside any dialog box: its centering would throw the name off the finger. */}
+          {/* Outside any dialog box: its centering would throw the name off the finger. The name rides under the finger, wherever the row was grabbed. */}
           {createPortal(
-            <DragOverlay dropAnimation={null} zIndex={100}>
-              {dragging && <span className="inline-block rounded-full border-2 border-primary bg-background px-4 py-2 text-lg font-bold shadow-lg">{nameOf(dragging)}</span>}
+            <DragOverlay dropAnimation={null} zIndex={100} modifiers={[underFinger]}>
+              {dragging && <div className={DRAG_COPY_BOX}><span className="inline-block rounded-full border-2 border-primary bg-background px-4 py-2 text-lg font-bold shadow-lg">{nameOf(dragging)}</span></div>}
             </DragOverlay>,
             document.body,
           )}
