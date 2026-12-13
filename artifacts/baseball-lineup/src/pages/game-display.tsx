@@ -1,9 +1,11 @@
-import { lazy, Suspense } from "react";
+import { lazy, Suspense, useRef } from "react";
 import { useRoute, useSearch } from "wouter";
 import { useTeamSettings } from "@/hooks/use-team-settings";
+import { useGameTeam } from "@/hooks/use-game-team";
+import { displaySport, type Sport } from "@/lib/game-team";
 
-// /games/:id/display: the baseball field for baseball teams, the half court
-// for basketball teams. Both are split out so each sport only downloads its own.
+// /games/:id/display: the baseball field for baseball games, the half court
+// for basketball games. Both are split out so each sport only downloads its own.
 const FieldDisplay = lazy(() => import("@/pages/field-display"));
 const CourtDisplay = lazy(() => import("@/pages/basketball-court-display"));
 const IpadView = lazy(() => import("@/components/basketball/ipad-view").then((m) => ({ default: m.IpadView })));
@@ -26,8 +28,35 @@ function Loading() {
   );
 }
 
+/** A court game for this id is kept on this device (the court display's own copy). */
+function courtGameHere(gameId: number): boolean {
+  try {
+    return !!localStorage.getItem(`lineuplab:basketball-live:${gameId}`);
+  } catch {
+    return false;
+  }
+}
+
+/**
+ * Court or field goes by the GAME's sport (its team's), not the active team's (lib/game-team): the active
+ * team is one setting for the whole account, and switching it on another device must not swap an open
+ * display to the other sport. Once chosen, it stays for as long as this game is open here.
+ */
 export default function GameDisplay() {
-  const { sport, isLoading } = useTeamSettings();
-  if (isLoading) return <Loading />;
-  return <Suspense fallback={<Loading />}>{sport === "basketball" ? <Court /> : <FieldDisplay />}</Suspense>;
+  const [, params] = useRoute("/games/:id/display");
+  const gameId = parseInt(params?.id ?? "0");
+  const gameTeam = useGameTeam(gameId);
+  const { sport: activeSport, isLoading } = useTeamSettings();
+  const chosen = useRef<{ gameId: number; sport: Sport } | null>(null);
+  if (chosen.current?.gameId !== gameId) {
+    const sport = displaySport({
+      gameTeam: gameTeam.data,
+      gameTeamLoading: gameTeam.isLoading,
+      courtGameHere: courtGameHere(gameId),
+      activeSport: isLoading ? null : activeSport,
+    });
+    if (sport) chosen.current = { gameId, sport };
+  }
+  if (!chosen.current || chosen.current.gameId !== gameId) return <Loading />;
+  return <Suspense fallback={<Loading />}>{chosen.current.sport === "basketball" ? <Court /> : <FieldDisplay />}</Suspense>;
 }

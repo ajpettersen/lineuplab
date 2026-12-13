@@ -1,0 +1,70 @@
+/**
+ * Which team a game belongs to (GET /api/games/:id/team), whatever team is active on the account.
+ *
+ * Games are read through the account's active team, and the active team is one setting for the coach on
+ * every device: switching teams on a phone changes it under a court display running on an iPad. These
+ * pure rules let the shared /games/:id/display page go by the GAME's team instead (pages/game-display.tsx,
+ * pages/basketball-court-display.tsx).
+ */
+
+export type Sport = "baseball" | "basketball";
+
+/** The server's answer. "not-on-team": the game is on a team this coach is no longer on. */
+export type GameTeam =
+  | { kind: "on"; ownerUserId: string; sport: Sport; teamName: string | null }
+  | { kind: "not-on-team" }
+  | { kind: "missing" };
+
+/** Reads the answer. Throws when there's no answer (offline, server error), so the last one is kept. */
+export async function readGameTeam(r: { status: number; ok: boolean; json: () => Promise<unknown> }): Promise<GameTeam> {
+  if (r.status === 404) return { kind: "missing" };
+  if (r.status === 403) {
+    const body = (await r.json().catch(() => null)) as { notOnTeam?: unknown } | null;
+    if (body?.notOnTeam === true) return { kind: "not-on-team" };
+    throw new Error("GET game team refused (403)");
+  }
+  if (!r.ok) throw new Error(`GET game team failed (${r.status})`);
+  const b = (await r.json()) as { ownerUserId?: unknown; sport?: unknown; teamName?: unknown };
+  if (typeof b.ownerUserId !== "string") throw new Error("GET game team: no owner");
+  return {
+    kind: "on",
+    ownerUserId: b.ownerUserId,
+    sport: b.sport === "basketball" ? "basketball" : "baseball",
+    teamName: typeof b.teamName === "string" ? b.teamName : null,
+  };
+}
+
+/**
+ * Court or field for /games/:id/display. The game's own team's sport when known; else, if this device holds
+ * a court game for it (play kept here), the court; else the active team's sport, as before. Null: wait.
+ */
+export function displaySport(f: {
+  gameTeam: GameTeam | undefined;
+  /** The game team look-up hasn't answered yet (and there's no earlier answer). */
+  gameTeamLoading: boolean;
+  /** This device has a basketball game kept for this id. */
+  courtGameHere: boolean;
+  activeSport: Sport | null;
+}): Sport | null {
+  if (f.gameTeam?.kind === "on") return f.gameTeam.sport;
+  if (f.courtGameHere) return "basketball";
+  if (f.gameTeamLoading) return null;
+  return f.activeSport;
+}
+
+/**
+ * Where this coach stands with the game's team, on the court display:
+ * - "on": it's the active team (saving works as usual);
+ * - "other-team": they're still on it, but another team is active on their account (switched elsewhere);
+ * - "left-team": they're no longer on it;
+ * - "unknown": not known yet (or the game is gone: that's the existing "deleted" handling).
+ */
+export type TeamStanding = "on" | "other-team" | "left-team" | "unknown";
+
+export function teamStanding(gameTeam: GameTeam | undefined, activeOwnerUserId: string | null | undefined): TeamStanding {
+  if (!gameTeam) return "unknown";
+  if (gameTeam.kind === "not-on-team") return "left-team";
+  if (gameTeam.kind === "missing") return "unknown";
+  if (!activeOwnerUserId) return "unknown";
+  return gameTeam.ownerUserId === activeOwnerUserId ? "on" : "other-team";
+}

@@ -1,5 +1,5 @@
 import { Router, type IRouter } from "express";
-import { gateWrites } from "../lib/permissions";
+import { gateWrites, getUserPermission } from "../lib/permissions";
 import {
   parseIfMatch,
   rejectBadIfMatch,
@@ -15,6 +15,7 @@ import {
   lineupLocksTable,
   aiPinnedAssignmentsTable,
   playersTable,
+  teamSettingsTable,
   tournamentsTable,
 } from "@workspace/db";
 import type { PlanSnapshotEntry } from "@workspace/db";
@@ -92,6 +93,42 @@ router.post("/games", idempotent("createGame"), async (req, res): Promise<void> 
     })
     .returning();
   res.status(201).json(game);
+});
+
+/**
+ * GET /api/games/:id/team — which team a game belongs to, and that team's sport, whatever team is active.
+ * The shared /games/:id/display page uses it to show the court or the field by the GAME's sport (not the
+ * active team's), and the court display to tell "you switched teams" from "you were taken off this team".
+ * Read-only, and only for a team the coach can use (their own, a membership, master admin): 403
+ * { notOnTeam: true } when the game exists on a team they're not on, 404 when there's no such game.
+ */
+router.get("/games/:id/team", async (req, res): Promise<void> => {
+  const params = GetGameParams.safeParse(req.params);
+  if (!params.success) {
+    res.status(400).json({ error: params.error.message });
+    return;
+  }
+  const [game] = await db
+    .select({ ownerUserId: gamesTable.userId })
+    .from(gamesTable)
+    .where(and(eq(gamesTable.id, params.data.id), isNull(gamesTable.deletedAt)));
+  if (!game) {
+    res.status(404).json({ error: "Game not found" });
+    return;
+  }
+  if (!(await getUserPermission(req.userId!, game.ownerUserId))) {
+    res.status(403).json({ error: "Not on this game's team", notOnTeam: true });
+    return;
+  }
+  const [team] = await db
+    .select({ sport: teamSettingsTable.sport, teamName: teamSettingsTable.teamName })
+    .from(teamSettingsTable)
+    .where(eq(teamSettingsTable.userId, game.ownerUserId));
+  res.json({
+    ownerUserId: game.ownerUserId,
+    sport: team?.sport === "basketball" ? "basketball" : "baseball",
+    teamName: team?.teamName ?? null,
+  });
 });
 
 router.get("/games/:id", async (req, res): Promise<void> => {
