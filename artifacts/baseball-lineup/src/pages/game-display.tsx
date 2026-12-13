@@ -1,4 +1,4 @@
-import { lazy, Suspense, useRef } from "react";
+import { lazy, Suspense, useEffect, useRef, useState } from "react";
 import { Link, useRoute, useSearch } from "wouter";
 import { Button } from "@/components/ui/button";
 import { useSwitchTeam, useTeamContext } from "@/hooks/use-team-context";
@@ -21,6 +21,9 @@ function Court() {
   if (search.get("frame") === "ipad") return <InIpadFrame><CourtDisplay framed /></InIpadFrame>;
   return <CourtDisplay />;
 }
+
+/** How long a baseball game's display waits for the server's active team before going by the saved copy. */
+const TEAM_READ_WAIT_MS = 5_000;
 
 function Loading() {
   return (
@@ -49,8 +52,20 @@ export default function GameDisplay() {
   const gameId = parseInt(params?.id ?? "0");
   const gameTeam = useGameTeam(gameId);
   const { sport: activeSport, isLoading } = useTeamSettings();
-  const { data: ctx, isLoading: ctxLoading } = useTeamContext();
+  const { data: ctx, refetch: refetchTeam } = useTeamContext();
   const switchTeam = useSwitchTeam();
+  // The active team kept on this device may be out of date (switched on another sign-in): ask the server once
+  // when the page opens, and decide the baseball notice on that answer, not on the saved copy. Offline, or no
+  // answer within a few seconds: the saved copy, as before.
+  const [teamReadFresh, setTeamReadFresh] = useState<number | null>(null);
+  useEffect(() => {
+    let done = false;
+    const settle = () => { if (!done) { done = true; setTeamReadFresh(gameId); } };
+    if (typeof navigator !== "undefined" && navigator.onLine === false) settle();
+    else void refetchTeam().finally(settle);
+    const giveUp = setTimeout(settle, TEAM_READ_WAIT_MS);
+    return () => { done = true; clearTimeout(giveUp); };
+  }, [gameId, refetchTeam]);
   const chosen = useRef<{ gameId: number; sport: Sport; otherTeam: { ownerUserId: string; teamName: string } | null } | null>(null);
   if (chosen.current?.gameId !== gameId) {
     const sport = displaySport({
@@ -61,7 +76,7 @@ export default function GameDisplay() {
     });
     // The field reads the game through the active team: a baseball game on another team would show empty.
     // Decided when the page opens (as the sport is), so a field display already open is left as it was.
-    if (sport && !(sport === "baseball" && ctxLoading)) {
+    if (sport && !(sport === "baseball" && teamReadFresh !== gameId)) {
       chosen.current = { gameId, sport, otherTeam: sport === "baseball" ? fieldOnOtherTeam(gameTeam.data, ctx?.activeOwnerUserId) : null };
     }
   }
