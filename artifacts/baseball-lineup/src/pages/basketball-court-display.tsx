@@ -24,6 +24,7 @@ import { minuteTargets, paceOf, seasonBeforeGame } from "@/lib/basketball-target
 import { useLiveSync } from "@/lib/use-live-sync";
 import { gameLabel } from "@/lib/basketball-unsent";
 import { clearPendingStats, gameStatsPayload, hasPendingStats, queueStats, sendPendingStats } from "@/lib/basketball-stats-outbox";
+import { periodEndStep } from "@/lib/period-end";
 import { describeChange } from "@/lib/basketball-live-sync";
 import { putBackReplaced } from "@/lib/basketball-live-edit";
 import { useTeamContext } from "@/hooks/use-team-context";
@@ -687,15 +688,25 @@ export default function BasketballCourtDisplay({ framed = false }: { /** Already
   // When the clock hits zero (halftime / final), store the settled state.
   const endSavedFor = useRef<LiveState | null>(null);
   useEffect(() => {
-    if (!state || !view || view.phase === state.phase) return;
-    // Only the clock device records the end of a period (the other follows it).
-    if (sync.clockOwner) return setState(view);
+    if (!state || !view) return;
+    // Waits for the first read of the server, and while "which game?" is open (lib/period-end).
+    const step = periodEndStep({
+      ready: sync.ready,
+      asked: !!sync.choice,
+      cantSave: false,
+      clockOwner: sync.clockOwner,
+      maySaveStats: canWrite || hasPendingStats(gameId),
+      statePhase: state.phase,
+      viewPhase: view.phase,
+      finalStatsSaved: endSavedFor.current === state,
+    });
+    if (step === "record") return setState(view);
     // Another display: at the final, save the minutes now (once), not at the next 30-second save, or never if the clock device has gone.
-    if (view.phase === "final" && endSavedFor.current !== state && (canWrite || hasPendingStats(gameId))) {
+    if (step === "save-final-stats") {
       endSavedFor.current = state;
       syncGameStats(gameId, view);
     }
-  }, [state, view, setState, sync.clockOwner, canWrite, gameId]);
+  }, [state, view, setState, sync.ready, sync.clockOwner, sync.choice, canWrite, gameId]);
 
   // The five at their spots: what the game says right now, every time the page draws (lib/basketball-court-drawing).
   // It must not wait for "who's on court" or "the coach moved someone" to change: a device opening late draws the
