@@ -34,6 +34,17 @@ export interface LiveConflict {
   by: string | null;
 }
 
+/**
+ * The server refused a save from this device. "no-access": this coach's role no longer allows saving (lowered
+ * or removed while the page was open); sending again can't work, so it stops. "signed-out": the sign-in ended;
+ * it keeps trying, since signing in again on this device fixes it. Neither is "offline".
+ */
+export interface LiveRefused {
+  why: "no-access" | "signed-out";
+  /** The change that wasn't saved, in words. It stays on this device. */
+  change: string;
+}
+
 export const pendingKey = (gameId: number) => `lineuplab:basketball-live-pending:${gameId}`;
 /** Noted when the game kept on this device is known to match the server: it came from there, or its save was accepted. */
 export const seenKey = (gameId: number) => `lineuplab:basketball-live-seen:${gameId}`;
@@ -42,10 +53,29 @@ export const keptKey = (gameId: number) => `lineuplab:basketball-live-kept:${gam
 
 /** The server's game would replace one on this device that holds play it doesn't: the coach chooses. */
 export interface LiveChoice {
+  /**
+   * Not a game nobody received: a change here was refused while this coach had no access, and the other
+   * devices played on meanwhile. Theirs is the game being played; the page offers it first.
+   */
+  late?: boolean;
   /** This device's game. */
   mine: LiveState;
   /** The game the other devices have. */
   theirs: LiveState;
+}
+
+/** A save the server refused for lack of access, kept so a reload still knows: the change, and the server's version it was made on. */
+export const refusedKey = (gameId: number) => `lineuplab:basketball-live-refused:${gameId}`;
+
+/** What a device's save is called when its coach chose to keep its game over the other devices'. */
+export const KEPT_CHANGE = "kept the game on this device";
+
+/** Another device replaced the shared game with its own. */
+export interface LiveTakenOver {
+  /** Whose device (the coach's name, when known). */
+  name: string;
+  /** The game it kept, now everyone's. */
+  state: LiveState;
 }
 
 type Store = Pick<Storage, "getItem" | "setItem" | "removeItem">;
@@ -66,7 +96,11 @@ export interface LiveSyncOptions {
   me: string;
   base: string;
   name: () => string | null;
+  /** Another device kept its own game over the one this device was showing (its coach chose "Keep this one"). */
+  takenOver?: (t: LiveTakenOver) => void;
   canWrite: () => boolean;
+  /** The server refused a save (null: saving works again, or the coach chose the saved game). */
+  refused?: (r: LiveRefused | null) => void;
   applyRemote: (state: LiveState) => void;
   /** The game as kept on this device: sent after a reload if a change here never reached the server. */
   localState?: () => LiveState | null;
@@ -106,6 +140,39 @@ export function createLiveSync(o: LiveSyncOptions) {
   let ready = false;
   let gone = false;
   let goneRetrySet = false;
+  // The server said this coach may not save: nothing more is sent until retry() (the role came back). With the
+  // change still waiting, this device also stops taking the other devices' changes, as it does offline, so
+  // the play that wasn't saved stays on the screen until the coach chooses (useSaved) or can save again.
+  let noAccess = false;
+  let saidRefused = false;
+  const setRefused = (r: LiveRefused | null) => {
+    if (!r && !saidRefused) return;
+    saidRefused = !!r;
+    o.refused?.(r);
+  };
+  // The refusal is written down: after a reload the change is still waiting on this device, the coach must
+  // still be told, and it must still not be sent without checking what the other devices did meanwhile.
+  type Refusal = { change: string; version: number | null };
+  const readRefusal = (): Refusal | null => {
+    try {
+      const raw = store()?.getItem(refusedKey(o.gameId));
+      const r = raw ? (JSON.parse(raw) as Partial<Refusal>) : null;
+      return r && typeof r.change === "string" ? { change: r.change, version: typeof r.version === "number" ? r.version : null } : null;
+    } catch { return null; }
+  };
+  const writeRefusal = (r: Refusal | null) => {
+    try {
+      if (r) store()?.setItem(refusedKey(o.gameId), JSON.stringify(r));
+      else store()?.removeItem(refusedKey(o.gameId));
+    } catch { /* storage unavailable */ }
+  };
+  {
+    const before = readRefusal();
+    if (before) {
+      noAccess = true;
+      later(() => { if (noAccess) setRefused({ why: "no-access", change: before.change }); }, 0);
+    }
+  }
   const setGone = (v: boolean) => {
     gone = v;
     o.on.gone(v);
@@ -153,6 +220,12 @@ export function createLiveSync(o: LiveSyncOptions) {
       if (mine) o.on.choice?.({ mine, theirs: live.state });
       return false;
     }
+    if (live.lastChange === KEPT_CHANGE && live.updatedBy !== o.me && mine) {
+      // Not an ordinary change: another coach chose their device's game over this one. Say so, and keep
+      // the game this device was showing (put aside here), since nobody on this device chose.
+      if (mine.phase !== "pregame") putAside("device", mine);
+      o.takenOver?.({ name: live.updatedByName ?? "Another coach", state: live.state });
+    }
     o.applyRemote(live.state);
     setSeen(true);
     return true;
@@ -167,8 +240,9 @@ export function createLiveSync(o: LiveSyncOptions) {
     // Sent over the game the coach was shown (its version and run): a choice made, not a first save.
     version = theirs.version;
     setRun(theirs.run ?? null);
+    writeRefusal(null);
     const mine = o.localState?.() ?? null;
-    if (o.canWrite() && mine) push(mine, "kept the game on this device");
+    if (o.canWrite() && mine) push(mine, KEPT_CHANGE);
     else {
       keepingMine = true;
       aside = theirs;
@@ -192,9 +266,11 @@ export function createLiveSync(o: LiveSyncOptions) {
     held = null;
     keepingMine = false;
     aside = null;
-    // A change waiting here belonged to this device's game, which is put aside: it is not sent.
+    // A change waiting here (refused, or made on a game that was reset) belonged to this device's game,
+    // which is put aside: it is not sent.
     pending = null;
     clearPendingFlag();
+    writeRefusal(null);
     version = theirs.version;
     setRun(theirs.run ?? null);
     o.on.choice?.(null);
@@ -223,21 +299,23 @@ export function createLiveSync(o: LiveSyncOptions) {
     return true;
   };
   /**
-   * The game this device followed is gone from the server (reset elsewhere); `live` is what the server has now.
-   * - A copy of the server's game (marked as seen: taken from or saved to it; a Reset clears the mark) with
-   *   nothing waiting: dropped, as before.
-   * - Changes made here that never reached it: with a new game on the server, the coach is asked which to keep
-   *   (before, they were dropped). With none, the Reset stands: dropped, and the coach is told they weren't
-   *   saved (sending them would bring back the game that was reset).
-   * - A game only this device has (no seen mark), or one with "which game?" open: kept.
-   * A kept copy follows nothing until the coach chooses.
+   * The game this device followed (it knows its run or version) is gone from the server: reset elsewhere.
+   * `live` is what the server has now.
+   * - Nothing waiting to be sent: the copy here is the server's game as this device last had it. Dropped, as
+   *   before, and it then takes the new game if there is one.
+   * - Changes made here that never reached the server: with a new game there, the coach is asked which to
+   *   keep (before, they were dropped). With none, the Reset stands: dropped, and the coach is told they
+   *   weren't saved (sending them would bring back the game that was reset).
+   * - "Which game?" open, or a game kept here by a coach who can't save: kept.
+   * A kept copy follows nothing until the coach chooses. (A game only this device has follows no run, so
+   * it never comes here.)
    */
   const followedGameGone = (live: RemoteLive | null) => {
     const waiting = pending !== null || localPending();
-    if (!held && seen() && (!waiting || !live)) return void wasReset();
+    if (!held && !keepingMine && !(waiting && live)) return void wasReset();
     version = null;
     setRun(null);
-    if (!held && live && waiting) ask(live);
+    if (!held && !keepingMine && live) ask(live);
   };
   /** The game this device held was reset elsewhere: drop it (and anything waiting to be sent for it). */
   const wasReset = () => {
@@ -264,7 +342,7 @@ export function createLiveSync(o: LiveSyncOptions) {
   };
 
   async function flush(): Promise<void> {
-    if (!o.canWrite() || sending || !pending || held) return;
+    if (!o.canWrite() || sending || !pending || noAccess || held) return;
     sending = true;
     const item = pending;
     let retryIn: number | null = null;
@@ -308,8 +386,20 @@ export function createLiveSync(o: LiveSyncOptions) {
         if (!goneRetrySet) retryIn = GONE_RETRY_MS;
         return;
       }
+      if (r.status === 403 || r.status === 401) {
+        // Not "offline": the server answered, and the answer is no. The change stays on this device.
+        o.on.online(true);
+        if (r.status === 403) {
+          noAccess = true;
+          writeRefusal({ change: item.change, version });
+        } else retryIn = RETRY_MS;
+        setRefused({ why: r.status === 403 ? "no-access" : "signed-out", change: item.change });
+        return;
+      }
       if (!r.ok) throw new Error(String(r.status));
       if (gone) setGone(false);
+      setRefused(null);
+      writeRefusal(null);
       const body = (await r.json()) as { live: RemoteLive; replaced: RemoteLive | null };
       setRun(body.live.run ?? null);
       version = body.live.version;
@@ -350,12 +440,9 @@ export function createLiveSync(o: LiveSyncOptions) {
       setSeen(false);
       return;
     }
-    // A change made while "which game?" is still open is made on this device's game: that is keeping it.
-    if (held) {
-      putAside("server", held.state);
-      held = null;
-      o.on.choice?.(null);
-    }
+    // "Which game?" is still open: only its two buttons answer it. Before, any change made with it open (a tap,
+    // a drag, taking the clock) counted as keeping this device's game and sent it over the other devices'.
+    if (held) return;
     pending = { state, change, takeClock: opts.takeClock || pending?.takeClock };
     try { store()?.setItem(pendingKey(o.gameId), "1"); } catch { /* storage unavailable */ }
     void flush();
@@ -363,6 +450,7 @@ export function createLiveSync(o: LiveSyncOptions) {
 
   /** A change made here that never reached the server (before a reload): send it now. */
   function sendLeftover() {
+    // Not while the coach is being asked which game to keep: sending it would be answering for them.
     if (pending || !localPending() || held) return;
     const local = o.localState?.();
     if (local) push(local, "changes made while offline");
@@ -372,6 +460,9 @@ export function createLiveSync(o: LiveSyncOptions) {
   async function tick(visible = true): Promise<void> {
     // (While "which game?" is open it looks even with a change waiting, to ask against the server's latest.)
     if (!visible || (pending && !gone && !held)) return;
+    // A refused change is waiting (also after a reload, when it is only on the device): this device neither
+    // takes the other devices' game over it nor sends it, until the coach can save again (retry) or chooses.
+    if (noAccess) return;
     askAgainIfNowAllowed();
     try {
       const since = version;
@@ -458,12 +549,82 @@ export function createLiveSync(o: LiveSyncOptions) {
     }
   }
 
+  /** The coach's role allows saving again: send what was refused. */
+  let retrying = false;
+  let waitedForPage = 0;
+  async function retry(): Promise<void> {
+    if (!noAccess || retrying) return;
+    retrying = true;
+    try {
+      // The refused change was made on the game as it was then. If the other devices have played on since,
+      // sending it now would put that old game over theirs without a word: look first.
+      const was = readRefusal();
+      const r = await doFetch(url);
+      if (!r.ok) throw new Error(String(r.status));
+      const { live } = (await r.json()) as { live: RemoteLive | null };
+      const mine = pending?.state ?? o.localState?.() ?? null;
+      // The page hasn't put its game on the screen yet (just opened): the question can't be asked without it,
+      // and letting go now would send the waiting change unasked a moment later. Look again shortly.
+      if (!mine && localPending() && waitedForPage++ < 40) {
+        later(() => void retry(), 500);
+        return;
+      }
+      waitedForPage = 0;
+      const base = was ? was.version : version;
+      const movedOn = !!live && live.updatedBy !== o.me && (base === null || live.version > base);
+      noAccess = false;
+      setRefused(null);
+      if (movedOn && live && mine) {
+        // Ask, with the game being played offered first. Nothing is sent until the coach chooses.
+        version = live.version;
+        held = live;
+        o.on.choice?.({ mine, theirs: live.state, late: true });
+        return;
+      }
+      writeRefusal(null);
+      if (pending) void flush();
+      else if (mine && localPending()) push(mine, was?.change ?? "changes made while offline");
+    } catch {
+      // Couldn't look: still refused, try again shortly.
+      later(() => void retry(), RETRY_MS);
+    } finally {
+      retrying = false;
+    }
+  }
+
+  /**
+   * After a refusal: give up the change that wasn't saved and show the game the server has. Only on the
+   * coach's say-so, and only once the server's game is in hand. Returns false if it couldn't be fetched.
+   */
+  async function useSaved(): Promise<boolean> {
+    try {
+      const r = await doFetch(url);
+      if (!r.ok) return false;
+      const { live } = (await r.json()) as { live: RemoteLive | null };
+      if (!live) return false;
+      pending = null;
+      clearPendingFlag();
+      writeRefusal(null);
+      noAccess = false;
+      version = live.version;
+      o.on.clockDevice(live.clockDevice);
+      if (live.clockDevice === live.updatedBy) o.on.clockName(live.updatedByName);
+      o.applyRemote(live.state);
+      setRefused(null);
+      return true;
+    } catch {
+      return false;
+    }
+  }
+
   return {
     /** Before this device's own Reset: it stops following the game, so its own delete isn't news to it. */
     forgetRun: () => setRun(null),
     flush,
     push,
     tick,
+    retry,
+    useSaved,
     get version() {
       return version;
     },
@@ -472,8 +633,15 @@ export function createLiveSync(o: LiveSyncOptions) {
     },
     keepMine,
     useTheirs,
+    /** The coach is being asked which game to keep, and hasn't answered. */
+    get asking() {
+      return held !== null;
+    },
     /** Reset on the court display: clear the shared copy too. */
     async clear() {
+      noAccess = false;
+      writeRefusal(null);
+      setRefused(null);
       pending = null;
       version = null;
       held = null;

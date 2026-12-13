@@ -106,19 +106,33 @@ const reset = () => Object.assign(server, { live: null, puts: 0 });
   assert.equal(again.page.state, finished);
   assert.equal(again.page.asked, 1);
 }
-// A change made on this device while the question is open is made on its own game: that is keeping it.
+// A change sent while the question is open (a tap, a drag, taking the clock) does not answer it: nothing is
+// sent and the question stays. Only its two buttons answer it. (Before, any change counted as keeping it.)
 {
   reset();
   save(started, "d_phone", null);
   const storage = new Map<string, string>();
   const d = display(storage, finished);
   await d.engine.tick();
+  const asked = d.page.choice;
+  assert.ok(asked);
+  const before = server.live!.version;
   const more = addPoints(finished, "us", 1, T);
-  d.page.state = more;
   d.engine.push(more, "+1 us");
+  d.engine.push(finished, "took over the clock", { takeClock: true });
   await d.settle();
-  assert.equal(d.page.choice, null);
-  assert.equal(server.live!.state.score?.us, 21);
+  await d.engine.flush();
+  await d.settle();
+  assert.equal(server.live!.version, before, "nothing sent");
+  assert.equal(server.live!.state.score?.us ?? 0, 0);
+  assert.equal(d.engine.pending, null, "nothing left waiting to go later either");
+  assert.equal(storage.has(pendingKey(7)), false);
+  assert.ok(d.page.choice, "still asked");
+  assert.equal(d.engine.asking, true);
+  // The buttons still work afterwards.
+  d.engine.keepMine();
+  await d.settle(); await d.settle();
+  assert.equal(server.live!.state.score?.us, 20);
   assert.equal(JSON.parse(storage.get(keptKey(7))!).which, "server");
 }
 // A coach who can't save: asked the same; "keep" sends nothing and isn't asked again at every change elsewhere.

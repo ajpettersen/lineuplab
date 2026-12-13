@@ -98,6 +98,7 @@ const WAITING_PREFIXES = [
   "fd-pending-game-patch-v1:",
   "lineuplab:basketball-stats-pending:",
   "lineuplab:basketball-live-pending:",
+  "lineuplab:basketball-live-refused:",
   "lineuplab:scoring-queue:",
 ];
 
