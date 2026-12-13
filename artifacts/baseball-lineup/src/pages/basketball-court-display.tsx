@@ -28,6 +28,9 @@ import { describeChange } from "@/lib/basketball-live-sync";
 import { putBackReplaced } from "@/lib/basketball-live-edit";
 import { useTeamContext } from "@/hooks/use-team-context";
 import { usePermission } from "@/hooks/use-permission";
+import { useAuth } from "@/lib/auth";
+import { teamContextQueryKey as TEAM_KEY } from "@/hooks/use-team-context";
+import { CANT_SAVE_NOTE, CANT_SAVE_RECHECK_MS, CHECKING_NOTE, CHECKING_NOTE_AFTER_MS, ROLE_ASK_MS, ROLE_ASK_STUCK_MS, accessUnknown, cantSaveHere, shouldAskAgain } from "@/lib/court-cant-save";
 import { getGetGameQueryKey, useGetGame } from "@workspace/api-client-react";
 import {
   ArrowLeft,
@@ -189,6 +192,8 @@ const SYNC_EVERY_MS = 30_000;
 const NO_SPOTS: DrawnSpot[] = [];
 const RETRY_STATS_MS = 10_000;
 const BASE = import.meta.env.BASE_URL.replace(/\/$/, "");
+/** Team data read after this came from the server, not from the copy the device kept. */
+const APP_LOADED_AT = Date.now();
 
 /**
  * Save this game's starters and playing time for the season stats. They're
@@ -606,8 +611,9 @@ export default function BasketballCourtDisplay({ framed = false }: { /** Already
   const audio = useRef<AudioContext | null>(null);
 
   // Second-coach mode: the live game is shared with other coaches' devices.
-  const { data: teamCtx } = useTeamContext();
+  const { data: teamCtx, isLoading: teamLoading, dataUpdatedAt: teamReadAt, refetch: refetchTeam, fetchStatus: teamFetch } = useTeamContext();
   const canWrite = usePermission().can("partial");
+  const { userId: signedInAs } = useAuth();
   // Read when a change is made, not when setState was created (permissions load after the first render).
   const canWriteRef = useRef(canWrite);
   canWriteRef.current = canWrite;
@@ -628,8 +634,70 @@ export default function BasketballCourtDisplay({ framed = false }: { /** Already
     localState: () => stateRef.current,
   });
 
+  // A coach who can't save here (read-only, or uploads only) watches the game another device runs: the bar says
+  // so, and nothing they press changes the game on their own screen (lib/court-cant-save.ts). Before, their taps
+  // ran a whole game that was never sent anywhere, with nothing saying so.
+  const saveFacts = { canWrite, loading: teamLoading || !teamCtx, ownData: !!teamCtx && !!signedInAs && teamCtx.userId === signedInAs };
+  const cantSave = cantSaveHere(saveFacts);
+  // The role may be the copy this device kept from last time: ask the server once, in case they've been raised since.
+  const askAgain = shouldAskAgain({ ...saveFacts, fresh: teamReadAt >= APP_LOADED_AT });
+  const askedAgain = useRef(false);
+  useEffect(() => {
+    if (!askAgain || askedAgain.current) return;
+    askedAgain.current = true;
+    void refetchTeam();
+  }, [askAgain, refetchTeam]);
+  // Not known yet whether this coach can save (nothing kept on the device, and the server hasn't answered):
+  // Start is off meanwhile. The team request gives up after a few tries, so keep asking for as long as the
+  // page is open, and say so once it has lasted a moment.
+  // A request that failed is tried again by the app only while the window has focus; without it the request
+  // sits "paused" for good (until the tab is left and shown again), which is what left Start dead. So: leave a
+  // request that is really out alone, and replace a paused or finished one with a new one.
+  const teamFetchRef = useRef({ status: teamFetch, since: Date.now() });
+  if (teamFetchRef.current.status !== teamFetch) teamFetchRef.current = { status: teamFetch, since: Date.now() };
+  const askRole = useCallback(
+    (force = false) => {
+      const { status, since } = teamFetchRef.current;
+      // A request that has been "out" longer than any real one is not trusted either.
+      if (status === "fetching" && !force && Date.now() - since < ROLE_ASK_STUCK_MS) return;
+      if (status === "idle") return void refetchTeam();
+      // A paused (or stuck) request with nothing loaded yet is not replaced by asking again: drop it first.
+      void qc.cancelQueries({ queryKey: TEAM_KEY }).then(() => refetchTeam());
+    },
+    [refetchTeam, qc],
+  );
+  const checkingAccess = accessUnknown(saveFacts);
+  const [saysChecking, setSaysChecking] = useState(false);
+  useEffect(() => {
+    if (!checkingAccess) return void setSaysChecking(false);
+    const say = setTimeout(() => setSaysChecking(true), CHECKING_NOTE_AFTER_MS);
+    const again = setInterval(() => askRole(), ROLE_ASK_MS);
+    return () => {
+      clearTimeout(say);
+      clearInterval(again);
+    };
+  }, [checkingAccess, askRole]);
+  // The "can't save" bar clears by itself when the head coach gives access: the app otherwise reads the role
+  // again only when the tab is hidden and shown, so the bar stayed and presses were refused until a reload.
+  useEffect(() => {
+    if (!cantSave) return;
+    const again = setInterval(() => askRole(), CANT_SAVE_RECHECK_MS);
+    return () => clearInterval(again);
+  }, [cantSave, askRole]);
+  const cantSaveRef = useRef(cantSave);
+  cantSaveRef.current = cantSave;
+  const saidCantSave = useRef(0);
+
   const setState = useCallback(
     (raw: LiveState | null) => {
+      if (cantSaveRef.current) {
+        // Say why the tap did nothing, but not on every tap.
+        if (Date.now() - saidCantSave.current > 4000) {
+          saidCantSave.current = Date.now();
+          toast({ title: "Not changed", description: CANT_SAVE_NOTE });
+        }
+        return;
+      }
       // Note who went on or off (for the rebalance limits).
       const next = raw ? trackStints(raw) : raw;
       const prev = stateRef.current;
@@ -689,13 +757,15 @@ export default function BasketballCourtDisplay({ framed = false }: { /** Already
   useEffect(() => {
     if (!state || !view || view.phase === state.phase) return;
     // Only the clock device records the end of a period (the other follows it).
+    // (A coach who can't save has nothing to record: not a tap, so it mustn't bring up "Not changed".)
+    if (cantSave) return;
     if (sync.clockOwner) return setState(view);
     // Another display: at the final, save the minutes now (once), not at the next 30-second save, or never if the clock device has gone.
     if (view.phase === "final" && endSavedFor.current !== state && (canWrite || hasPendingStats(gameId))) {
       endSavedFor.current = state;
       syncGameStats(gameId, view);
     }
-  }, [state, view, setState, sync.clockOwner, canWrite, gameId]);
+  }, [state, view, setState, sync.clockOwner, canWrite, gameId, cantSave]);
 
   // The five at their spots: what the game says right now, every time the page draws (lib/basketball-court-drawing).
   // It must not wait for "who's on court" or "the coach moved someone" to change: a device opening late draws the
@@ -1411,7 +1481,7 @@ export default function BasketballCourtDisplay({ framed = false }: { /** Already
         {!framed && (
           <Link href={`/games/${gameId}/display?view=ipad`} className="block min-h-0 [@media(pointer:coarse)]:hidden"><MoreTile icon={<Tablet className={icon} />} title="iPad view" text="See it as on an iPad" /></Link>
         )}
-        {state && <MoreTile danger icon={<RotateCcw className={icon} />} title="Reset game" text="Start over from the beginning" onClick={() => void resetGame()} />}
+        {state && !cantSave && <MoreTile danger icon={<RotateCcw className={icon} />} title="Reset game" text="Start over from the beginning" onClick={() => void resetGame()} />}
       </div>
     </main>
   );
@@ -1500,8 +1570,9 @@ export default function BasketballCourtDisplay({ framed = false }: { /** Already
                   ) : (
                     <Button
                       onClick={() => { void enableAlerts(); act(startClock); }}
-                      disabled={view.phase === "pregame" && needsLineup}
-                      title={view.phase === "pregame" && needsLineup ? "Set this game's lineup first" : undefined}
+                      // Not until the coach's role is known: a tap in that moment would start a game that's never saved.
+                      disabled={cantSave || saveFacts.loading || (view.phase === "pregame" && needsLineup)}
+                      title={cantSave ? CANT_SAVE_NOTE : view.phase === "pregame" && needsLineup ? "Set this game's lineup first" : undefined}
                       className="h-auto min-h-11 flex-1 gap-1.5 whitespace-normal bg-white px-2 py-1 text-base font-bold leading-tight text-black hover:bg-white/90 pad:h-11 pad:whitespace-nowrap pad:px-4"
                     >
                       <Play className="h-5 w-5" /> {view.phase === "pregame" ? "Start game" : otNext ? "Start overtime" : view.phase === "halftime" ? (periodCount === 4 ? `Start Q${view.half + 1}` : "Start 2nd half") : view.clockSec <= 0 ? (inOvertime ? "End overtime" : view.half >= periodCount ? "End game" : periodCount === 4 ? `End Q${view.half}` : "End half") : "Resume"}
@@ -1534,6 +1605,20 @@ export default function BasketballCourtDisplay({ framed = false }: { /** Already
         {basketRow()}
       </header>
 
+      {/* Not known yet whether this coach can save: Start is off, and this says why. */}
+      {checkingAccess && saysChecking && (
+        <div role="status" data-testid="court-checking-access" className="flex shrink-0 flex-wrap items-center justify-center gap-x-3 gap-y-1 border-b border-amber-500 bg-amber-300 px-3 py-1.5 text-center text-sm font-bold leading-tight text-black pad:px-5 pad:py-2 pad:text-base">
+          <span>{CHECKING_NOTE}</span>
+          <Button size="sm" variant="outline" className="h-11 border-black/40 bg-white px-4 text-black hover:bg-white/90" onClick={() => askRole(true)}>Try again</Button>
+        </div>
+      )}
+      {/* This coach can't save here: said all game long, before Start too. */}
+      {cantSave && (
+        <div role="status" data-testid="court-cant-save" className="shrink-0 border-b border-amber-500 bg-amber-300 px-3 py-1.5 text-center text-sm font-bold leading-tight text-black pad:px-5 pad:py-2 pad:text-base">
+          {CANT_SAVE_NOTE}
+        </div>
+      )}
+
       {/* The game was deleted (on the game page or the schedule, maybe on another device). */}
       {sync.gone && (
         <div className="flex shrink-0 flex-wrap items-center gap-x-4 gap-y-1 border-b bg-destructive/10 px-3 py-1.5 text-sm font-semibold text-destructive pad:px-5">
@@ -1548,7 +1633,7 @@ export default function BasketballCourtDisplay({ framed = false }: { /** Already
           {!sync.online && (
             <span className="font-semibold text-amber-700 dark:text-amber-300">
               {/* Only promised when it's true: a view-only coach's changes stay on this device. */}
-              {canWrite ? "Offline: changes are saved here and sync when you reconnect." : "Offline: you're view-only, so changes made here stay on this device."}
+              {canWrite ? "Offline: changes are saved here and sync when you reconnect." : cantSave ? "Offline: the game will catch up here when you reconnect." : "Offline: you're view-only, so changes made here stay on this device."}
             </span>
           )}
           {sync.conflict && (

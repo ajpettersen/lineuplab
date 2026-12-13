@@ -1,0 +1,53 @@
+/**
+ * The court display for a coach who can't save there (read-only, or uploads only).
+ *
+ * Their taps used to run a whole game on their own screen that was never sent anywhere, with nothing saying
+ * so. Now the page says so in a bar all game long, and nothing they press changes the game: they follow the
+ * game another coach's device runs.
+ *
+ * This decides only WHETHER the app knows the coach can't save. It must not guess: while the role is still
+ * loading, or the team data on the device isn't known to be this coach's own, a coach who can save would see
+ * the bar flash and have a tap refused. The role kept on the device from last time does count when it is this
+ * coach's own (it is all there is with no connection, and waiting for the server would leave Start open for a
+ * read-only coach meanwhile); the page asks the server again when it opens, so a coach raised since then sees
+ * the bar only until that answer arrives. No browser here, so it can be tested (test/court-cant-save.test.ts).
+ */
+export const CANT_SAVE_NOTE = "You can watch this game but not save it. Ask the head coach for edit access.";
+
+export interface CantSaveFacts {
+  /** The coach's role allows saving the game (partial or full). */
+  canWrite: boolean;
+  /** The team data (where the role comes from) is still loading, or there is none. */
+  loading: boolean;
+  /** The team data is this coach's own (not the last coach's on this device, not from before the app noted whose it is). */
+  ownData: boolean;
+}
+
+export function cantSaveHere(f: CantSaveFacts): boolean {
+  return !f.loading && !f.canWrite && f.ownData;
+}
+
+/**
+ * The app doesn't know yet whether this coach can save: Start stays off (pressing it as a coach who turns out
+ * to be read-only would run a game that is never saved). The team request gives up after a few tries, so the
+ * page keeps asking for as long as this lasts, and says so; otherwise a head coach on a new device with a bad
+ * connection at page open was left with a dead Start button and no words.
+ */
+export const CHECKING_NOTE = "Checking your access… Start is off until this device hears back.";
+/** While the role is unknown: how often the page asks again. */
+export const ROLE_ASK_MS = 4_000;
+/** A team request that has been out this long is given up on and replaced. */
+export const ROLE_ASK_STUCK_MS = 12_000;
+/** The words wait this long, so an ordinary page open doesn't flash them. */
+export const CHECKING_NOTE_AFTER_MS = 1_500;
+/** While the "can't save" bar shows: how often the role is read again, so it clears by itself when access is given. */
+export const CANT_SAVE_RECHECK_MS = 15_000;
+
+export function accessUnknown(f: CantSaveFacts): boolean {
+  return f.loading;
+}
+
+/** Ask the server for the role again when the page opens: the copy on the device says "can't save" and may be out of date. */
+export function shouldAskAgain(f: CantSaveFacts & { fresh: boolean }): boolean {
+  return cantSaveHere(f) && !f.fresh;
+}
