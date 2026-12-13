@@ -35,3 +35,18 @@ export function builtOnGoneGame(o: { exists: boolean; stored: string | null; cla
   if (!o.exists) return true;
   return o.stored !== null && o.stored !== o.claimed;
 }
+
+/**
+ * A game that hasn't started never replaces one that has, when it comes from a device that never saw the
+ * server's game (no version, no run): a screen still showing "Start game" (a tab that was in the background,
+ * a page opened before the other device pressed Start) where someone taps before it has caught up.
+ *
+ * A device that DID follow the game may send it back to before the start (the "new lineup" offer after a
+ * start with no play): it names the version and the run, so it is let through. So is a finished or running
+ * game that exists only on a device (it is not "pregame").
+ */
+export function notStartedOverStarted(o: { baseVersion: number | null; claimed: string | null | undefined; incomingPhase: unknown; storedPhase: unknown }): boolean {
+  if (o.baseVersion !== null || o.claimed) return false;
+  if (o.incomingPhase !== "pregame") return false;
+  return typeof o.storedPhase === "string" && o.storedPhase !== "pregame";
+}

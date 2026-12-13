@@ -40,7 +40,7 @@ export function useLiveSync({
   /** The game as kept on this device, sent after a reload if a change never reached the server. */
   localState?: () => LiveState | null;
   /** The game was reset on another device: put the page back to before the start. */
-  onReset?: () => void;
+  onReset?: (info: import("@/lib/live-sync-engine").LiveResetInfo) => void;
 }) {
   const me = useRef(deviceId()).current;
   const latest = useRef({ myName, canWrite, applyRemote, localState, onReset });
@@ -65,7 +65,7 @@ export function useLiveSync({
         name: () => latest.current.myName,
         canWrite: () => latest.current.canWrite,
         applyRemote: (s) => latest.current.applyRemote(s),
-        reset: () => latest.current.onReset?.(),
+        reset: (info) => latest.current.onReset?.(info),
         localState: () => latest.current.localState?.() ?? null,
         on: { clockDevice: setClockDevice, clockName: setClockName, activity: setActivity, online: setOnline, conflict: setConflict, choice: setChoice, ready: () => setReady(true), gone: setGone },
       }),

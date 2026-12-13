@@ -53,6 +53,14 @@ type Store = Pick<Storage, "getItem" | "setItem" | "removeItem">;
 /** Which of the server's games the copy on this device follows (kept across reloads). */
 export const runKey = (gameId: number) => `lineuplab:basketball-live-run:${gameId}`;
 
+/** Why the copy on this device was dropped. */
+export interface LiveResetInfo {
+  /** Changes made here were waiting to be sent, and now won't be. */
+  unsent: boolean;
+  /** Not a reset: this device hadn't started, and the game was already started on another device. */
+  started?: boolean;
+}
+
 export interface LiveSyncOptions {
   gameId: number;
   me: string;
@@ -66,7 +74,7 @@ export interface LiveSyncOptions {
    * The game was reset on another device (and maybe started again): the copy here is of a game that no longer
    * exists. Put the page back to before the start; if there is a new game it is applied right after.
    */
-  reset?: () => void;
+  reset?: (info: LiveResetInfo) => void;
   on: {
     clockDevice: (id: string | null) => void;
     clockName: (name: string | null) => void;
@@ -200,11 +208,24 @@ export function createLiveSync(o: LiveSyncOptions) {
   };
   /** The game this device held was reset elsewhere: drop it (and anything waiting to be sent for it). */
   const wasReset = () => {
+    const unsent = pending !== null || localPending();
     pending = null;
     version = null;
     setRun(null);
     try { store()?.removeItem(pendingKey(o.gameId)); } catch { /* storage unavailable */ }
-    o.reset?.();
+    o.reset?.({ unsent });
+  };
+  /** This device hadn't started the game, and another device already had: take theirs, drop the change here. */
+  const takeStarted = (live: RemoteLive | null) => {
+    pending = null;
+    try { store()?.removeItem(pendingKey(o.gameId)); } catch { /* storage unavailable */ }
+    o.reset?.({ unsent: true, started: true });
+    if (!live) return;
+    version = live.version;
+    setRun(live.run ?? null);
+    o.on.clockDevice(live.clockDevice);
+    if (live.clockDevice === live.updatedBy) o.on.clockName(live.updatedByName);
+    o.applyRemote(live.state);
   };
 
   async function flush(): Promise<void> {
@@ -218,10 +239,17 @@ export function createLiveSync(o: LiveSyncOptions) {
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify({ baseVersion: version, state: item.state, deviceId: o.me, change: item.change, name: o.name(), takeClock: item.takeClock, run: run ?? undefined }),
       });
-      if (r.status === 409 && ((await r.json().catch(() => null)) as { reset?: boolean } | null)?.reset) {
+      const refusal = r.status === 409 ? ((await r.json().catch(() => null)) as { reset?: boolean; started?: boolean; live?: RemoteLive } | null) : null;
+      if (refusal?.reset) {
         // Refused: this change was made on a game that was reset since. The next look takes the new one.
         o.on.online(true);
         wasReset();
+        return;
+      }
+      if (refusal?.started) {
+        // Refused: a not-started game from a screen that hadn't caught up, over a game already under way.
+        o.on.online(true);
+        takeStarted(refusal.live ?? null);
         return;
       }
       if (r.status === 404) {
@@ -315,6 +343,9 @@ export function createLiveSync(o: LiveSyncOptions) {
         // game, or version numbers that went backwards). Drop the copy here; a new game is taken just below.
         const followed = run !== null || version !== null;
         if (followed && (!live || (run !== null && !!live.run && live.run !== run) || (version !== null && live.version < version))) wasReset();
+        // A change waiting from before a reload, made on a screen that hadn't started, while the game was
+        // started elsewhere: it must not be sent over that game (after this look it would carry its version).
+        if (live && !ready && run === null && localPending() && live.state.phase !== "pregame" && o.localState?.()?.phase === "pregame") takeStarted(null);
         if (live && (version === null || live.version > version)) setRun(live.run ?? null);
         const first = !ready;
         if (live && (version === null || live.version > version)) {

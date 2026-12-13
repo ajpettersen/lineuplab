@@ -96,6 +96,32 @@ await sendAllPendingStats();
 assert.equal(sent.length, 0);
 assert.equal(store.size, 0);
 
+// Totals carry which live game they were recorded in, when the device knows it; and totals from a game
+// that was reset on another device since are refused, dropped, and not announced as "no access".
+{
+  const { runKey } = await import("../src/lib/live-sync-engine.ts");
+  let refusedSaid = 0;
+  (globalThis as any).window = { dispatchEvent: () => void refusedSaid++ };
+  sent = [];
+  answer = ok;
+  await queueStats(21, stats(30));
+  assert.equal("run" in sent[0].body, false, "no run known: none sent");
+  store.set(runKey(21), "run-old");
+  await queueStats(21, stats(40));
+  assert.equal(sent[1].body.run, "run-old");
+  answer = () => new Response(JSON.stringify({ reset: true }), { status: 409 });
+  await queueStats(21, stats(50));
+  assert.ok(!hasPendingStats(21), "dropped: the game they belong to is gone");
+  assert.equal(refusedSaid, 0, "not announced as losing access");
+  // Any other 409 is not that: kept for another try.
+  answer = () => new Response("{}", { status: 409 });
+  await queueStats(21, stats(60));
+  assert.ok(hasPendingStats(21));
+  clearPendingStats(21);
+  delete (globalThis as any).window;
+  store.delete(runKey(21));
+}
+
 console.log("basketball-stats-outbox: ok");
 
 // Refused (this coach no longer has access to the team): dropped, and the coach is told. Trying again can't work.

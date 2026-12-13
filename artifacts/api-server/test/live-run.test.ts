@@ -1,5 +1,5 @@
 import assert from "node:assert/strict";
-import { RUN_KEY, builtOnGoneGame, runOf, withoutRun } from "../src/lib/liveRun";
+import { RUN_KEY, builtOnGoneGame, notStartedOverStarted, runOf, withoutRun } from "../src/lib/liveRun";
 
 // A save that follows the game the server has: fine.
 assert.equal(builtOnGoneGame({ exists: true, stored: "r1", claimed: "r1" }), false);
@@ -22,4 +22,17 @@ assert.equal(runOf(null), null);
 assert.deepEqual(withoutRun({ [RUN_KEY]: "abc", phase: "live" }), { phase: "live" });
 const plain = { phase: "live" };
 assert.equal(withoutRun(plain), plain);
+// A screen still on "Start game" that never saw the server's game: its tap must not replace a started game.
+const blind = { baseVersion: null, claimed: undefined };
+for (const storedPhase of ["live", "halftime", "final"]) assert.equal(notStartedOverStarted({ ...blind, incomingPhase: "pregame", storedPhase }), true);
+// ...but it may change a game that hasn't started either (bench side, a point logged early).
+assert.equal(notStartedOverStarted({ ...blind, incomingPhase: "pregame", storedPhase: "pregame" }), false);
+// The first Start of an ordinary game, and a game that exists only on a device (PR 128): not "pregame", let through.
+for (const incomingPhase of ["live", "halftime", "final"]) assert.equal(notStartedOverStarted({ ...blind, incomingPhase, storedPhase: "live" }), false);
+// A device that followed the game sends it back to before the start (the new-lineup offer): let through.
+assert.equal(notStartedOverStarted({ baseVersion: 4, claimed: "r1", incomingPhase: "pregame", storedPhase: "live" }), false);
+assert.equal(notStartedOverStarted({ baseVersion: 4, claimed: undefined, incomingPhase: "pregame", storedPhase: "live" }), false);
+assert.equal(notStartedOverStarted({ baseVersion: null, claimed: "r1", incomingPhase: "pregame", storedPhase: "live" }), false);
+// A stored state with no phase (unreadable): not refused.
+assert.equal(notStartedOverStarted({ ...blind, incomingPhase: "pregame", storedPhase: undefined }), false);
 console.log("live-run: ok");

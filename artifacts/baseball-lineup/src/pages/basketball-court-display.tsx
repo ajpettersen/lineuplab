@@ -24,6 +24,7 @@ import { minuteTargets, paceOf, seasonBeforeGame } from "@/lib/basketball-target
 import { useLiveSync } from "@/lib/use-live-sync";
 import { gameLabel } from "@/lib/basketball-unsent";
 import { clearPendingStats, gameStatsPayload, hasPendingStats, queueStats, sendPendingStats } from "@/lib/basketball-stats-outbox";
+import { resetNote } from "@/lib/live-reset-note";
 import { describeChange } from "@/lib/basketball-live-sync";
 import { putBackReplaced } from "@/lib/basketball-live-edit";
 import { useTeamContext } from "@/hooks/use-team-context";
@@ -599,7 +600,7 @@ export default function BasketballCourtDisplay({ framed = false }: { /** Already
   );
   const [editingClock, setEditingClock] = useState(false);
   // Another device pressed Reset game while this one had the game open.
-  const [resetElsewhere, setResetElsewhere] = useState(false);
+  const [resetElsewhere, setResetElsewhere] = useState<{ unsent: boolean; started?: boolean } | null>(null);
   // How far the clock buttons move it: 1 second, or bigger chunks.
   const [clockStep, setClockStep] = useState<1 | 10 | 60>(1);
   const [clockInput, setClockInput] = useState("");
@@ -629,12 +630,12 @@ export default function BasketballCourtDisplay({ framed = false }: { /** Already
     // After a reload: a change kept here that never reached the server (offline, or the game was deleted) is sent.
     localState: () => stateRef.current,
     // Reset on another device: this screen goes back to before the start too (and takes the new game, if any).
-    onReset: () => {
+    onReset: (info) => {
       stateRef.current = null;
       setStateRaw(null);
       saveState(gameId, null);
       clearPendingStats(gameId);
-      setResetElsewhere(true);
+      setResetElsewhere(info);
     },
   });
 
@@ -1554,8 +1555,8 @@ export default function BasketballCourtDisplay({ framed = false }: { /** Already
 
       {resetElsewhere && (
         <div role="status" data-testid="court-reset-elsewhere" className="flex shrink-0 flex-wrap items-center justify-center gap-x-3 gap-y-1 border-b border-amber-500 bg-amber-300 px-3 py-1.5 text-center text-sm font-bold leading-tight text-black pad:px-5 pad:py-2 pad:text-base">
-          <span>This game was reset on another device.</span>
-          <Button size="sm" variant="outline" className="h-8 border-black/40 bg-white text-black hover:bg-white/90" onClick={() => setResetElsewhere(false)}>OK</Button>
+          <span>{resetNote(resetElsewhere)}</span>
+          <Button size="sm" variant="outline" className="h-8 border-black/40 bg-white text-black hover:bg-white/90" onClick={() => setResetElsewhere(null)}>OK</Button>
         </div>
       )}
 

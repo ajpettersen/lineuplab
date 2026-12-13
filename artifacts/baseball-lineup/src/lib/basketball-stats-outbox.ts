@@ -2,6 +2,7 @@ import { bumpOfflineQueueCount, releaseWriteKey, tryClaimWriteKey } from "./offl
 import type { LiveState } from "./basketball-live.ts";
 import { mayReplay } from "./session-gate.ts";
 import { announceSaveRefused } from "./save-refused.ts";
+import { runKey } from "./live-sync-engine.ts";
 
 /**
  * Starters, minutes and plus/minus from the court display, waiting to reach
@@ -37,11 +38,15 @@ export function gameStatsPayload(s: LiveState): GameStatsPayload | null {
 
 /** The server refused: this coach no longer has access to the team. */
 class Refused extends Error {}
+/** The server refused: these totals are from a game that was reset on another device since. */
+class FromResetGame extends Error {}
 
 interface Waiting {
   payload: GameStatsPayload;
   /** When these totals were recorded, by this device's clock. */
   at: number;
+  /** Which of the server's live games they were recorded in, when this device knew (lib/live-sync-engine.ts). */
+  run?: string;
 }
 
 export const PENDING_STATS_RE = /^lineuplab:basketball-stats-pending:(\d+)$/;
@@ -73,7 +78,7 @@ function remove(key: string) {
 }
 
 async function put(gameId: number, waiting: Waiting): Promise<void> {
-  const body = JSON.stringify({ ...waiting.payload, ageSec: Math.max(0, Math.round((Date.now() - waiting.at) / 1000)) });
+  const body = JSON.stringify({ ...waiting.payload, ageSec: Math.max(0, Math.round((Date.now() - waiting.at) / 1000)), ...(waiting.run ? { run: waiting.run } : {}) });
   const abort = new AbortController();
   const timer = setTimeout(() => abort.abort(), TIMEOUT_MS);
   const r = await fetch(`${baseUrl()}/api/basketball-games/${gameId}/stats`, {
@@ -84,6 +89,7 @@ async function put(gameId: number, waiting: Waiting): Promise<void> {
     signal: abort.signal,
   }).finally(() => clearTimeout(timer));
   if (r.status === 403) throw new Refused();
+  if (r.status === 409 && ((await r.json().catch(() => null)) as { reset?: boolean } | null)?.reset) throw new FromResetGame();
   if (!r.ok) throw new Error(`Saving game stats failed (${r.status})`);
 }
 
@@ -119,6 +125,11 @@ export async function sendPendingStats(gameId: number): Promise<boolean> {
       try {
         await put(gameId, waiting);
       } catch (err) {
+        if (err instanceof FromResetGame) {
+          // The game they belong to is gone; the court display says so itself.
+          remove(key);
+          break;
+        }
         if (!(err instanceof Refused)) throw err;
         // Trying again can't work: drop them and tell the coach.
         remove(key);
@@ -136,7 +147,8 @@ export async function sendPendingStats(gameId: number): Promise<boolean> {
 
 /** Save the newest totals on this device, then try to send them. */
 export async function queueStats(gameId: number, payload: GameStatsPayload, now = Date.now()): Promise<void> {
-  const waiting: Waiting = { payload, at: now };
+  const run = read(runKey(gameId));
+  const waiting: Waiting = { payload, at: now, ...(run ? { run } : {}) };
   let stored = true;
   try {
     localStorage.setItem(pendingStatsKey(gameId), JSON.stringify(waiting));

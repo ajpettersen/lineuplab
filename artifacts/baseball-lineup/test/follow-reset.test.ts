@@ -2,8 +2,9 @@
 // The server here behaves as routes/basketball-rotation.ts does: every game has a run id, version numbers
 // start again at 1 after a Reset, and a save that follows a run that is gone is refused.
 import assert from "node:assert/strict";
+import { resetNote } from "../src/lib/live-reset-note.ts";
 import { addPoints, startClock, startState, type LiveState } from "../src/lib/basketball-live.ts";
-import { createLiveSync, pendingKey, runKey, type RemoteLive } from "../src/lib/live-sync-engine.ts";
+import { createLiveSync, pendingKey, runKey, type LiveResetInfo, type RemoteLive } from "../src/lib/live-sync-engine.ts";
 
 const players = Array.from({ length: 8 }, (_, i) => ({ id: String(i + 1), name: `P${i + 1}`, role: i % 2 ? ("front" as const) : ("guard" as const) }));
 const settings = { halfMinutes: 20, shiftMinutes: 5, guardSpots: 2, frontSpots: 3, flexShifts: 0, subSize: 2, groupLayout: "guards-front" as const };
@@ -23,6 +24,10 @@ const fakeFetch = (async (url: string, init: RequestInit = {}) => {
       server.refused++;
       return Response.json({ error: "reset", reset: true }, { status: 409 });
     }
+    if (server.live && b.baseVersion === null && !b.run && b.state.phase === "pregame" && server.live.state.phase !== "pregame") {
+      server.refused++;
+      return Response.json({ error: "started", started: true, live: server.live }, { status: 409 });
+    }
     const replaced = server.live && b.baseVersion !== server.live.version ? server.live : null;
     server.live = { version: (server.live?.version ?? 0) + 1, run: server.live?.run ?? `run${++server.runs}`, state: b.state, clockDevice: server.live?.clockDevice ?? b.deviceId, updatedBy: b.deviceId, updatedByName: null, lastChange: b.change, updatedAt: "" };
     return Response.json({ live: server.live, replaced });
@@ -36,11 +41,11 @@ const fakeFetch = (async (url: string, init: RequestInit = {}) => {
 
 /** One device: its own storage (survives a reload) and its own copy of the game, as the page keeps it. */
 function device(me: string, storage = new Map<string, string>(), copy: { state: LiveState | null } = { state: null }) {
-  const seen = { resets: 0, conflicts: 0 };
+  const seen = { resets: 0, conflicts: 0, info: null as LiveResetInfo | null };
   const engine = createLiveSync({
     gameId: 7, me, base: "", name: () => me, canWrite: () => true,
     applyRemote: (s) => (copy.state = s), localState: () => copy.state,
-    reset: () => { seen.resets++; copy.state = null; },
+    reset: (info) => { seen.resets++; seen.info = info; copy.state = null; },
     on: { clockDevice() {}, clockName() {}, activity() {}, online() {}, conflict: () => void seen.conflicts++, ready() {}, gone() {} },
     fetch: fakeFetch,
     storage: { getItem: (k) => storage.get(k) ?? null, setItem: (k, v) => void storage.set(k, v), removeItem: (k) => void storage.delete(k) },
@@ -78,6 +83,8 @@ const them = (s: LiveState | null | undefined) => (s ? (s.score?.them ?? 0) : un
   assert.equal(a.seen.resets, 0, "the device that pressed Reset is not told it was reset elsewhere");
   await b.engine.tick();
   assert.equal(b.seen.resets, 1, "B is told");
+  assert.deepEqual(b.seen.info, { unsent: false });
+  assert.equal(resetNote(b.seen.info!), "This game was reset on another device.");
   assert.equal(b.copy.state, null, "B is back to before the start");
   await b.engine.tick();
   assert.equal(b.seen.resets, 1, "told once");
@@ -134,6 +141,8 @@ for (const extra of [0, 3]) {
   for (let i = 0; i < extra; i++) { now = addPoints(now, "them", 1, 1100 + i); await a.tap(now, "+1 them"); }
   await b.tap(addPoints(b.copy.state!, "us", 1, 2000), "+1 us");
   assert.equal(server.refused, 1, "B's save on the old game is refused");
+  assert.deepEqual(b.seen.info, { unsent: true });
+  assert.equal(resetNote(b.seen.info!), "This game was reset on another device. Changes made here since weren't saved.");
   assert.equal(us(server.live?.state), 0, "the new game is untouched");
   assert.equal(them(server.live?.state), 2 + extra);
   assert.equal(b.seen.resets, 1);
@@ -178,6 +187,7 @@ for (const extra of [0, 3]) {
   await b2.settle();
   assert.equal(b2.seen.resets, 1);
   assert.equal(us(server.live?.state), 0, "the offline +2 did not go in over the new game");
+  assert.equal(b2.seen.info?.unsent, true, "and the coach is told the changes made here weren't saved");
   assert.equal(us(b2.copy.state), 0);
   assert.equal(b2.storage.has(pendingKey(7)), false);
 }
@@ -248,6 +258,108 @@ for (const extra of [0, 3]) {
   assert.equal(a.seen.resets, 0);
   assert.equal(server.refused, 0);
   assert.equal(server.live?.run, "run3");
+}
+
+// ── A screen that hasn't started must not replace a game that has ──────────────────────────────────────
+const notStarted = startState({ players, settings, order: players.map((p) => p.id) });
+assert.equal(notStarted.phase, "pregame");
+
+// B's page was open before A pressed Start and hasn't looked since. Someone taps +1 on B's "Start game"
+// screen. Before: B's not-started game replaced A's live game on both screens. Now it is refused and B
+// takes A's game.
+{
+  fresh();
+  const a = device("d_aaaa");
+  const b = device("d_bbbb", new Map(), { state: null });
+  await a.tap(game, "started");
+  await a.tap(addPoints(game, "them", 4, 1000), "+4 them");
+  await b.tap(addPoints(notStarted, "us", 1, 500), "+1 us");
+  assert.equal(server.refused, 1);
+  assert.equal(server.live?.state.phase, "live");
+  assert.equal(them(server.live?.state), 4);
+  assert.equal(us(server.live?.state), 0, "A's game is untouched");
+  assert.deepEqual(b.seen.info, { unsent: true, started: true });
+  assert.equal(resetNote(b.seen.info!), "This game was already started on another device. Your change here wasn't saved.");
+  assert.equal(b.copy.state?.phase, "live", "B shows A's game at once");
+  assert.equal(them(b.copy.state), 4);
+  assert.equal(b.storage.has(pendingKey(7)), false);
+  // From here B follows and can score, as in any two-device game.
+  await b.tap(addPoints(b.copy.state!, "us", 2, 2000), "+2 us");
+  assert.equal(server.refused, 1);
+  assert.equal(us(server.live?.state), 2);
+  await a.engine.tick();
+  assert.equal(us(a.copy.state), 2);
+  assert.equal(a.seen.resets + a.seen.conflicts, 0);
+}
+
+// The same tap made with no connection, then a reload: after its first look the device would know the
+// game's version, so the server could no longer tell. The device drops the tap itself and takes the game.
+{
+  fresh();
+  const a = device("d_aaaa");
+  const b = device("d_bbbb");
+  server.down = true;
+  await b.tap(addPoints(notStarted, "us", 1, 500), "+1 us");
+  assert.equal(b.storage.get(pendingKey(7)), "1");
+  server.down = false;
+  await a.tap(game, "started");
+  const b2 = device("d_bbbb", b.storage, b.copy);
+  await b2.engine.tick();
+  await b2.settle();
+  assert.equal(server.live?.state.phase, "live");
+  assert.equal(us(server.live?.state), 0);
+  assert.equal(b2.seen.info?.started, true);
+  assert.equal(b2.copy.state?.phase, "live");
+  assert.equal(b2.storage.has(pendingKey(7)), false);
+}
+
+// Before anyone has started: two not-started screens may both change the game (a point logged early).
+{
+  fresh();
+  const a = device("d_aaaa");
+  const b = device("d_bbbb");
+  await a.tap(addPoints(notStarted, "us", 1, 100), "+1 us");
+  await b.tap(addPoints(notStarted, "them", 1, 200), "+1 them");
+  assert.equal(server.refused, 0);
+  assert.equal(b.seen.resets, 0);
+}
+
+// The first Start of an ordinary game, with nothing on the server: accepted.
+{
+  fresh();
+  const a = device("d_aaaa");
+  await a.engine.tick();
+  await a.tap(notStarted, "set up the game");
+  await a.tap(game, "started");
+  assert.equal(server.refused, 0);
+  assert.equal(server.live?.state.phase, "live");
+  assert.equal(a.seen.resets, 0);
+}
+
+// PR 128's case: a FINISHED game that exists only on a device (never sent, so no version and no run).
+// With nothing on the server it is accepted; with another device's started game there it is still not
+// refused by this rule (it isn't a not-started game), so PR 128's question decides.
+for (const serverHasOne of [false, true]) {
+  fresh();
+  const a = device("d_aaaa");
+  if (serverHasOne) await a.tap(game, "started");
+  const finished = { ...addPoints(game, "us", 20, 1000), phase: "final" as const };
+  const b = device("d_bbbb", new Map(), { state: finished });
+  await b.tap(finished, "kept this game");
+  assert.equal(server.refused, 0);
+  assert.equal(server.live?.state.phase, "final");
+  assert.equal(us(server.live?.state), 20);
+  assert.equal(b.seen.resets, 0);
+}
+
+// A device that followed the game and sends it back to before the start (the new-lineup offer) is let through.
+{
+  fresh();
+  const a = device("d_aaaa");
+  await a.tap(game, "started");
+  await a.tap(notStarted, "new lineup, back to before the start");
+  assert.equal(server.refused, 0);
+  assert.equal(server.live?.state.phase, "pregame");
 }
 
 console.log("follow-reset: ok");

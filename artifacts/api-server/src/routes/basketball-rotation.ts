@@ -1,5 +1,5 @@
 import { randomUUID } from "node:crypto";
-import { RUN_KEY, builtOnGoneGame, runOf, withoutRun } from "../lib/liveRun";
+import { RUN_KEY, builtOnGoneGame, notStartedOverStarted, runOf, withoutRun } from "../lib/liveRun";
 import { Router, type IRouter } from "express";
 import { and, asc, eq, isNull, sql } from "drizzle-orm";
 import { z } from "zod";
@@ -366,6 +366,8 @@ const GameStatsZ = z.object({
   log: z.array(LogEventZ).max(2000).optional(),
   /** Seconds since this was recorded (more than a moment when it's re-sent after a lost connection). */
   ageSec: z.number().min(0).max(60 * 24 * 60 * 60).optional(),
+  /** Which live game these totals were recorded in (lib/liveRun.ts). Absent: not known, taken as before. */
+  run: z.string().max(64).optional(),
 });
 
 function gameIdParam(raw: string | string[] | undefined): number | null {
@@ -389,6 +391,18 @@ router.put("/basketball-games/:gameId/stats", async (req, res): Promise<void> =>
     return;
   }
   const incoming = parsed.data;
+  // Playing time from a game that was reset since (a device that hadn't caught up): refused with its live
+  // save, so the season's minutes never hold the old game's, even for a moment.
+  if (incoming.run) {
+    const [liveRow] = await db
+      .select({ state: basketballLiveGamesTable.state })
+      .from(basketballLiveGamesTable)
+      .where(and(eq(basketballLiveGamesTable.gameId, gameId), eq(basketballLiveGamesTable.userId, userId)));
+    if (builtOnGoneGame({ exists: !!liveRow, stored: runOf(liveRow?.state), claimed: incoming.run })) {
+      res.status(409).json({ error: "This game was reset on another device.", reset: true });
+      return;
+    }
+  }
   const completed = game.status === "completed";
   // Whose players these are is read here, before any lock is taken: nothing inside the transaction
   // below may wait for a second connection from the pool (see lockTimeouts).
@@ -910,7 +924,11 @@ router.put("/basketball-games/:gameId/live", async (req, res): Promise<void> => 
       .where(and(eq(basketballLiveGamesTable.gameId, gameId), eq(basketballLiveGamesTable.userId, userId)))
       .for("update");
     // Built on a game that was reset since (and maybe started again): it must not go in over the new one.
-    if (builtOnGoneGame({ exists: !!row, stored: runOf(row?.state), claimed: claimedRun })) return null;
+    if (builtOnGoneGame({ exists: !!row, stored: runOf(row?.state), claimed: claimedRun })) return { refused: "reset" as const };
+    // A not-started game from a device that never saw this one must not replace it once it has started.
+    if (row && notStartedOverStarted({ baseVersion, claimed: claimedRun, incomingPhase: state.phase, storedPhase: (row.state as { phase?: unknown }).phase })) {
+      return { refused: "started" as const, live: presentLive(row) };
+    }
     const run = runOf(row?.state) ?? randomUUID();
     const replaced = row && baseVersion !== row.version ? presentLive(row) : null;
     const version = (row?.version ?? 0) + 1;
@@ -933,8 +951,9 @@ router.put("/basketball-games/:gameId/live", async (req, res): Promise<void> => 
       .returning();
     return { live: presentLive(saved), replaced };
   });
-  if (!result) {
-    res.status(409).json({ error: "This game was reset on another device.", reset: true });
+  if ("refused" in result) {
+    if (result.refused === "reset") res.status(409).json({ error: "This game was reset on another device.", reset: true });
+    else res.status(409).json({ error: "This game was already started on another device.", started: true, live: result.live });
     return;
   }
   res.json(result);
