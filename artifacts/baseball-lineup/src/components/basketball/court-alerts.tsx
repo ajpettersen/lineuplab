@@ -129,18 +129,31 @@ export function CourtAlerts({
   };
 
   const slot = place === "slot";
-  const btn = "inline-flex min-h-11 shrink-0 items-center justify-center whitespace-nowrap rounded-md px-2.5 text-sm font-bold";
+  // The whole message closes on a tap anywhere outside the strip (the tap still does what it was for: the page
+  // under it doesn't move when the message closes).
+  const stripEl = useRef<HTMLDivElement>(null);
+  useEffect(() => {
+    if (!more) return;
+    const close = (e: PointerEvent) => {
+      if (!(e.target instanceof Node) || !stripEl.current?.contains(e.target)) setMore(false);
+    };
+    document.addEventListener("pointerdown", close, true);
+    return () => document.removeEventListener("pointerdown", close, true);
+  }, [more]);
+  const btn = "inline-flex min-h-11 shrink-0 items-center justify-center whitespace-nowrap rounded-md px-2 text-sm font-bold min-[400px]:px-2.5";
   const front = shown ? `front:${shown.id}` : "";
   const strip = shown && tone && (
     <div
       data-testid="court-alert"
       data-alert={shown.id}
+      ref={stripEl}
       onPointerDownCapture={onPointerDownCapture}
       className={`pointer-events-auto relative min-w-0 flex-1 shadow-md ${tone.bar} ${pad ? "rounded-md" : ""}`}
     >
-      <div className={`flex items-center gap-1.5 px-2 ${pad ? "min-h-11" : "min-h-12"}`} style={slot ? { paddingLeft: "max(0.5rem, env(safe-area-inset-left))", paddingRight: "max(0.5rem, env(safe-area-inset-right))" } : undefined}>
+      {/* When the buttons don't leave the words room for two or three words, they go to a second line. */}
+      <div className={`flex flex-wrap items-center gap-1.5 px-2 py-0.5 ${pad ? "min-h-11" : "min-h-12"}`} style={slot ? { paddingLeft: "max(0.5rem, env(safe-area-inset-left))", paddingRight: "max(0.5rem, env(safe-area-inset-right))" } : undefined}>
         {/* Narrow: a few words; tap them for the whole message. Wide: the whole message, two lines at most. */}
-        <button type="button" aria-expanded={more} onClick={guarded(front, () => setMore((m) => !m))} className="flex min-h-11 min-w-0 flex-1 items-center gap-1 text-left text-sm font-bold leading-tight min-[700px]:hidden">
+        <button type="button" aria-expanded={more} onClick={guarded(front, () => setMore((m) => !m))} className="flex min-h-11 min-w-[7.5rem] flex-1 items-center gap-1 text-left text-sm font-bold leading-tight min-[700px]:hidden">
           <span className="truncate">{shown.short}</span>
           <ChevronDown className={`h-4 w-4 shrink-0 ${more ? "rotate-180" : ""}`} aria-hidden="true" />
         </button>
