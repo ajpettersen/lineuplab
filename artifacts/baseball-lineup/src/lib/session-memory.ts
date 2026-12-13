@@ -110,6 +110,8 @@ const TEAM_DATA_PREFIXES = [
   "fd-pitch-warn-v1:",
   "fd-time-warn-v1:",
   "lineuplab:basketball-live:",
+  "lineuplab:basketball-live-seen:",
+  "lineuplab:basketball-live-kept:",
   "lineuplab:bench-side:",
   "lineuplab:no-closing-suggestion:",
   "ll:conflict-history",

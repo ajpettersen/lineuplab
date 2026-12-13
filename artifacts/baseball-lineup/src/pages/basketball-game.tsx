@@ -1,4 +1,4 @@
-import { useMemo, useState } from "react";
+import { useEffect, useMemo, useRef, useState } from "react";
 import { createPortal } from "react-dom";
 import { Link, useRoute } from "wouter";
 import { useQuery, useQueryClient, useMutation } from "@tanstack/react-query";
@@ -39,8 +39,7 @@ import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/components/ui/tabs";
 import { EditGameDialog } from "@/components/edit-game-dialog";
 import { GameSheetPrint } from "@/components/basketball/game-sheet-print";
 import { shortNames } from "@/lib/short-names";
-import { FivesBoard } from "@/components/basketball/fives-board";
-import { QueueList } from "@/components/basketball/queue-list";
+import { LineupColumns, type BenchTile, type FloorTile } from "@/components/basketball/lineup-columns";
 import { useToast } from "@/hooks/use-toast";
 import { usePermission } from "@/hooks/use-permission";
 import { useTeamSettings } from "@/hooks/use-team-settings";
@@ -62,7 +61,7 @@ import { startedWithoutPlay } from "@/lib/basketball-live";
 import { BASKETBALL_SEASON_KEY } from "@/lib/basketball-season";
 import { ShareGameDialog } from "@/components/basketball/share-game-dialog";
 import { FixOrderForRules } from "@/components/basketball/fix-order-button";
-import { fivesFromOrder, fivesOrder, fivesToShifts, flipFives, homeSpots, moveToSpot, settleFives, type Fives } from "@/lib/basketball-fives";
+import { fivesFromOrder, fivesOrder, fivesToShifts, flipFives, homeSpots, moveToSpot, openSpot, settleFives, tradeFives, type Fives } from "@/lib/basketball-fives";
 import { effectiveStatus } from "@/lib/game-status";
 import {
   buildRotation,
@@ -175,7 +174,7 @@ function SetLineupDialog({
   open,
   onClose,
   setup,
-  initial,
+  initial: latest,
   onSave,
   saving,
   finished = false,
@@ -189,6 +188,10 @@ function SetLineupDialog({
   /** The game is over: nothing here is "before the game" any more. */
   finished?: boolean;
 }) {
+  // The lineup as it was when this window opened. Everything in the window is built from it, and the save says
+  // so (its stamp). The page may re-read the lineup while the window is open; that must not reach in here, or
+  // what the coach is looking at would be saved as if it had been made on the newer lineup.
+  const [initial] = useState(latest);
   const players = useMemo(() => rotationPlayers(setup), [setup]);
   const [askDropPlan, setAskDropPlan] = useState(false);
   const start: GameLineup = initial ?? { ...setup.gameDay, subSize: setup.defaultSubSize ?? 0 };
@@ -241,11 +244,13 @@ function SetLineupDialog({
         : null,
     [fives, validShift, players, prioritySettings, absentList, setup],
   );
-  const starterSpots = useMemo((): Record<string, CourtSpot> => {
-    if (keepPlan || byFives) return {};
+  // 1–4 at a time: the plan as it stands, to show who starts where and who comes in first.
+  const queuePlan = useMemo(() => {
+    if (keepPlan || byFives) return null;
     const result = buildRotation({ players, settings: { ...setup.settings, subSize: subSize || 2, flexShifts: 0, flexMinutes: null }, order, absentIds: absentList, starterSpots: spotsPicked });
-    return Object.fromEntries([...(shiftSpots(result, withLayoutRoles(players, setup.settings)).get(0) ?? [])].map(([spot, id]) => [id, spot]));
+    return shiftSpots(result, withLayoutRoles(players, setup.settings));
   }, [keepPlan, byFives, players, setup, subSize, order, absentList, spotsPicked]);
+  const starterSpots = useMemo((): Record<string, CourtSpot> => Object.fromEntries([...(queuePlan?.get(0) ?? [])].map(([spot, id]) => [id, spot])), [queuePlan]);
   const starterShifts = () => {
     const ids = Object.keys(starterSpots).sort((a, b) => starterSpots[a] - starterSpots[b]).map(Number);
     return spotsPicked && ids.length === 5 ? [ids] : null;
@@ -261,6 +266,66 @@ function SetLineupDialog({
     if (fives && n !== 5) setOrder([...fivesOrder(fives), ...order.filter((id) => !fivesOrder(fives).includes(id))]);
     if (fives && n !== 5) setSpotsPicked(null);
     setSubSize(n);
+  };
+
+  // The two columns: the five on the left in spot order, the bench on the right.
+  const SPOTS: CourtSpot[] = [1, 2, 3, 4, 5];
+  const nameOf = (id: string) => players.find((p) => p.id === id)?.name ?? id;
+  const roles = new Map(withLayoutRoles(players, setup.settings).map((p) => [p.id, p.role]));
+  const groupLabel = (id: string) => groupsFor(setup.settings).find((g) => g.key === roles.get(id))?.label ?? "";
+  const ownShifts = keepPlan ? (initial?.customShifts ?? []).map((shift) => shift.map(String)) : null;
+  const shifts: Map<number, Map<CourtSpot, string>> | null = ownShifts
+    ? new Map(ownShifts.map((shift, i) => [i, new Map(shift.slice(0, 5).map((id, k) => [(k + 1) as CourtSpot, id]))]))
+    : fives
+      ? preview && shiftSpots(preview, withLayoutRoles(players, setup.settings))
+      : queuePlan;
+  const floorIds: (string | null)[] = fives ? fives.first : SPOTS.map((spot) => shifts?.get(0)?.get(spot) ?? null);
+  const next = present.length > 5 ? shifts?.get(1) ?? null : null;
+  const nextIds = next ? [...next.values()] : [];
+  const starterTiles: (FloorTile | null)[] = floorIds.map((id) =>
+    id === null || !present.some((p) => p.id === id) ? null : { id, name: nameOf(id), note: fives && plannedMin.has(id) ? `Plays ${formatClock(plannedMin.get(id)!)}` : undefined, mark: next ? (!nextIds.includes(id) ? "out" : fives ? "stays" : undefined) : undefined },
+  );
+  const onFloor = new Set(starterTiles.map((t) => t?.id));
+  const firstShift = (id: string) => {
+    for (const [shift, spots] of shifts ?? []) if ([...spots.values()].includes(id)) return shift;
+    return Number.POSITIVE_INFINITY;
+  };
+  const benchIds = fives
+    ? fivesOrder(fives).filter((id) => !onFloor.has(id))
+    : [...queues.flatMap((q) => q.players.map((p) => p.id))].filter((id) => !onFloor.has(id)).map((id, i) => ({ id, i, at: firstShift(id) })).sort((a, b) => a.at - b.at || a.i - b.i).map((x) => x.id);
+  const benchTiles: BenchTile[] = benchIds.map((id) => {
+    const inSpot = next ? SPOTS.find((spot) => next.get(spot) === id) : undefined;
+    const k = fives ? fives.second.indexOf(id) : -1;
+    return {
+      id,
+      name: nameOf(id),
+      note: fives ? (plannedMin.has(id) ? `Plays ${formatClock(plannedMin.get(id)!)}` : k >= 0 ? undefined : "Waits a turn") : groupLabel(id),
+      inSpot,
+      spot: k >= 0 ? ((k + 1) as CourtSpot) : undefined,
+      onSpot: k >= 0 && fives ? (spot) => setFives(tradeFives(fives, id, fives.second[spot - 1] ?? openSpot(spot - 1))) : undefined,
+    };
+  });
+  // 1–4 at a time a player only comes in for someone in their own group, so a
+  // bench player trades with a starter or bench player of that group.
+  const canTrade = (a: string, b: string) => a !== b && (!!fives || (onFloor.has(a) && onFloor.has(b)) || roles.get(a) === roles.get(b));
+  const trade = (a: string, b: string) => {
+    if (!canTrade(a, b)) return;
+    if (fives) return setFives(tradeFives(fives, a, b));
+    if (onFloor.has(a) && onFloor.has(b)) return setSpotsPicked(moveToSpot(starterSpots, a, starterSpots[b]));
+    const g = queues.findIndex((q) => q.players.some((p) => p.id === a));
+    if (g < 0) return;
+    setOrder(reorderGroup(queues, g, queues[g].players.map((p) => (p.id === a ? b : p.id === b ? a : p.id)), order));
+    // Bench for starter: the new starter takes the spot that was tapped.
+    const [off, on] = onFloor.has(a) ? [a, b] : onFloor.has(b) ? [b, a] : [null, null];
+    if (off && on) setSpotsPicked(Object.fromEntries(Object.entries(starterSpots).map(([id, spot]) => [id === off ? on : id, spot])));
+  };
+  const tradeHint = (id: string) => {
+    if (fives) return "Tap any other player to trade places.";
+    const group = groupLabel(id).toLowerCase();
+    const name = nameOf(id);
+    // Why the other players dim: subs go by group at 1 to 4 at a time.
+    const why = `${name} subs with the ${group}, so the other group is dimmed. To move ${name} to another group, use Team → Bench Sheet.`;
+    return onFloor.has(id) ? `Tap another starter to trade spots, or a bench player to start them instead. ${why}` : `Tap a player to trade places. ${why}`;
   };
 
   return (
@@ -337,7 +402,7 @@ function SetLineupDialog({
             </div>
             <p className="mt-1.5 text-xs text-muted-foreground">
               {subSize === 5
-                ? "Five in, five out: you set the two fives below."
+                ? "Five in, five out: the bench five comes in together."
                 : subSize > 0
                   ? `Split evenly across ${groupsFor(setup.settings).map((g) => g.label.toLowerCase()).join(" / ")}; any extra rotates between groups. Players only swap within their group.`
                   : "Choose how many players change each sub."}
@@ -347,10 +412,10 @@ function SetLineupDialog({
 
           <div>
             <div className="mb-2 flex flex-wrap items-center gap-2">
-              <Label className="mr-auto">{byFives ? "Your two fives" : "Who starts"}</Label>
+              <Label className="mr-auto">Who starts</Label>
               {fives && fives.second.some((id) => id !== null) && (
                 <Button type="button" variant="outline" size="sm" className="gap-1" onClick={() => setFives(flipFives(fives))}>
-                  <ArrowLeftRight className="h-4 w-4" /> Second five starts
+                  <ArrowLeftRight className="h-4 w-4" /> Bench five starts
                 </Button>
               )}
               <Button
@@ -370,38 +435,35 @@ function SetLineupDialog({
                 />
               )}
             </div>
-            {fives ? (
-              <>
-                <FivesBoard
-                  fives={fives}
-                  onChange={setFives}
-                  nameOf={(id) => players.find((p) => p.id === id)?.name ?? id}
-                  detailOf={(id) => (plannedMin.has(id) ? `${formatClock(plannedMin.get(id)!)} planned` : undefined)}
-                />
-                {preview && preview.warnings.some((w) => w.startsWith("Pairing")) && (
-                  <ul className="mt-2 list-disc rounded-md border border-amber-300 bg-amber-50 py-2 pl-7 pr-3 text-sm text-amber-900">
-                    {preview.warnings.filter((w) => w.startsWith("Pairing")).map((w) => <li key={w}>{w}</li>)}
-                  </ul>
-                )}
-                {present.length < 10 && (
-                  <p className="mt-2 text-xs text-muted-foreground">
-                    {present.length === 5 ? "Only 5 here, so nobody subs." : `Only ${present.length} here, so ${present.length - 5} go in at a time and the rest stay on. Who stays changes each sub, so everyone plays about the same.`}
-                  </p>
-                )}
-              </>
-            ) : (
-              <>
-                <div className={`grid grid-cols-[minmax(0,1fr)] gap-4 ${queues.length >= 3 ? "md:grid-cols-3" : queues.length === 2 ? "md:grid-cols-2" : ""}`}>
-                  {queues.map((q, i) => (
-                    <QueueList key={q.group.key} title={q.group.label} players={q.players} spots={starterSpots} onSpot={(pid, spot) => setSpotsPicked(moveToSpot(starterSpots, pid, spot))} onReorder={(ids) => setOrder(reorderGroup(queues, i, ids.map(String), order))} />
-                  ))}
-                </div>
-                <p className="mt-2 text-xs text-muted-foreground">
-                  The starters show where they play. Pick another spot and whoever has it trades with them. To change who starts, tap two players in the same column and they trade places, hold and drag one, or use the arrows. Everyone below the starters comes in, in this order, for a player in the same group.
-                </p>
-                {!keepPlan && <SeasonPriorityNotes notes={priority.notes} />}
-              </>
+            <LineupColumns
+              // A new number of subs at a time is a new question: a player picked before it is forgotten.
+              key={subSize}
+              starters={starterTiles}
+              bench={benchTiles}
+              canTrade={canTrade}
+              onTrade={trade}
+              tradeHint={tradeHint}
+              locked={keepPlan}
+              benchNote={fives ? "Pick where each comes in" : "In the order they come in"}
+            />
+            <p className="mt-2 text-xs text-muted-foreground">
+              {keepPlan
+                ? "This is the first shift of your own plan. Turn off Follow my own plan above to move players here."
+                : fives
+                  ? "Tap a player, then another, and they trade places. Or hold and drag one onto the other. The menu on a bench player is the spot they come in at."
+                  : "Tap a player, then another, and they trade places. Or hold and drag one onto the other. A bench player comes in for someone in the same group."}
+            </p>
+            {fives && preview && preview.warnings.some((w) => w.startsWith("Pairing")) && (
+              <ul className="mt-2 list-disc rounded-md border border-amber-300 bg-amber-50 py-2 pl-7 pr-3 text-sm text-amber-900">
+                {preview.warnings.filter((w) => w.startsWith("Pairing")).map((w) => <li key={w}>{w}</li>)}
+              </ul>
             )}
+            {fives && present.length < 10 && (
+              <p className="mt-2 text-xs text-muted-foreground">
+                {present.length === 5 ? "Only 5 here, so nobody subs." : `Only ${present.length} here, so ${present.length - 5} go in at a time and the rest stay on. Who stays changes each sub, so everyone plays about the same.`}
+              </p>
+            )}
+            {!fives && !keepPlan && <SeasonPriorityNotes notes={priority.notes} />}
           </div>
 
           <div className="grid gap-4 sm:grid-cols-2">
@@ -448,6 +510,8 @@ function SetLineupDialog({
                 flexShifts: flexSettings(flex, setup).flexShifts,
                 flex: { minutes: flexSettings(flex, setup).flexMinutes, ids: (initial?.flex?.ids ?? []).filter((id) => !absent.has(String(id))) },
                 customShifts: keepPlan ? initial?.customShifts ?? null : fives ? withFives(fives).customShifts : starterShifts(),
+                // Made on the lineup this window opened with (null: there was none yet).
+                updatedAt: initial ? initial.updatedAt : null,
               })
             }
             className="gap-2"
@@ -497,7 +561,22 @@ export default function BasketballGame() {
   const { can } = usePermission();
   const canEdit = can("partial");
   const { teamName } = useTeamSettings();
-  const { data: game, isLoading } = useGetGame(id, { query: { enabled: !!id, queryKey: getGetGameQueryKey(id) } });
+  // The game is read from the server every time this page opens and whenever the coach comes back to it, not
+  // only when the copy kept on the device is older than the app's 30 seconds. That copy survives a reload, so a
+  // game finished on another device moments ago still showed here as not played, with the plan open to changes.
+  // With no connection the request waits and the kept copy is shown, as before.
+  const { data: game, isLoading } = useGetGame(id, {
+    query: { enabled: !!id, queryKey: getGetGameQueryKey(id), staleTime: 0, refetchOnMount: "always", refetchOnWindowFocus: "always", refetchOnReconnect: "always" },
+  });
+  // The app only notices the tab being shown again; a window that was merely behind another one says "focus".
+  useEffect(() => {
+    if (!id) return;
+    const reread = () => {
+      if (navigator.onLine) void qc.invalidateQueries({ queryKey: getGetGameQueryKey(id) });
+    };
+    window.addEventListener("focus", reread);
+    return () => window.removeEventListener("focus", reread);
+  }, [id, qc]);
   const { data: setup } = useQuery({ queryKey: BASKETBALL_SETUP_KEY, queryFn: fetchBasketballSetup, select: normalizeSetup });
   const { data: lineup, isLoading: lineupLoading } = useQuery({
     queryKey: gameLineupKey(id),
@@ -570,6 +649,8 @@ export default function BasketballGame() {
   const [scoreOpen, setScoreOpen] = useState(() => typeof window !== "undefined" && new URLSearchParams(window.location.search).get("complete") === "1");
   const [lineupOpen, setLineupOpen] = useState(false);
   const [flexOpen, setFlexOpen] = useState(false);
+  // The closing five is picked in a window, from what the page showed when it opened: its save says so.
+  const flexBuiltOn = useRef<string | null | undefined>(undefined);
 
   const rotation = useMemo(
     () => (setup && lineup ? buildRotation(gameRotationInput(setup, lineup)) : null),
@@ -702,7 +783,7 @@ export default function BasketballGame() {
                 <span className="font-semibold text-muted-foreground">Coach's pick</span>
               )}
               {canEdit && !started && row.pick !== undefined && rotation && row.shift === rotation.halves.flatMap((h) => h.rows).find((r) => r.flex)?.shift && (
-                <Button size="sm" variant="outline" className="h-8" onClick={() => setFlexOpen(true)}>{row.pick ? "Change" : "Pick closing five"}</Button>
+                <Button size="sm" variant="outline" className="h-8" onClick={() => { flexBuiltOn.current = lineup?.updatedAt; setFlexOpen(true); }}>{row.pick ? "Change" : "Pick closing five"}</Button>
               )}
             </div>
           </td>
@@ -1164,7 +1245,10 @@ export default function BasketballGame() {
           saving={quickSave.isPending}
           onClose={() => setFlexOpen(false)}
           onSave={(ids) => {
-            quickSave.mutate({ flex: { minutes: lineup.flex?.minutes ?? null, ids: ids.map(Number) } });
+            quickSave.mutate({
+              flex: { minutes: lineup.flex?.minutes ?? null, ids: ids.map(Number) },
+              ...(flexBuiltOn.current === undefined ? {} : { updatedAt: flexBuiltOn.current }),
+            });
             setFlexOpen(false);
           }}
         />
