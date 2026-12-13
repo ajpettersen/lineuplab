@@ -43,6 +43,16 @@ export function cantSaveHere(f: CantSaveFacts): boolean {
 }
 
 /**
+ * The server refused a save from the court display (lib/live-sync-engine.ts): what the coach is told. It is
+ * not "offline", and it must not promise the change will sync.
+ */
+export function refusedNote(r: { why: "no-access" | "signed-out"; change: string }): string {
+  return r.why === "signed-out"
+    ? "Your sign-in has ended, so this game isn't being saved. It is kept on this device: sign in again here to save it."
+    : `Not saved: ${r.change}. You no longer have edit access.`;
+}
+
+/**
  * The app doesn't know yet whether this coach can save: Start stays off (pressing it as a coach who turns out
  * to be read-only would run a game that is never saved). The team request gives up after a few tries, so the
  * page keeps asking for as long as this lasts, and says so; otherwise a head coach on a new device with a bad
