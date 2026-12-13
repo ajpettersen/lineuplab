@@ -24,6 +24,7 @@ import { minuteTargets, paceOf, seasonBeforeGame } from "@/lib/basketball-target
 import { useLiveSync } from "@/lib/use-live-sync";
 import { gameLabel, takenOverNote } from "@/lib/basketball-unsent";
 import { clearPendingStats, gameStatsPayload, hasPendingStats, holdStats, queueStats, sendPendingStats } from "@/lib/basketball-stats-outbox";
+import { periodEndStep } from "@/lib/period-end";
 import { describeChange } from "@/lib/basketball-live-sync";
 import { putBackReplaced } from "@/lib/basketball-live-edit";
 import { teamContextQueryKey, useTeamContext } from "@/hooks/use-team-context";
@@ -818,21 +819,25 @@ export default function BasketballCourtDisplay({ framed = false }: { /** Already
   // When the clock hits zero (halftime / final), store the settled state.
   const endSavedFor = useRef<LiveState | null>(null);
   useEffect(() => {
-    if (!state || !view || view.phase === state.phase) return;
-    // "Which game?" is open: the end of the half belongs to whichever game the coach keeps. Recording it would
-    // be a change made without anyone touching anything (and, before, counted as keeping this device's game).
-    // It is recorded once the coach answers (this runs again then).
-    if (sync.choice) return;
-    // Only the clock device records the end of a period (the other follows it).
-    // (A coach who can't save has nothing to record: not a tap, so it mustn't bring up "Not changed".)
-    if (cantSave) return;
-    if (sync.clockOwner) return setState(view);
+    if (!state || !view) return;
+    // Waits for the first read of the server, an open "which game?", and a coach who can save (lib/period-end).
+    const step = periodEndStep({
+      ready: sync.ready,
+      asked: !!sync.choice,
+      cantSave,
+      clockOwner: sync.clockOwner,
+      maySaveStats: canWrite || hasPendingStats(gameId),
+      statePhase: state.phase,
+      viewPhase: view.phase,
+      finalStatsSaved: endSavedFor.current === state,
+    });
+    if (step === "record") return setState(view);
     // Another display: at the final, save the minutes now (once), not at the next 30-second save, or never if the clock device has gone.
-    if (view.phase === "final" && endSavedFor.current !== state && (canWrite || hasPendingStats(gameId))) {
+    if (step === "save-final-stats") {
       endSavedFor.current = state;
       syncGameStats(gameId, view);
     }
-  }, [state, view, setState, sync.clockOwner, sync.choice, canWrite, gameId, cantSave]);
+  }, [state, view, setState, sync.ready, sync.clockOwner, sync.choice, canWrite, gameId, cantSave]);
 
   // The five at their spots: what the game says right now, every time the page draws (lib/basketball-court-drawing).
   // It must not wait for "who's on court" or "the coach moved someone" to change: a device opening late draws the
