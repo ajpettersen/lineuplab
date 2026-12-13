@@ -1,3 +1,5 @@
+import { randomUUID } from "node:crypto";
+import { RUN_KEY, builtOnGoneGame, runOf, withoutRun } from "../lib/liveRun";
 import { Router, type IRouter } from "express";
 import { and, asc, eq, isNull, sql } from "drizzle-orm";
 import { z } from "zod";
@@ -843,12 +845,15 @@ const LiveSaveZ = z.object({
   name: z.string().trim().max(60).nullable().optional(),
   /** Claim the clock for this device (start/stop, timeouts). */
   takeClock: z.boolean().optional(),
+  /** Which game this device's copy follows (lib/liveRun.ts). Absent: it never saw the server's game. */
+  run: z.string().max(64).nullable().optional(),
 });
 
 function presentLive(row: typeof basketballLiveGamesTable.$inferSelect) {
   return {
     version: row.version,
-    state: row.state,
+    run: runOf(row.state),
+    state: withoutRun(row.state),
     clockDevice: row.clockDevice,
     updatedBy: row.updatedBy,
     updatedByName: row.updatedByName,
@@ -869,7 +874,10 @@ router.get("/basketball-games/:gameId/live", async (req, res): Promise<void> => 
     .from(basketballLiveGamesTable)
     .where(and(eq(basketballLiveGamesTable.gameId, gameId), eq(basketballLiveGamesTable.userId, userId)));
   const since = Number(req.query.since);
-  if (row && Number.isInteger(since) && since === row.version) {
+  // Same version number is only "nothing new" for the same game: after a Reset the numbers start again.
+  const askedRun = typeof req.query.run === "string" ? req.query.run : null;
+  const sameRun = !askedRun || !runOf(row?.state) || askedRun === runOf(row?.state);
+  if (row && Number.isInteger(since) && since === row.version && sameRun) {
     res.status(204).send();
     return;
   }
@@ -888,7 +896,9 @@ router.put("/basketball-games/:gameId/live", async (req, res): Promise<void> => 
     res.status(400).json({ error: parsed.error.issues[0]?.message ?? "Invalid live game" });
     return;
   }
-  const { baseVersion, state, deviceId, change, name, takeClock } = parsed.data;
+  const { baseVersion, deviceId, change, name, takeClock, run: claimedRun } = parsed.data;
+  // The run id is the server's: never taken from a device.
+  const state = withoutRun(parsed.data.state);
   if (JSON.stringify(state).length > 400_000) {
     res.status(413).json({ error: "Live game state is too large" });
     return;
@@ -899,6 +909,9 @@ router.put("/basketball-games/:gameId/live", async (req, res): Promise<void> => 
       .from(basketballLiveGamesTable)
       .where(and(eq(basketballLiveGamesTable.gameId, gameId), eq(basketballLiveGamesTable.userId, userId)))
       .for("update");
+    // Built on a game that was reset since (and maybe started again): it must not go in over the new one.
+    if (builtOnGoneGame({ exists: !!row, stored: runOf(row?.state), claimed: claimedRun })) return null;
+    const run = runOf(row?.state) ?? randomUUID();
     const replaced = row && baseVersion !== row.version ? presentLive(row) : null;
     const version = (row?.version ?? 0) + 1;
     const clockDevice = takeClock || !row?.clockDevice ? deviceId : row.clockDevice;
@@ -906,7 +919,7 @@ router.put("/basketball-games/:gameId/live", async (req, res): Promise<void> => 
       gameId,
       userId,
       version,
-      state,
+      state: { ...state, [RUN_KEY]: run },
       clockDevice,
       updatedBy: deviceId,
       updatedByName: name ?? null,
@@ -920,6 +933,10 @@ router.put("/basketball-games/:gameId/live", async (req, res): Promise<void> => 
       .returning();
     return { live: presentLive(saved), replaced };
   });
+  if (!result) {
+    res.status(409).json({ error: "This game was reset on another device.", reset: true });
+    return;
+  }
   res.json(result);
 });
 

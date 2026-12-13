@@ -9,6 +9,8 @@ export const GONE_RETRY_MS = 30_000;
 
 export interface RemoteLive {
   version: number;
+  /** Which game this is: made by the server at the first save, new after a Reset. */
+  run?: string | null;
   state: LiveState;
   clockDevice: string | null;
   updatedBy: string | null;
@@ -35,6 +37,9 @@ export const pendingKey = (gameId: number) => `lineuplab:basketball-live-pending
 
 type Store = Pick<Storage, "getItem" | "setItem" | "removeItem">;
 
+/** Which of the server's games the copy on this device follows (kept across reloads). */
+export const runKey = (gameId: number) => `lineuplab:basketball-live-run:${gameId}`;
+
 export interface LiveSyncOptions {
   gameId: number;
   me: string;
@@ -44,6 +49,11 @@ export interface LiveSyncOptions {
   applyRemote: (state: LiveState) => void;
   /** The game as kept on this device: sent after a reload if a change here never reached the server. */
   localState?: () => LiveState | null;
+  /**
+   * The game was reset on another device (and maybe started again): the copy here is of a game that no longer
+   * exists. Put the page back to before the start; if there is a new game it is applied right after.
+   */
+  reset?: () => void;
   on: {
     clockDevice: (id: string | null) => void;
     clockName: (name: string | null) => void;
@@ -83,6 +93,27 @@ export function createLiveSync(o: LiveSyncOptions) {
     try { store()?.removeItem(pendingKey(o.gameId)); } catch { /* storage unavailable */ }
   };
 
+  // Which of the server's games this device follows. Version numbers start again after a Reset, so they
+  // can't tell an old game from a new one; this can.
+  let run: string | null = null;
+  try { run = store()?.getItem(runKey(o.gameId)) || null; } catch { /* storage unavailable */ }
+  const setRun = (next: string | null) => {
+    if (next === run) return;
+    run = next;
+    try {
+      if (next) store()?.setItem(runKey(o.gameId), next);
+      else store()?.removeItem(runKey(o.gameId));
+    } catch { /* storage unavailable */ }
+  };
+  /** The game this device held was reset elsewhere: drop it (and anything waiting to be sent for it). */
+  const wasReset = () => {
+    pending = null;
+    version = null;
+    setRun(null);
+    try { store()?.removeItem(pendingKey(o.gameId)); } catch { /* storage unavailable */ }
+    o.reset?.();
+  };
+
   async function flush(): Promise<void> {
     if (!o.canWrite() || sending || !pending) return;
     sending = true;
@@ -92,8 +123,14 @@ export function createLiveSync(o: LiveSyncOptions) {
       const r = await doFetch(url, {
         method: "PUT",
         headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ baseVersion: version, state: item.state, deviceId: o.me, change: item.change, name: o.name(), takeClock: item.takeClock }),
+        body: JSON.stringify({ baseVersion: version, state: item.state, deviceId: o.me, change: item.change, name: o.name(), takeClock: item.takeClock, run: run ?? undefined }),
       });
+      if (r.status === 409 && ((await r.json().catch(() => null)) as { reset?: boolean } | null)?.reset) {
+        // Refused: this change was made on a game that was reset since. The next look takes the new one.
+        o.on.online(true);
+        wasReset();
+        return;
+      }
       if (r.status === 404) {
         // Deleted: keep the change here and try now and then (and as soon as a look finds it back).
         setGone(true);
@@ -104,6 +141,7 @@ export function createLiveSync(o: LiveSyncOptions) {
       if (!r.ok) throw new Error(String(r.status));
       if (gone) setGone(false);
       const body = (await r.json()) as { live: RemoteLive; replaced: RemoteLive | null };
+      setRun(body.live.run ?? null);
       version = body.live.version;
       o.on.clockDevice(body.live.clockDevice);
       if (body.live.clockDevice === o.me) o.on.clockName(o.name());
@@ -152,7 +190,7 @@ export function createLiveSync(o: LiveSyncOptions) {
     if (!visible || (pending && !gone)) return;
     try {
       const since = version;
-      const r = await doFetch(`${url}${since !== null ? `?since=${since}` : ""}`);
+      const r = await doFetch(`${url}${since !== null ? `?since=${since}${run ? `&run=${encodeURIComponent(run)}` : ""}` : ""}`);
       if (r.status === 404) {
         o.on.online(true);
         if (!gone) setGone(true);
@@ -166,6 +204,11 @@ export function createLiveSync(o: LiveSyncOptions) {
         o.on.online(true);
         if (gone) setGone(false);
         const { live } = (await r.json()) as { live: RemoteLive | null };
+        // Reset on another device: the game this device follows is gone (nothing there now, a different
+        // game, or version numbers that went backwards). Drop the copy here; a new game is taken just below.
+        const followed = run !== null || version !== null;
+        if (followed && (!live || (run !== null && !!live.run && live.run !== run) || (version !== null && live.version < version))) wasReset();
+        if (live && (version === null || live.version > version)) setRun(live.run ?? null);
         const first = !ready;
         if (live && (version === null || live.version > version)) {
           version = live.version;
@@ -200,6 +243,8 @@ export function createLiveSync(o: LiveSyncOptions) {
   }
 
   return {
+    /** Before this device's own Reset: it stops following the game, so its own delete isn't news to it. */
+    forgetRun: () => setRun(null),
     flush,
     push,
     tick,

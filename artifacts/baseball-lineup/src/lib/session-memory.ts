@@ -111,6 +111,7 @@ const TEAM_DATA_PREFIXES = [
   "fd-time-warn-v1:",
   "lineuplab:basketball-live:",
   "lineuplab:bench-side:",
+  "lineuplab:basketball-live-run:",
   "lineuplab:no-closing-suggestion:",
   "ll:conflict-history",
   // Which team the waiting saves were made on (lib/queue-team.ts).

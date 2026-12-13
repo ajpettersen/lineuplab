@@ -1,0 +1,37 @@
+/**
+ * Which game a shared live game IS (court display, second-coach mode).
+ *
+ * Reset on the court display deletes the live game, and the next Start makes a new one whose version numbers
+ * begin again at 1. A device still holding the old game could not tell the two apart: it never took the new
+ * game (its own version number was higher or equal), and its next save went in over it.
+ *
+ * So every live game carries a run id, made by the server when the game is first saved and kept until it is
+ * deleted. It lives inside the stored state under RUN_KEY (no new column), is never taken from a device, and
+ * is handed out beside the state, not in it. A device says which run its copy follows; a save that follows a
+ * run that is gone or replaced is refused.
+ */
+export const RUN_KEY = "_run";
+
+export function runOf(state: unknown): string | null {
+  const run = (state as Record<string, unknown> | null | undefined)?.[RUN_KEY];
+  return typeof run === "string" && run ? run : null;
+}
+
+/** The state as devices see it: without the run id. */
+export function withoutRun<T extends Record<string, unknown>>(state: T): T {
+  if (!(RUN_KEY in state)) return state;
+  const { [RUN_KEY]: _run, ...rest } = state;
+  return rest as T;
+}
+
+/**
+ * Is this save built on a game that no longer exists? `claimed` is the run the device says its copy follows
+ * (absent from a device that never saw the server's game, or runs an older copy of the app: those are let
+ * through, as before). `stored` is the run of the game the server has now (null: none, or one from before
+ * run ids).
+ */
+export function builtOnGoneGame(o: { exists: boolean; stored: string | null; claimed: string | null | undefined }): boolean {
+  if (!o.claimed) return false;
+  if (!o.exists) return true;
+  return o.stored !== null && o.stored !== o.claimed;
+}
