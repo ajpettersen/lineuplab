@@ -19,6 +19,7 @@ import {
 import { underFinger } from "@/components/basketball/drag-copy";
 import { DRAG_COPY_BOX } from "@/lib/drag-under-finger";
 import { Link, useLocation, useRoute } from "wouter";
+import { rememberReturnUrl } from "@/lib/return-url";
 import { BASKETBALL_SEASON_KEY, fetchBasketballSeason, normalizeSeason } from "@/lib/basketball-season";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { minuteTargets, paceOf, seasonBeforeGame } from "@/lib/basketball-targets";
@@ -591,7 +592,6 @@ export default function BasketballCourtDisplay({ framed = false }: { /** Already
     if (!pad && document.activeElement === document.body) scrollBox?.focus({ preventScroll: true });
   });
   const landscape = useMedia("(orientation: landscape)");
-  const [, navigate] = useLocation();
   // An iPad showing the phone layout: Safari zoomed in, or sharing the screen.
   const [tooSmallHidden, setTooSmallHidden] = useState(false);
   const squeezedPad = !pad && !tooSmallHidden && navigator.maxTouchPoints > 1 && Math.min(screen.width, screen.height) >= 700;
@@ -721,6 +721,15 @@ export default function BasketballCourtDisplay({ framed = false }: { /** Already
   // The sign-in ended before the role was known: stop asking, and have the app look at the sign-in once. When the
   // server says nobody is signed in, the app's own sign-in page opens and brings the coach back here after.
   const signedOut = signedOutHere(saveFacts);
+  // "Sign in" does what the app's own signed-out redirect does: save this court display to come back to, look at
+  // the sign-in again, then open the sign-in page. Before, it was a plain link: the app still thought the coach
+  // was signed in, so the sign-in page sent them on to "/", with no way back.
+  const [here, goTo] = useLocation();
+  const goSignIn = useCallback(async () => {
+    rememberReturnUrl(here);
+    await refreshSignIn().catch(() => undefined);
+    goTo("/sign-in");
+  }, [here, goTo, refreshSignIn]);
   const lookedAtSignIn = useRef(false);
   useEffect(() => {
     if (!signedOut || lookedAtSignIn.current) return;
@@ -1694,12 +1703,12 @@ export default function BasketballCourtDisplay({ framed = false }: { /** Already
       : []),
     // The sign-in ended before the role was known: Start stays off, and this says what to do.
     ...(signedOut
-      ? [{ id: "signed-out", tone: "amber" as const, testId: "court-signed-out", short: "Signed out", pill: "Signed out", full: SIGNED_OUT_NOTE, actions: [{ label: "Sign in", primary: true, onClick: () => navigate("/sign-in") }] }]
+      ? [{ id: "signed-out", tone: "amber" as const, testId: "court-signed-out", short: "Signed out", pill: "Signed out", full: SIGNED_OUT_NOTE, actions: [{ label: "Sign in", primary: true, onClick: () => void goSignIn() }] }]
       : []),
     // The game was deleted (on the game page or the schedule, maybe on another device). Nothing here is saved, so it
     // can't be hidden.
     ...(sync.gone
-      ? [{ id: "deleted", tone: "red" as const, noHide: true, short: "This game was deleted", pill: "Deleted", full: "This game was deleted, so nothing here is saved.", actions: [{ label: "Back to the schedule", primary: true, onClick: () => navigate("/games") }] }]
+      ? [{ id: "deleted", tone: "red" as const, noHide: true, short: "This game was deleted", pill: "Deleted", full: "This game was deleted, so nothing here is saved.", actions: [{ label: "Back to the schedule", primary: true, onClick: () => goTo("/games") }] }]
       : []),
     // Another coach chose their device's game over the one this screen was showing.
     ...(sync.takenOver

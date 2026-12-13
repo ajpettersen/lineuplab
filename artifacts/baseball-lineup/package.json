@@ -10,6 +10,7 @@
     "typecheck": "tsc -p tsconfig.json --noEmit",
     "test:basketball-rotation": "node ./test/basketball-rotation.test.ts",
     "test:basketball-live": "node ./test/basketball-live.test.ts",
+    "test:return-url": "node ./test/return-url.test.ts",
     "test:period-end": "node ./test/period-end.test.ts",
     "test:late-question-halftime": "node ./test/late-question-halftime.test.ts",
     "test:basketball-early-sub": "node ./test/basketball-early-sub.test.ts",
