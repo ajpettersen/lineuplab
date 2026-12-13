@@ -21,6 +21,7 @@
     "test:live-run": "node ./test/run-test.mjs live-run.test.ts",
     "test:invite-landing": "node ./test/run-test.mjs invite-landing.test.ts",
     "test:invite-preview": "node ./test/run-test.mjs invite-preview.test.ts",
+    "test:sign-in-team": "node ./test/run-test.mjs sign-in-team.test.ts",
     "auth": "node ./scripts/run-auth-cli.mjs"
   },
   "dependencies": {

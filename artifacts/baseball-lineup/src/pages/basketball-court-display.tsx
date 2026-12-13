@@ -1,5 +1,6 @@
 import { AddPlayerDialog, OvertimeDialog } from "@/components/basketball/overtime-dialogs";
 import { SpotSelect } from "@/components/basketball/spot-select";
+import { CourtAlerts, useSteadyScroll, type CourtAlert } from "@/components/basketball/court-alerts";
 import { useCallback, useContext, useEffect, useMemo, useRef, useState } from "react";
 import { TileTaps, useTileTap } from "@/components/basketball/use-tile-tap";
 import {
@@ -17,7 +18,8 @@ import {
 } from "@dnd-kit/core";
 import { underFinger } from "@/components/basketball/drag-copy";
 import { DRAG_COPY_BOX } from "@/lib/drag-under-finger";
-import { Link, useRoute } from "wouter";
+import { Link, useLocation, useRoute } from "wouter";
+import { rememberReturnUrl } from "@/lib/return-url";
 import { BASKETBALL_SEASON_KEY, fetchBasketballSeason, normalizeSeason } from "@/lib/basketball-season";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { minuteTargets, paceOf, seasonBeforeGame } from "@/lib/basketball-targets";
@@ -28,13 +30,15 @@ import { resetNote } from "@/lib/live-reset-note";
 import { periodEndStep } from "@/lib/period-end";
 import { describeChange } from "@/lib/basketball-live-sync";
 import { putBackReplaced } from "@/lib/basketball-live-edit";
-import { teamContextQueryKey, useTeamContext } from "@/hooks/use-team-context";
+import { teamContextQueryKey, useSwitchTeam, useTeamContext, type TeamContext } from "@/hooks/use-team-context";
+import { gameTeamKey, useGameTeam } from "@/hooks/use-game-team";
+import { headerNames, teamStanding, type GameTeam, type TeamStanding } from "@/lib/game-team";
 import { usePermission } from "@/hooks/use-permission";
 import { useAuth } from "@/lib/auth";
 import { refusedNote } from "@/lib/court-cant-save";
 import { SAVE_REFUSED_EVENT } from "@/lib/save-refused";
 import { teamContextQueryKey as TEAM_KEY } from "@/hooks/use-team-context";
-import { CANT_SAVE_NOTE, CANT_SAVE_RECHECK_MS, CHECKING_NOTE, CHECKING_NOTE_AFTER_MS, ROLE_ASK_MS, ROLE_ASK_STUCK_MS, accessUnknown, cantSaveHere, shouldAskAgain } from "@/lib/court-cant-save";
+import { CANT_SAVE_NOTE, CANT_SAVE_RECHECK_MS, CHECKING_NOTE, CHECKING_NOTE_AFTER_MS, ROLE_ASK_MS, ROLE_ASK_STUCK_MS, SIGNED_OUT_NOTE, accessUnknown, signedOutHere, statusOf, cantSaveHere, shouldAskAgain } from "@/lib/court-cant-save";
 import { getGetGameQueryKey, useGetGame } from "@workspace/api-client-react";
 import {
   ArrowLeft,
@@ -497,19 +501,36 @@ export default function BasketballCourtDisplay({ framed = false }: { /** Already
   const gameId = parseInt(params?.id ?? "0");
   useHeartbeat();
   const confirm = useConfirm();
-  const { teamShortName, teamName } = useTeamSettings();
-  const { data: game } = useGetGame(gameId, { query: { enabled: !!gameId, queryKey: getGetGameQueryKey(gameId) } });
-  const { data: setup, isLoading: setupLoading } = useQuery({ queryKey: BASKETBALL_SETUP_KEY, queryFn: fetchBasketballSetup, select: normalizeSetup });
+  // The game's own team, and whether it's the one active on this coach's account (lib/game-team). The active
+  // team is one setting for every device: switched on a phone, it changes under this page. Off the game's team,
+  // the team's data isn't read again (it would be the other team's: its roster, its name), saves are refused
+  // here and kept on the device, and the bar says why.
+  const { data: gameTeam } = useGameTeam(gameId);
+  const { data: activeNow } = useTeamContext();
+  const standing: TeamStanding = teamStanding(gameTeam, activeNow?.activeOwnerUserId);
+  const offTeam = standing === "other-team" || standing === "left-team";
+  const settingsNow = useTeamSettings();
+  // Off the game's team, the active team's settings are another team's: the header uses the game's team's names.
+  const { teamShortName, teamName } = headerNames({
+    gameId,
+    gameTeam,
+    offTeam,
+    settings: { teamShortName: settingsNow.teamShortName ?? "", teamName: settingsNow.teamName ?? "" },
+    store: typeof localStorage === "undefined" ? null : localStorage,
+  });
+  const { data: game } = useGetGame(gameId, { query: { enabled: !!gameId && !offTeam, queryKey: getGetGameQueryKey(gameId) } });
+  const { data: setup, isLoading: setupLoading } = useQuery({ queryKey: BASKETBALL_SETUP_KEY, queryFn: fetchBasketballSetup, select: normalizeSetup, enabled: !offTeam });
   // Season minutes (before this game) nudge each player's target for today.
   const { data: season } = useQuery({
     queryKey: BASKETBALL_SEASON_KEY,
     queryFn: fetchBasketballSeason,
     select: normalizeSeason,
     staleTime: 5 * 60_000,
+    enabled: !offTeam,
   });
   const { data: savedStats } = useQuery({
     queryKey: ["basketball-game-stats", gameId],
-    enabled: !!gameId,
+    enabled: !!gameId && !offTeam,
     queryFn: async (): Promise<{ players: { playerId: number; seconds: number }[] }> => {
       const r = await fetch(`${BASE}/api/basketball-games/${gameId}/stats`);
       if (!r.ok) throw new Error(`GET /api/basketball-games/${gameId}/stats failed (${r.status})`);
@@ -520,7 +541,7 @@ export default function BasketballCourtDisplay({ framed = false }: { /** Already
   const [saved, setStateRaw] = useState<LiveState | null>(() => (gameId ? loadState(gameId) : null));
   const { data: gameLineup, isLoading: lineupLoading } = useQuery({
     queryKey: gameLineupKey(gameId),
-    enabled: !!gameId,
+    enabled: !!gameId && !offTeam,
     queryFn: () => fetchGameLineup(gameId),
     select: normalizeLineup,
     staleTime: 0, // it may have just been changed on another device
@@ -576,9 +597,21 @@ export default function BasketballCourtDisplay({ framed = false }: { /** Already
     setPageRaw(next);
     setSelected(null);
     setFoulNote(null);
-    window.scrollTo(0, 0);
+    if (!toTop()) window.scrollTo(0, 0);
   };
   const pad = useMedia(PAD);
+  // Phones: the page scrolls in its own box under the alerts slot (components/basketball/court-alerts.tsx), so a
+  // message is never over anything at any scroll position.
+  const [alertsSlot, setAlertsSlot] = useState<HTMLDivElement | null>(null);
+  const [scrollBox, setScrollBox] = useState<HTMLDivElement | null>(null);
+  const [scrollGap, setScrollGap] = useState<HTMLDivElement | null>(null);
+  const toTop = useSteadyScroll(alertsSlot, scrollBox, scrollGap, !pad);
+  const [pillsHost, setPillsHost] = useState<HTMLDivElement | null>(null);
+  // Arrow keys and Page Down scroll the focused element's scroll box: with nothing focused, that's this one.
+  useEffect(() => {
+    if (!pad && document.activeElement === document.body) scrollBox?.focus({ preventScroll: true });
+  });
+  const landscape = useMedia("(orientation: landscape)");
   // An iPad showing the phone layout: Safari zoomed in, or sharing the screen.
   const [tooSmallHidden, setTooSmallHidden] = useState(false);
   const squeezedPad = !pad && !tooSmallHidden && navigator.maxTouchPoints > 1 && Math.min(screen.width, screen.height) >= 700;
@@ -623,9 +656,13 @@ export default function BasketballCourtDisplay({ framed = false }: { /** Already
   const audio = useRef<AudioContext | null>(null);
 
   // Second-coach mode: the live game is shared with other coaches' devices.
-  const { data: teamCtx, isLoading: teamLoading, dataUpdatedAt: teamReadAt, refetch: refetchTeam, fetchStatus: teamFetch } = useTeamContext();
-  const canWrite = usePermission().can("partial");
-  const { userId: signedInAs } = useAuth();
+  const { data: teamCtx, isLoading: teamLoading, dataUpdatedAt: teamReadAt, refetch: refetchTeam, fetchStatus: teamFetch, error: teamError, failureReason: teamFailure } = useTeamContext();
+  // The role is the active team's. Off the game's team it says nothing about this game: keep the one it had.
+  const roleCanWrite = usePermission().can("partial");
+  const canWriteOnTeam = useRef(roleCanWrite);
+  if (!offTeam) canWriteOnTeam.current = roleCanWrite;
+  const canWrite = offTeam ? canWriteOnTeam.current : roleCanWrite;
+  const { userId: signedInAs, refresh: refreshSignIn } = useAuth();
   // Read when a change is made, not when setState was created (permissions load after the first render).
   const canWriteRef = useRef(canWrite);
   canWriteRef.current = canWrite;
@@ -652,12 +689,40 @@ export default function BasketballCourtDisplay({ framed = false }: { /** Already
       clearPendingStats(gameId);
       setResetElsewhere(info);
     },
+    standing,
+    // "Not found" may be the active team changing, not the game being deleted: read both again and say.
+    recheckTeam: async () => {
+      await qc.refetchQueries({ queryKey: gameTeamKey(gameId) });
+      await qc.refetchQueries({ queryKey: teamContextQueryKey });
+      return teamStanding(qc.getQueryData<GameTeam>(gameTeamKey(gameId)), qc.getQueryData<TeamContext>(teamContextQueryKey)?.activeOwnerUserId);
+    },
   });
+  // Off the game's team: look now and then whether it's active again (switched back on another device), or
+  // whether the coach was taken off it meanwhile.
+  useEffect(() => {
+    if (!offTeam) return;
+    const again = setInterval(() => {
+      void qc.refetchQueries({ queryKey: gameTeamKey(gameId) });
+      void qc.refetchQueries({ queryKey: teamContextQueryKey });
+    }, ROLE_RECHECK_MS);
+    return () => clearInterval(again);
+  }, [offTeam, qc, gameId]);
+  const switchTeam = useSwitchTeam();
 
   // A coach who can't save here (read-only, or uploads only) watches the game another device runs: the bar says
   // so, and nothing they press changes the game on their own screen (lib/court-cant-save.ts). Before, their taps
   // ran a whole game that was never sent anywhere, with nothing saying so.
-  const saveFacts = { canWrite, loading: teamLoading || !teamCtx, ownData: !!teamCtx && !!signedInAs && teamCtx.userId === signedInAs };
+  // The first 401 counts (failureReason is set as soon as a try fails; error only after the last try), and it
+  // is kept: replacing a stuck request, or a cancelled retry, must not forget it. Only the role arriving ends it.
+  const saw401 = useRef(false);
+  if (statusOf(teamFailure) === 401 || statusOf(teamError) === 401) saw401.current = true;
+  if (teamCtx && !teamFailure && !teamError) saw401.current = false;
+  const saveFacts = {
+    canWrite,
+    loading: teamLoading || !teamCtx,
+    ownData: !!teamCtx && !!signedInAs && teamCtx.userId === signedInAs,
+    signedOut: saw401.current,
+  };
   const cantSave = cantSaveHere(saveFacts);
   // The role may be the copy this device kept from last time: ask the server once, in case they've been raised since.
   const askAgain = shouldAskAgain({ ...saveFacts, fresh: teamReadAt >= APP_LOADED_AT });
@@ -692,6 +757,9 @@ export default function BasketballCourtDisplay({ framed = false }: { /** Already
   if (teamFetchRef.current.status !== teamFetch) teamFetchRef.current = { status: teamFetch, since: Date.now() };
   const askRole = useCallback(
     (force = false) => {
+      // The server said nobody is signed in: asking again can't help (and replacing the request would discard
+      // that answer). The sign-in page is next.
+      if (saw401.current) return;
       const { status, since } = teamFetchRef.current;
       // A request that has been "out" longer than any real one is not trusted either.
       if (status === "fetching" && !force && Date.now() - since < ROLE_ASK_STUCK_MS) return;
@@ -702,6 +770,24 @@ export default function BasketballCourtDisplay({ framed = false }: { /** Already
     [refetchTeam, qc],
   );
   const checkingAccess = accessUnknown(saveFacts);
+  // The sign-in ended before the role was known: stop asking, and have the app look at the sign-in once. When the
+  // server says nobody is signed in, the app's own sign-in page opens and brings the coach back here after.
+  const signedOut = signedOutHere(saveFacts);
+  // "Sign in" does what the app's own signed-out redirect does: save this court display to come back to, look at
+  // the sign-in again, then open the sign-in page. Before, it was a plain link: the app still thought the coach
+  // was signed in, so the sign-in page sent them on to "/", with no way back.
+  const [here, goTo] = useLocation();
+  const goSignIn = useCallback(async () => {
+    rememberReturnUrl(here);
+    await refreshSignIn().catch(() => undefined);
+    goTo("/sign-in");
+  }, [here, goTo, refreshSignIn]);
+  const lookedAtSignIn = useRef(false);
+  useEffect(() => {
+    if (!signedOut || lookedAtSignIn.current) return;
+    lookedAtSignIn.current = true;
+    void refreshSignIn();
+  }, [signedOut, refreshSignIn]);
   const [saysChecking, setSaysChecking] = useState(false);
   useEffect(() => {
     if (!checkingAccess) return void setSaysChecking(false);
@@ -1576,8 +1662,161 @@ export default function BasketballCourtDisplay({ framed = false }: { /** Already
     </main>
   );
 
+  // The one-screen iPad layout on its side has no free row at the top, so its messages lie over the sub line's words.
+  // After the final whistle that line's box stays, empty, for them: nothing moves at the whistle or when one comes.
+  const alertsOver = pad && landscape;
+  // Final: overtime, or time that should go back on the clock.
+  const finalRow = view.phase === "final" && !clockLocked && canWrite;
+  const tied = (view.score?.us ?? 0) === (view.score?.them ?? 0);
+  const finalWords = (
+    <span>
+      {tied ? <span className="font-bold">It's tied. </span> : null}
+      <span className="text-muted-foreground">Still time left? Tap + by the clock to put it back.</span>
+    </span>
+  );
+  const overtimeButton = <Button className="shrink-0" variant={tied ? "default" : "outline"} onClick={() => setOvertimeOpen(true)}>Overtime</Button>;
+  const courtAlerts: CourtAlert[] = [
+    // This device holds a game the other devices don't have, and theirs would have replaced it. Nothing is sent or
+    // replaced until the coach chooses (lib/live-sync-engine.ts).
+    ...(sync.choice
+      ? [
+          {
+            id: "which-game",
+            tone: "red" as const,
+            question: true,
+            testId: "court-which-game",
+            short: "Two games: which one?",
+            pill: "Two games",
+            full: (
+              <span>
+                {sync.choice.late
+                  ? <>While you couldn't save, the game went on without the changes made here. This device: {gameLabel(sync.choice.mine, now)}. </>
+                  : <>This device has a game the other devices don't: {gameLabel(sync.choice.mine, now)}. </>}
+                Theirs: {gameLabel(sync.choice.theirs, now)}.
+                {/* Keeping it doesn't send it for a coach who can't save: say so, or they'd think it was saved. */}
+                {!canWrite && " It can't be saved from this account: ask the head coach for edit access."}
+              </span>
+            ),
+            // After a refusal (\`late\`) the game being played is the one offered first.
+            actions: sync.choice.late
+              ? [
+                  {
+                    label: "Use theirs",
+                    primary: true,
+                    onClick: () => {
+                      // The playing time recorded here belongs to the game being given up.
+                      clearPendingStats(gameId);
+                      sync.useTheirs();
+                    },
+                  },
+                  { label: "Keep mine", onClick: () => {
+                  const mine = sync.choice?.mine;
+                  if (!canWriteRef.current) setKeptHere(true);
+                  sync.keepMine();
+                  // The playing time goes with it (it is only sent when something changes).
+                  if (mine && canWriteRef.current) syncGameStats(gameId, mine);
+                } },
+                ]
+              : [
+                  { label: canWrite ? "Keep this one" : "Keep it here", primary: true, onClick: () => {
+                  const mine = sync.choice?.mine;
+                  if (!canWriteRef.current) setKeptHere(true);
+                  sync.keepMine();
+                  // The playing time goes with it (it is only sent when something changes).
+                  if (mine && canWriteRef.current) syncGameStats(gameId, mine);
+                } },
+                  {
+                    label: "Use the other",
+                    onClick: () => {
+                      // The playing time recorded here belongs to the game being put aside.
+                      clearPendingStats(gameId);
+                      sync.useTheirs();
+                    },
+                  },
+                ],
+          },
+        ]
+      : []),
+    // The server refused a save: said as what it is, never as "offline".
+    ...(sync.refused
+      ? [{
+          id: "save-refused",
+          tone: "red" as const,
+          testId: "court-save-refused",
+          short: sync.refused.why === "signed-out" ? "Signed out: not saved" : sync.refused.why === "left-team" ? "Not on this team: not saved" : sync.refused.why === "other-team" ? "Other team open: not saved" : "Not saved",
+          pill: sync.refused.why === "signed-out" ? "Signed out" : "Not saved",
+          full: refusedNote({ ...sync.refused, teamName: gameTeam?.kind === "on" ? gameTeam.teamName : null }),
+          actions:
+            sync.refused.why === "no-access"
+              ? [{ label: "Show the saved game", primary: true, onClick: () => void sync.useSaved() }]
+              : sync.refused.why === "other-team" && gameTeam?.kind === "on"
+                ? [{ label: `Switch back to ${gameTeam.teamName || "this team"}`, primary: true, onClick: () => switchTeam.mutate(gameTeam.ownerUserId) }]
+                : [],
+        }]
+      : []),
+    // Not known yet whether this coach can save: Start is off, and this says why.
+    ...(checkingAccess && saysChecking
+      ? [{ id: "checking-access", tone: "amber" as const, testId: "court-checking-access", short: "Checking your access", pill: "Checking", full: CHECKING_NOTE, actions: [{ label: "Try again", primary: true, onClick: () => askRole(true) }] }]
+      : []),
+    // The sign-in ended before the role was known: Start stays off, and this says what to do.
+    ...(signedOut
+      ? [{ id: "signed-out", tone: "amber" as const, testId: "court-signed-out", short: "Signed out", pill: "Signed out", full: SIGNED_OUT_NOTE, actions: [{ label: "Sign in", primary: true, onClick: () => void goSignIn() }] }]
+      : []),
+    // The game was deleted (on the game page or the schedule, maybe on another device). Nothing here is saved, so it
+    // can't be hidden.
+    ...(sync.gone
+      ? [{ id: "deleted", tone: "red" as const, noHide: true, short: "This game was deleted", pill: "Deleted", full: "This game was deleted, so nothing here is saved.", actions: [{ label: "Back to the schedule", primary: true, onClick: () => goTo("/games") }] }]
+      : []),
+    // Another coach chose their device's game over the one this screen was showing.
+    ...(sync.takenOver
+      ? [{ id: "taken-over", tone: "amber" as const, noHide: true, testId: "court-taken-over", short: "Another device's game is in", pill: "Replaced", full: takenOverNote(sync.takenOver.name, gameLabel(sync.takenOver.state, now)), actions: [{ label: "OK", primary: true, onClick: sync.dismissTakenOver }] }]
+      : []),
+    // The game was reset on another device: this screen went back to before the start too (lib/live-reset-note).
+    ...(resetElsewhere
+      ? [{ id: "reset-elsewhere", tone: "amber" as const, noHide: true, testId: "court-reset-elsewhere", short: "Reset on another device", pill: "Reset", full: resetNote(resetElsewhere), actions: [{ label: "OK", primary: true, onClick: () => setResetElsewhere(null) }] }]
+      : []),
+    // Both coaches changed something at once.
+    ...(sync.conflict
+      ? [{ id: "conflict", tone: "amber" as const, noHide: true, short: `Replaced ${sync.conflict.name}'s change`, pill: "Replaced", full: `Your change replaced ${sync.conflict.name}'s (${sync.conflict.change}).`, actions: [{ label: "Undo", onClick: sync.undoConflict }, { label: "OK", primary: true, onClick: sync.dismissConflict }] }]
+      : []),
+    // Fewer than five on court and someone could come in: the coach picks who.
+    ...(short > 0 && view.phase !== "pregame"
+      ? [{ id: "short", tone: "red" as const, short: `Only ${onIds.size} on court`, pill: `${onIds.size} on court`, full: `Only ${onIds.size} on court`, actions: [{ label: "Add a player", primary: true, onClick: () => setAddOpen(true) }] }]
+      : []),
+    // Start was tapped but nothing was played, and Set Lineup is different now.
+    ...(newLineup && canWrite
+      ? [{ id: "new-lineup", tone: "amber" as const, short: "Set Lineup has changed", pill: "New lineup", full: "Set Lineup is different from this game.", actions: [{ label: "Use the new lineup", primary: true, onClick: () => { setState(newLineup); setSelected(null); } }] }]
+      : []),
+    ...(!sync.online
+      ? [{
+          id: "offline",
+          tone: "amber" as const,
+          short: "Offline",
+          pill: "Offline",
+          // Only promised when it's true: a view-only coach's changes stay on this device.
+          full: canWrite ? "Offline: changes are saved here and sync when you reconnect." : cantSave ? "Offline: the game will catch up here when you reconnect." : "Offline: you're view-only, so changes made here stay on this device.",
+          actions: [],
+        }]
+      : []),
+    // This coach can't save here: said all game long, before Start too.
+    ...(cantSave
+      ? [{ id: "cant-save", tone: "amber" as const, testId: "court-cant-save", short: "View only: not saved", pill: "View only", full: CANT_SAVE_NOTE, actions: [] }]
+      : []),
+  ];
+
   return (
-    <div className="flex min-h-[100dvh] flex-col bg-background pb-[calc(4rem+env(safe-area-inset-bottom))] text-foreground pad:fixed pad:inset-0 pad:min-h-0 pad:overflow-hidden pad:overscroll-none pad:pb-0">
+    <div className="fixed inset-0 flex flex-col overflow-hidden bg-background pb-[calc(4rem+env(safe-area-inset-bottom))] text-foreground pad:fixed pad:inset-0 pad:min-h-0 pad:overflow-hidden pad:overscroll-none pad:pb-0">
+      {/* Phones: messages about the game, above the page's scroll box (so never over anything in it). */}
+      {!pad && (
+        <div ref={setAlertsSlot} className="shrink-0">
+          <CourtAlerts place="slot" alerts={courtAlerts} pillsHost={pillsHost} />
+        </div>
+      )}
+      {/* Everything that scrolls on a phone. On an iPad these two boxes don't exist for layout (display: contents):
+          the one-screen layout is exactly as before. */}
+      <div ref={setScrollBox} tabIndex={-1} className="min-h-0 flex-1 overflow-y-auto overscroll-contain outline-none pad:contents">
+      <div ref={setScrollGap} aria-hidden="true" className="pad:hidden" />
+      <div className="flex min-h-full flex-col pad:contents">
       {squeezedPad && (
         <div role="status" className="flex shrink-0 items-center gap-2 bg-amber-300 px-3 text-sm font-semibold text-amber-950" style={{ paddingTop: "max(0.375rem, env(safe-area-inset-top))", paddingBottom: "0.375rem" }}>
           <span className="min-w-0 flex-1">
@@ -1603,6 +1842,8 @@ export default function BasketballCourtDisplay({ framed = false }: { /** Already
         <Link href={`/games/${gameId}`} className="absolute left-2 z-10">
           <Button variant="ghost" size="sm" className="gap-1 px-2 text-white/80 hover:bg-white/10 hover:text-white"><ArrowLeft className="h-4 w-4" /> Exit</Button>
         </Link>
+        {/* Phones: hidden messages' pills, in the empty part of the Exit row (they scroll with it, like Exit). */}
+        <div ref={setPillsHost} className="absolute left-[4.5rem] z-10 flex" />
         <div className="grid grid-cols-[minmax(0,1fr)_auto_minmax(0,1fr)] items-end gap-x-3 pt-7 pad:items-center pad:gap-x-4 pad:portrait:pt-6 pad:landscape:pt-0">
           {scoreSide("us")}
           {/* Phones: one width whatever the button says, so the score buttons never shrink. */}
@@ -1695,130 +1936,10 @@ export default function BasketballCourtDisplay({ framed = false }: { /** Already
         {basketRow()}
       </header>
 
-      {/* Not known yet whether this coach can save: Start is off, and this says why. */}
-      {checkingAccess && saysChecking && (
-        <div role="status" data-testid="court-checking-access" className="flex shrink-0 flex-wrap items-center justify-center gap-x-3 gap-y-1 border-b border-amber-500 bg-amber-300 px-3 py-1.5 text-center text-sm font-bold leading-tight text-black pad:px-5 pad:py-2 pad:text-base">
-          <span>{CHECKING_NOTE}</span>
-          <Button size="sm" variant="outline" className="h-11 border-black/40 bg-white px-4 text-black hover:bg-white/90" onClick={() => askRole(true)}>Try again</Button>
-        </div>
-      )}
-      {/* This coach can't save here: said all game long, before Start too. */}
-      {cantSave && (
-        <div role="status" data-testid="court-cant-save" className="shrink-0 border-b border-amber-500 bg-amber-300 px-3 py-1.5 text-center text-sm font-bold leading-tight text-black pad:px-5 pad:py-2 pad:text-base">
-          {CANT_SAVE_NOTE}
-        </div>
-      )}
 
-      {/* The server refused a save: said as what it is, never as "offline". */}
-      {sync.refused && (
-        <div role="alert" data-testid="court-save-refused" className="flex shrink-0 flex-wrap items-center justify-center gap-x-3 gap-y-1 border-b border-red-700 bg-red-600 px-3 py-1.5 text-center text-sm font-bold leading-tight text-white pad:px-5 pad:py-2 pad:text-base">
-          <span>{refusedNote(sync.refused)}</span>
-          {sync.refused.why === "no-access" && (
-            <Button size="sm" variant="outline" className="h-9 border-white bg-white text-black hover:bg-white/90" onClick={() => void sync.useSaved()}>Show the saved game</Button>
-          )}
-        </div>
-      )}
 
-      {/* The game was deleted (on the game page or the schedule, maybe on another device). */}
-      {sync.gone && (
-        <div className="flex shrink-0 flex-wrap items-center gap-x-4 gap-y-1 border-b bg-destructive/10 px-3 py-1.5 text-sm font-semibold text-destructive pad:px-5">
-          This game was deleted, so nothing here is saved.
-          <Link href="/games" className="underline underline-offset-2">Back to the schedule</Link>
-        </div>
-      )}
 
-      {resetElsewhere && (
-        <div role="status" data-testid="court-reset-elsewhere" className="flex shrink-0 flex-wrap items-center justify-center gap-x-3 gap-y-1 border-b border-amber-500 bg-amber-300 px-3 py-1.5 text-center text-sm font-bold leading-tight text-black pad:px-5 pad:py-2 pad:text-base">
-          <span>{resetNote(resetElsewhere)}</span>
-          <Button size="sm" variant="outline" className="h-8 border-black/40 bg-white text-black hover:bg-white/90" onClick={() => setResetElsewhere(null)}>OK</Button>
-        </div>
-      )}
 
-      {/* Second-coach mode: offline, or both coaches changed something at once. */}
-      {(!sync.online || sync.conflict) && (
-        <div className="flex shrink-0 flex-wrap items-center gap-x-4 gap-y-1 border-b bg-muted/40 px-3 py-1.5 text-sm pad:px-5">
-          {!sync.online && (
-            <span className="font-semibold text-amber-700 dark:text-amber-300">
-              {/* Only promised when it's true: a view-only coach's changes stay on this device. */}
-              {canWrite ? "Offline: changes are saved here and sync when you reconnect." : cantSave ? "Offline: the game will catch up here when you reconnect." : "Offline: you're view-only, so changes made here stay on this device."}
-            </span>
-          )}
-          {sync.conflict && (
-            <span className="flex items-center gap-2 font-semibold">
-              Your change replaced {sync.conflict.name}'s ({sync.conflict.change}).
-              <Button size="sm" variant="outline" className="h-7" onClick={sync.undoConflict}>Undo</Button>
-              <Button size="sm" variant="ghost" className="h-7" onClick={sync.dismissConflict}>OK</Button>
-            </span>
-          )}
-        </div>
-      )}
-
-      {/* This device holds a game the other devices don't have, and theirs would have replaced it. Nothing is sent
-          or replaced until the coach chooses (lib/live-sync-engine.ts). */}
-      {sync.choice && (
-        <div role="alert" data-testid="court-which-game" className="flex shrink-0 flex-wrap items-center justify-center gap-x-3 gap-y-1.5 border-b border-red-700 bg-red-600 px-3 py-2 text-sm font-bold text-white pad:px-5 pad:text-base">
-          <span>
-            {sync.choice.late
-              ? <>While you couldn't save, the game went on without the changes made here. This device: {gameLabel(sync.choice.mine, now)}.{" "}</>
-              : <>This device has a game the other devices don't: {gameLabel(sync.choice.mine, now)}.{" "}</>}
-            <span className="font-semibold">Theirs: {gameLabel(sync.choice.theirs, now)}.</span>
-            {/* Keeping it doesn't send it for a coach who can't save: say so, or they'd think it was saved. */}
-            {!canWrite && <span className="font-semibold"> It can't be saved from this account: ask the head coach for edit access.</span>}
-          </span>
-          <span className="flex gap-2">
-            {/* After a refusal the game being played is the one offered first. */}
-            {sync.choice.late && (
-              <Button
-                size="sm"
-                className="h-11 bg-white px-4 font-bold text-black hover:bg-white/90"
-                onClick={() => {
-                  // The playing time recorded here belongs to the game being given up.
-                  clearPendingStats(gameId);
-                  sync.useTheirs();
-                }}
-              >
-                Use theirs
-              </Button>
-            )}
-            <Button
-              size="sm"
-              variant={sync.choice.late ? "outline" : "default"}
-              className={sync.choice.late ? "h-11 border-white bg-transparent px-4 font-bold text-white hover:bg-white/15 hover:text-white" : "h-11 bg-white px-4 font-bold text-black hover:bg-white/90"}
-              onClick={() => {
-                const mine = sync.choice?.mine;
-                if (!canWriteRef.current) setKeptHere(true);
-                sync.keepMine();
-                // The playing time goes with it (it is only sent when something changes).
-                if (mine && canWriteRef.current) syncGameStats(gameId, mine);
-              }}
-            >
-              {sync.choice.late ? "Keep mine" : canWrite ? "Keep this one" : "Keep it here"}
-            </Button>
-            {!sync.choice.late && (
-              <Button
-                size="sm"
-                variant="outline"
-                className="h-11 border-white bg-transparent px-4 font-bold text-white hover:bg-white/15 hover:text-white"
-                onClick={() => {
-                  // The playing time recorded here belongs to the game being put aside.
-                  clearPendingStats(gameId);
-                  sync.useTheirs();
-                }}
-              >
-                Use the other
-              </Button>
-            )}
-          </span>
-        </div>
-      )}
-
-      {/* Another coach chose their device's game over the one this screen was showing. */}
-      {sync.takenOver && (
-        <div role="status" data-testid="court-taken-over" className="flex shrink-0 flex-wrap items-center justify-center gap-x-3 gap-y-1 border-b border-amber-500 bg-amber-300 px-3 py-1.5 text-center text-sm font-bold leading-tight text-black pad:px-5 pad:py-2 pad:text-base">
-          <span>{takenOverNote(sync.takenOver.name, gameLabel(sync.takenOver.state, now))}</span>
-          <Button size="sm" variant="outline" className="h-11 border-black/40 bg-white px-4 text-black hover:bg-white/90" onClick={sync.dismissTakenOver}>OK</Button>
-        </div>
-      )}
 
       <PlaysViewer
         open={page === "plays"}
@@ -1855,21 +1976,6 @@ export default function BasketballCourtDisplay({ framed = false }: { /** Already
         </div>
       )}
 
-      {/* Start was tapped but nothing was played, and Set Lineup is different now. */}
-      {newLineup && canWrite && (
-        <div role="alert" className="flex shrink-0 flex-wrap items-center justify-between gap-x-3 gap-y-2 bg-amber-100 px-3 py-2 text-amber-950 pad:px-5 dark:bg-amber-900/40 dark:text-amber-100">
-          <span className="font-semibold">Set Lineup is different from this game.</span>
-          <Button onClick={() => { setState(newLineup); setSelected(null); }}>Use the new lineup</Button>
-        </div>
-      )}
-
-      {/* Fewer than five on court and someone could come in: the coach picks who. */}
-      {short > 0 && view.phase !== "pregame" && (
-        <div role="alert" className="flex shrink-0 flex-wrap items-center justify-between gap-x-3 gap-y-1 bg-red-600 px-3 py-2 text-white pad:px-5">
-          <span className="text-lg font-bold">Only {onIds.size} on court</span>
-          <Button className="bg-white font-bold text-black hover:bg-white/90" onClick={() => setAddOpen(true)}>Add a player</Button>
-        </div>
-      )}
       {addOpen && short > 0 && (
         <AddPlayerDialog
           onCourt={onIds.size}
@@ -1885,13 +1991,11 @@ export default function BasketballCourtDisplay({ framed = false }: { /** Already
       )}
 
       {/* Final: overtime, or time that should go back on the clock. */}
-      {view.phase === "final" && !clockLocked && canWrite && (
+      {/* (An iPad on its side has it in the sub line's box instead: see below.) */}
+      {finalRow && !alertsOver && (
         <div className="flex shrink-0 flex-wrap items-center justify-between gap-x-3 gap-y-1 border-b bg-muted/60 px-3 py-2 pad:px-5">
-          <span>
-            {(view.score?.us ?? 0) === (view.score?.them ?? 0) ? <span className="font-bold">It's tied. </span> : null}
-            <span className="text-muted-foreground">Still time left? Tap + by the clock to put it back.</span>
-          </span>
-          <Button variant={(view.score?.us ?? 0) === (view.score?.them ?? 0) ? "default" : "outline"} onClick={() => setOvertimeOpen(true)}>Overtime</Button>
+          {finalWords}
+          {overtimeButton}
         </div>
       )}
       {overtimeOpen && view.phase === "final" && (
@@ -1904,6 +2008,22 @@ export default function BasketballCourtDisplay({ framed = false }: { /** Already
         />
       )}
 
+      {/* iPad: messages about the game itself lie over the page, which doesn't scroll there
+          (components/basketball/court-alerts.tsx). On its side they lie over the words of the sub line below instead,
+          because its top row is full. Phones have them in the slot above the scroll box. */}
+      {pad && !alertsOver && <CourtAlerts place="top" alerts={courtAlerts} />}
+      {/* iPad on its side, after the final whistle: the sub line's box stays, with the final row in it, so nothing
+          moves at the whistle; messages lie over its words as they did over the sub line's. */}
+      {alertsOver && view.phase === "final" && (
+        <div className="flex shrink-0 items-center gap-x-4 bg-muted/60 px-3 py-2 pad:min-h-[4.25rem] pad:px-5 low:min-h-0 low:py-1">
+          <div className="relative min-w-0 flex-1 text-base leading-snug pad:text-lg">
+            <CourtAlerts place="over" alerts={courtAlerts} />
+            {finalRow ? finalWords : <span aria-hidden="true">&nbsp;</span>}
+          </div>
+          {finalRow ? overtimeButton : <span aria-hidden="true" className="h-10 w-0" />}
+        </div>
+      )}
+
       {/* Sub banner */}
       {view.phase !== "final" && (
         <div
@@ -1913,7 +2033,8 @@ export default function BasketballCourtDisplay({ framed = false }: { /** Already
             due ? "sub-due bg-amber-400 text-black" : headsUp || pickFlexSoon ? "bg-amber-100 text-amber-950 dark:bg-amber-900/40 dark:text-amber-100" : "bg-muted/60"
           }`}
         >
-          <div className="min-w-0 text-base leading-snug pad:text-lg">
+          <div className="relative min-w-0 text-base leading-snug pad:text-lg pad:landscape:flex-1">
+            {alertsOver && <CourtAlerts place="over" quiet={due} alerts={courtAlerts} />}
             {due ? (
               <>
                 <span className="mr-2 font-display text-xl font-bold uppercase pad:text-2xl">{flexNext ? "Closing five now" : "Sub now"}</span>
@@ -2226,6 +2347,8 @@ export default function BasketballCourtDisplay({ framed = false }: { /** Already
         </div>
       )}
       {scorerPopup()}
+      </div>
+      </div>
       <CourtNav page={page} onPage={setPage} />
     </div>
   );

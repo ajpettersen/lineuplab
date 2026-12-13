@@ -1,4 +1,5 @@
 import { Router, type IRouter } from "express";
+import { canUseTeam, signInTeam } from "../lib/signInTeam";
 import { and, desc, eq, inArray, isNull, gt } from "drizzle-orm";
 import {
   parseIfMatch,
@@ -517,25 +518,52 @@ router.post("/team/default", async (req, res): Promise<void> => {
 });
 
 /**
- * POST /api/team/reset-to-default — switch the active team to whatever
- * the coach has marked as default, falling back to their personal team
- * if no default is set OR the saved default no longer resolves (team
- * deleted, membership revoked). Called by the client exactly once, right
- * after it detects a genuine sign-in (not just an app reload while
- * already signed in) — see `AuthQueryClientCacheInvalidator` in App.tsx.
+ * POST /api/team/reset-to-default — pick the team a coach lands on at
+ * sign-in (lib/signInTeam): the team they were last using while they're
+ * still on it; else their saved default if it still resolves; else their
+ * personal team. (The name is historical: it used to always go to the
+ * default, which sent team members back to their own empty team.) Called
+ * by the client exactly once, right after it detects a genuine sign-in
+ * (not just an app reload while already signed in) — see
+ * `AuthQueryClientCacheInvalidator` in App.tsx.
  */
+/** A team exists: it has settings, or someone's membership row on it (every team has its owner's). */
+async function teamExists(ownerUserId: string): Promise<boolean> {
+  const [settings] = await db
+    .select({ userId: teamSettingsTable.userId })
+    .from(teamSettingsTable)
+    .where(eq(teamSettingsTable.userId, ownerUserId))
+    .limit(1);
+  if (settings) return true;
+  const [member] = await db
+    .select({ id: teamMembershipsTable.id })
+    .from(teamMembershipsTable)
+    .where(eq(teamMembershipsTable.ownerUserId, ownerUserId))
+    .limit(1);
+  return !!member;
+}
+
 router.post("/team/reset-to-default", async (req, res): Promise<void> => {
   const userId = req.userId!;
   const [row] = await db
-    .select({ defaultOwnerUserId: userActiveTeamTable.defaultOwnerUserId })
+    .select({
+      activeOwnerUserId: userActiveTeamTable.activeOwnerUserId,
+      defaultOwnerUserId: userActiveTeamTable.defaultOwnerUserId,
+    })
     .from(userActiveTeamTable)
     .where(eq(userActiveTeamTable.userId, userId));
 
-  let target = row?.defaultOwnerUserId ?? userId;
-  if (target !== userId && !isMasterAdmin(userId)) {
-    const tier = await getUserPermission(userId, target);
-    if (!tier) target = userId; // stale default — fall back to personal team
-  }
+  const target = await signInTeam({
+    userId,
+    active: row?.activeOwnerUserId,
+    defaultTeam: row?.defaultOwnerUserId,
+    canUse: (owner) =>
+      canUseTeam({
+        isMasterAdmin: isMasterAdmin(userId),
+        membership: () => getUserPermission(userId, owner),
+        exists: () => teamExists(owner),
+      }),
+  });
 
   await db
     .insert(userActiveTeamTable)

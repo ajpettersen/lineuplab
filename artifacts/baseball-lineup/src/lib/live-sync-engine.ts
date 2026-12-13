@@ -37,10 +37,12 @@ export interface LiveConflict {
 /**
  * The server refused a save from this device. "no-access": this coach's role no longer allows saving (lowered
  * or removed while the page was open); sending again can't work, so it stops. "signed-out": the sign-in ended;
- * it keeps trying, since signing in again on this device fixes it. Neither is "offline".
+ * it keeps trying, since signing in again on this device fixes it. "other-team": another team is active on
+ * this coach's account (switched on another device), so the game isn't found; it goes out when the game's
+ * team is active again. "left-team": the coach is no longer on the game's team. None is "offline".
  */
 export interface LiveRefused {
-  why: "no-access" | "signed-out";
+  why: "no-access" | "signed-out" | "other-team" | "left-team";
   /** The change that wasn't saved, in words. It stays on this device. */
   change: string;
 }
@@ -64,7 +66,7 @@ export interface LiveChoice {
   theirs: LiveState;
 }
 
-/** A save the server refused for lack of access, kept so a reload still knows: the change, and the server's version it was made on. */
+/** A save the server refused for lack of access, kept so a reload still knows: the change, the server's version it was made on, and why. */
 export const refusedKey = (gameId: number) => `lineuplab:basketball-live-refused:${gameId}`;
 
 /** What a device's save is called when its coach chose to keep its game over the other devices'. */
@@ -79,6 +81,8 @@ export interface LiveTakenOver {
 }
 
 type Store = Pick<Storage, "getItem" | "setItem" | "removeItem">;
+type TeamStanding = "on" | "other-team" | "left-team" | "unknown";
+const offTeam = (s: TeamStanding): s is "other-team" | "left-team" => s === "other-team" || s === "left-team";
 
 /** Which of the server's games the copy on this device follows (kept across reloads). */
 export const runKey = (gameId: number) => `lineuplab:basketball-live-run:${gameId}`;
@@ -109,6 +113,14 @@ export interface LiveSyncOptions {
    * exists. Put the page back to before the start; if there is a new game it is applied right after.
    */
   reset?: (info: LiveResetInfo) => void;
+  /**
+   * Where this coach stands with the game's team (lib/game-team): "on" (the default), "other-team" (another
+   * team is active on the account) or "left-team" (no longer on it). Off the team, nothing is sent: the game
+   * isn't found under another team, and what's waiting is refused here and kept on the device.
+   */
+  standing?: () => TeamStanding;
+  /** The server says the game isn't there: look again at where the coach stands (a team change looks like that). */
+  recheckTeam?: () => Promise<TeamStanding>;
   on: {
     clockDevice: (id: string | null) => void;
     clockName: (name: string | null) => void;
@@ -152,12 +164,13 @@ export function createLiveSync(o: LiveSyncOptions) {
   };
   // The refusal is written down: after a reload the change is still waiting on this device, the coach must
   // still be told, and it must still not be sent without checking what the other devices did meanwhile.
-  type Refusal = { change: string; version: number | null };
+  type Refusal = { change: string; version: number | null; why?: LiveRefused["why"] };
   const readRefusal = (): Refusal | null => {
     try {
       const raw = store()?.getItem(refusedKey(o.gameId));
       const r = raw ? (JSON.parse(raw) as Partial<Refusal>) : null;
-      return r && typeof r.change === "string" ? { change: r.change, version: typeof r.version === "number" ? r.version : null } : null;
+      const why = r?.why === "other-team" || r?.why === "left-team" ? r.why : "no-access";
+      return r && typeof r.change === "string" ? { change: r.change, version: typeof r.version === "number" ? r.version : null, why } : null;
     } catch { return null; }
   };
   const writeRefusal = (r: Refusal | null) => {
@@ -170,13 +183,42 @@ export function createLiveSync(o: LiveSyncOptions) {
     const before = readRefusal();
     if (before) {
       noAccess = true;
-      later(() => { if (noAccess) setRefused({ why: "no-access", change: before.change }); }, 0);
+      later(() => { if (noAccess) setRefused({ why: before.why ?? "no-access", change: before.change }); }, 0);
     }
   }
   const setGone = (v: boolean) => {
     gone = v;
     o.on.gone(v);
   };
+  const standing = (): TeamStanding => o.standing?.() ?? "on";
+  /** Off the game's team: the change waiting is refused and kept here, like a save refused for lack of access. */
+  function refuseOffTeam(why: "other-team" | "left-team", change: string) {
+    noAccess = true;
+    writeRefusal({ change, version, why });
+    if (gone) setGone(false);
+    o.on.online(true);
+    setRefused({ why, change });
+  }
+  /** A 404: is it the team that changed, rather than the game that was deleted? True when it was the team. */
+  async function teamChangedOn404(): Promise<boolean> {
+    const st = o.recheckTeam ? await o.recheckTeam().catch(() => standing()) : standing();
+    if (!offTeam(st)) return false;
+    teamChanged();
+    return true;
+  }
+  /** Where the coach stands with the game's team changed (the page tells it). */
+  function teamChanged() {
+    const st = standing();
+    if (offTeam(st)) {
+      if (gone) setGone(false);
+      const waiting = pending?.change ?? readRefusal()?.change ?? (localPending() ? "changes made while offline" : null);
+      if (waiting) refuseOffTeam(st, waiting);
+      return;
+    }
+    // Back on the game's team: what was refused for being off it goes out (after a look, as for a role given back).
+    const was = readRefusal();
+    if (st === "on" && noAccess && (was?.why === "other-team" || was?.why === "left-team")) void retry();
+  }
   const localPending = () => {
     try { return store()?.getItem(pendingKey(o.gameId)) === "1"; } catch { return false; }
   };
@@ -343,6 +385,10 @@ export function createLiveSync(o: LiveSyncOptions) {
 
   async function flush(): Promise<void> {
     if (!o.canWrite() || sending || !pending || noAccess || held) return;
+    {
+      const st = standing();
+      if (offTeam(st)) return refuseOffTeam(st, pending.change);
+    }
     sending = true;
     const item = pending;
     let retryIn: number | null = null;
@@ -380,6 +426,8 @@ export function createLiveSync(o: LiveSyncOptions) {
         return;
       }
       if (r.status === 404) {
+        // Another team became active on the account (or the coach was taken off this one): not "deleted".
+        if (await teamChangedOn404()) return;
         // Deleted: keep the change here and try now and then (and as soon as a look finds it back).
         setGone(true);
         o.on.online(true);
@@ -463,12 +511,15 @@ export function createLiveSync(o: LiveSyncOptions) {
     // A refused change is waiting (also after a reload, when it is only on the device): this device neither
     // takes the other devices' game over it nor sends it, until the coach can save again (retry) or chooses.
     if (noAccess) return;
+    // Off the game's team, the game isn't found under the active one: nothing to look for until it's back.
+    if (offTeam(standing())) return;
     askAgainIfNowAllowed();
     try {
       const since = version;
       const r = await doFetch(`${url}${since !== null ? `?since=${since}${run ? `&run=${encodeURIComponent(run)}` : ""}` : ""}`);
       if (r.status === 404) {
         o.on.online(true);
+        if (await teamChangedOn404()) return;
         if (!gone) setGone(true);
         return;
       }
@@ -553,7 +604,7 @@ export function createLiveSync(o: LiveSyncOptions) {
   let retrying = false;
   let waitedForPage = 0;
   async function retry(): Promise<void> {
-    if (!noAccess || retrying) return;
+    if (!noAccess || retrying || offTeam(standing())) return;
     retrying = true;
     try {
       // The refused change was made on the game as it was then. If the other devices have played on since,
@@ -624,6 +675,7 @@ export function createLiveSync(o: LiveSyncOptions) {
     push,
     tick,
     retry,
+    teamChanged,
     useSaved,
     get version() {
       return version;

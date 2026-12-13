@@ -5,6 +5,7 @@ import { createLiveSync, POLL_MS, type LiveActivity, type LiveChoice, type LiveC
 
 export type { LiveActivity } from "@/lib/live-sync-engine";
 import type { LiveRefused } from "@/lib/live-sync-engine";
+import type { TeamStanding } from "@/lib/game-team";
 
 const BASE = import.meta.env.BASE_URL.replace(/\/$/, "");
 
@@ -31,6 +32,8 @@ export function useLiveSync({
   putBack,
   localState,
   onReset,
+  standing = "on",
+  recheckTeam,
 }: {
   gameId: number;
   myName: string | null;
@@ -42,10 +45,14 @@ export function useLiveSync({
   localState?: () => LiveState | null;
   /** The game was reset on another device: put the page back to before the start. */
   onReset?: (info: import("@/lib/live-sync-engine").LiveResetInfo) => void;
+  /** Where this coach stands with the game's team (lib/game-team). Off it, nothing is sent; see the engine. */
+  standing?: TeamStanding;
+  /** Look again at where the coach stands (after the server says the game isn't there). */
+  recheckTeam?: () => Promise<TeamStanding>;
 }) {
   const me = useRef(deviceId()).current;
-  const latest = useRef({ myName, canWrite, applyRemote, localState, onReset });
-  latest.current = { myName, canWrite, applyRemote, localState, onReset };
+  const latest = useRef({ myName, canWrite, applyRemote, localState, onReset, standing, recheckTeam });
+  latest.current = { myName, canWrite, applyRemote, localState, onReset, standing, recheckTeam };
   const [clockDevice, setClockDevice] = useState<string | null>(null);
   const [clockName, setClockName] = useState<string | null>(null);
   const [activity, setActivity] = useState<LiveActivity | null>(null);
@@ -74,6 +81,8 @@ export function useLiveSync({
         applyRemote: (s) => latest.current.applyRemote(s),
         reset: (info) => latest.current.onReset?.(info),
         localState: () => latest.current.localState?.() ?? null,
+        standing: () => latest.current.standing,
+        recheckTeam: () => latest.current.recheckTeam?.() ?? Promise.resolve(latest.current.standing),
         on: { clockDevice: setClockDevice, clockName: setClockName, activity: setActivity, online: setOnline, conflict: setConflict, choice: setChoice, ready: () => setReady(true), gone: setGone },
       }),
     [gameId, me],
@@ -95,6 +104,11 @@ export function useLiveSync({
       clearTimeout(timer);
     };
   }, [engine, gameId]);
+
+  // The game's team stopped (or started again) being the active one.
+  useEffect(() => {
+    engine.teamChanged();
+  }, [standing, engine]);
 
   // Given the role back while the page is open: what was refused goes out.
   useEffect(() => {
