@@ -29,7 +29,9 @@ import { clearPendingStats, gameStatsPayload, hasPendingStats, holdStats, queueS
 import { periodEndStep } from "@/lib/period-end";
 import { describeChange } from "@/lib/basketball-live-sync";
 import { putBackReplaced } from "@/lib/basketball-live-edit";
-import { teamContextQueryKey, useTeamContext } from "@/hooks/use-team-context";
+import { teamContextQueryKey, useSwitchTeam, useTeamContext, type TeamContext } from "@/hooks/use-team-context";
+import { gameTeamKey, useGameTeam } from "@/hooks/use-game-team";
+import { teamStanding, type GameTeam, type TeamStanding } from "@/lib/game-team";
 import { usePermission } from "@/hooks/use-permission";
 import { useAuth } from "@/lib/auth";
 import { refusedNote } from "@/lib/court-cant-save";
@@ -498,19 +500,31 @@ export default function BasketballCourtDisplay({ framed = false }: { /** Already
   const gameId = parseInt(params?.id ?? "0");
   useHeartbeat();
   const confirm = useConfirm();
-  const { teamShortName, teamName } = useTeamSettings();
-  const { data: game } = useGetGame(gameId, { query: { enabled: !!gameId, queryKey: getGetGameQueryKey(gameId) } });
-  const { data: setup, isLoading: setupLoading } = useQuery({ queryKey: BASKETBALL_SETUP_KEY, queryFn: fetchBasketballSetup, select: normalizeSetup });
+  // The game's own team, and whether it's the one active on this coach's account (lib/game-team). The active
+  // team is one setting for every device: switched on a phone, it changes under this page. Off the game's team,
+  // the team's data isn't read again (it would be the other team's: its roster, its name), saves are refused
+  // here and kept on the device, and the bar says why.
+  const { data: gameTeam } = useGameTeam(gameId);
+  const { data: activeNow } = useTeamContext();
+  const standing: TeamStanding = teamStanding(gameTeam, activeNow?.activeOwnerUserId);
+  const offTeam = standing === "other-team" || standing === "left-team";
+  const settingsNow = useTeamSettings();
+  const onTeamNames = useRef({ teamShortName: settingsNow.teamShortName, teamName: settingsNow.teamName });
+  if (!offTeam && !settingsNow.isLoading) onTeamNames.current = { teamShortName: settingsNow.teamShortName, teamName: settingsNow.teamName };
+  const { teamShortName, teamName } = offTeam ? onTeamNames.current : settingsNow;
+  const { data: game } = useGetGame(gameId, { query: { enabled: !!gameId && !offTeam, queryKey: getGetGameQueryKey(gameId) } });
+  const { data: setup, isLoading: setupLoading } = useQuery({ queryKey: BASKETBALL_SETUP_KEY, queryFn: fetchBasketballSetup, select: normalizeSetup, enabled: !offTeam });
   // Season minutes (before this game) nudge each player's target for today.
   const { data: season } = useQuery({
     queryKey: BASKETBALL_SEASON_KEY,
     queryFn: fetchBasketballSeason,
     select: normalizeSeason,
     staleTime: 5 * 60_000,
+    enabled: !offTeam,
   });
   const { data: savedStats } = useQuery({
     queryKey: ["basketball-game-stats", gameId],
-    enabled: !!gameId,
+    enabled: !!gameId && !offTeam,
     queryFn: async (): Promise<{ players: { playerId: number; seconds: number }[] }> => {
       const r = await fetch(`${BASE}/api/basketball-games/${gameId}/stats`);
       if (!r.ok) throw new Error(`GET /api/basketball-games/${gameId}/stats failed (${r.status})`);
@@ -521,7 +535,7 @@ export default function BasketballCourtDisplay({ framed = false }: { /** Already
   const [saved, setStateRaw] = useState<LiveState | null>(() => (gameId ? loadState(gameId) : null));
   const { data: gameLineup, isLoading: lineupLoading } = useQuery({
     queryKey: gameLineupKey(gameId),
-    enabled: !!gameId,
+    enabled: !!gameId && !offTeam,
     queryFn: () => fetchGameLineup(gameId),
     select: normalizeLineup,
     staleTime: 0, // it may have just been changed on another device
@@ -635,7 +649,11 @@ export default function BasketballCourtDisplay({ framed = false }: { /** Already
 
   // Second-coach mode: the live game is shared with other coaches' devices.
   const { data: teamCtx, isLoading: teamLoading, dataUpdatedAt: teamReadAt, refetch: refetchTeam, fetchStatus: teamFetch, error: teamError, failureReason: teamFailure } = useTeamContext();
-  const canWrite = usePermission().can("partial");
+  // The role is the active team's. Off the game's team it says nothing about this game: keep the one it had.
+  const roleCanWrite = usePermission().can("partial");
+  const canWriteOnTeam = useRef(roleCanWrite);
+  if (!offTeam) canWriteOnTeam.current = roleCanWrite;
+  const canWrite = offTeam ? canWriteOnTeam.current : roleCanWrite;
   const { userId: signedInAs, refresh: refreshSignIn } = useAuth();
   // Read when a change is made, not when setState was created (permissions load after the first render).
   const canWriteRef = useRef(canWrite);
@@ -655,7 +673,25 @@ export default function BasketballCourtDisplay({ framed = false }: { /** Already
     putBack: (replaced, by) => putBackReplaced(stateRef.current, replaced, by, Date.now()),
     // After a reload: a change kept here that never reached the server (offline, or the game was deleted) is sent.
     localState: () => stateRef.current,
+    standing,
+    // "Not found" may be the active team changing, not the game being deleted: read both again and say.
+    recheckTeam: async () => {
+      await qc.refetchQueries({ queryKey: gameTeamKey(gameId) });
+      await qc.refetchQueries({ queryKey: teamContextQueryKey });
+      return teamStanding(qc.getQueryData<GameTeam>(gameTeamKey(gameId)), qc.getQueryData<TeamContext>(teamContextQueryKey)?.activeOwnerUserId);
+    },
   });
+  // Off the game's team: look now and then whether it's active again (switched back on another device), or
+  // whether the coach was taken off it meanwhile.
+  useEffect(() => {
+    if (!offTeam) return;
+    const again = setInterval(() => {
+      void qc.refetchQueries({ queryKey: gameTeamKey(gameId) });
+      void qc.refetchQueries({ queryKey: teamContextQueryKey });
+    }, ROLE_RECHECK_MS);
+    return () => clearInterval(again);
+  }, [offTeam, qc, gameId]);
+  const switchTeam = useSwitchTeam();
 
   // A coach who can't save here (read-only, or uploads only) watches the game another device runs: the bar says
   // so, and nothing they press changes the game on their own screen (lib/court-cant-save.ts). Before, their taps
@@ -1691,10 +1727,15 @@ export default function BasketballCourtDisplay({ framed = false }: { /** Already
           id: "save-refused",
           tone: "red" as const,
           testId: "court-save-refused",
-          short: sync.refused.why === "signed-out" ? "Signed out: not saved" : "Not saved",
+          short: sync.refused.why === "signed-out" ? "Signed out: not saved" : sync.refused.why === "left-team" ? "Not on this team: not saved" : sync.refused.why === "other-team" ? "Other team open: not saved" : "Not saved",
           pill: sync.refused.why === "signed-out" ? "Signed out" : "Not saved",
-          full: refusedNote(sync.refused),
-          actions: sync.refused.why === "no-access" ? [{ label: "Show the saved game", primary: true, onClick: () => void sync.useSaved() }] : [],
+          full: refusedNote({ ...sync.refused, teamName: gameTeam?.kind === "on" ? gameTeam.teamName : null }),
+          actions:
+            sync.refused.why === "no-access"
+              ? [{ label: "Show the saved game", primary: true, onClick: () => void sync.useSaved() }]
+              : sync.refused.why === "other-team" && gameTeam?.kind === "on"
+                ? [{ label: `Switch back to ${gameTeam.teamName || "this team"}`, primary: true, onClick: () => switchTeam.mutate(gameTeam.ownerUserId) }]
+                : [],
         }]
       : []),
     // Not known yet whether this coach can save: Start is off, and this says why.
