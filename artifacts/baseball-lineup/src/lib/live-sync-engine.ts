@@ -1,6 +1,7 @@
 // The court display's sharing with other devices, without React, so it can be
 // tested (test/live-sync-engine.test.ts). lib/use-live-sync.ts wraps it.
 import type { LiveState } from "./basketball-live.ts";
+import { holdsMore } from "./basketball-unsent.ts";
 
 export const POLL_MS = 1000;
 export const RETRY_MS = 3000;
@@ -32,6 +33,18 @@ export interface LiveConflict {
 }
 
 export const pendingKey = (gameId: number) => `lineuplab:basketball-live-pending:${gameId}`;
+/** Noted when the game kept on this device is known to match the server: it came from there, or its save was accepted. */
+export const seenKey = (gameId: number) => `lineuplab:basketball-live-seen:${gameId}`;
+/** The game the coach didn't keep, when they were asked to choose between this device's and the server's. */
+export const keptKey = (gameId: number) => `lineuplab:basketball-live-kept:${gameId}`;
+
+/** The server's game would replace one on this device that holds play it doesn't: the coach chooses. */
+export interface LiveChoice {
+  /** This device's game. */
+  mine: LiveState;
+  /** The game the other devices have. */
+  theirs: LiveState;
+}
 
 type Store = Pick<Storage, "getItem" | "setItem" | "removeItem">;
 
@@ -50,12 +63,15 @@ export interface LiveSyncOptions {
     activity: (a: LiveActivity) => void;
     online: (online: boolean) => void;
     conflict: (c: LiveConflict) => void;
+    /** Ask the coach which game to keep (null: answered, or no longer a question). */
+    choice?: (c: LiveChoice | null) => void;
     ready: () => void;
     gone: (gone: boolean) => void;
   };
   fetch?: typeof fetch;
   storage?: Store | null;
   later?: (fn: () => void, ms: number) => void;
+  now?: () => number;
 }
 
 export function createLiveSync(o: LiveSyncOptions) {
@@ -82,6 +98,83 @@ export function createLiveSync(o: LiveSyncOptions) {
   const clearPendingFlag = () => {
     try { store()?.removeItem(pendingKey(o.gameId)); } catch { /* storage unavailable */ }
   };
+  const now = o.now ?? (() => Date.now());
+
+  // The game on this device is replaced by the server's all the time (that is how a second device follows).
+  // That is right only for a copy known to match the server: one that came from it, or whose save it accepted.
+  // Such a copy carries the "seen" note. A copy without it (a game run by a coach who couldn't save, or from
+  // before the note existed) is compared first, and if it holds play the server's game doesn't, it stays and
+  // the coach is asked (lib/basketball-unsent.ts).
+  const seen = () => {
+    try { return store()?.getItem(seenKey(o.gameId)) === "1"; } catch { return true; }
+  };
+  const setSeen = (v: boolean) => {
+    try {
+      if (v) store()?.setItem(seenKey(o.gameId), "1");
+      else store()?.removeItem(seenKey(o.gameId));
+    } catch { /* storage unavailable */ }
+  };
+  /** The server's game, while the coach hasn't said which to keep. */
+  let held: RemoteLive | null = null;
+  /** A coach who can't save chose to keep looking at their own game: don't ask again on every change elsewhere. */
+  let keepingMine = false;
+  /** The server's latest game while `keepingMine`, to ask again with if this coach is given access. */
+  let aside: RemoteLive | null = null;
+  const putAside = (which: "device" | "server", state: LiveState) => {
+    try { store()?.setItem(keptKey(o.gameId), JSON.stringify({ which, at: now(), state })); } catch { /* storage full: the choice still stands */ }
+  };
+  /** Take the server's game, unless this device's copy holds play it doesn't. Returns whether it was taken. */
+  function takeRemote(live: RemoteLive): boolean {
+    const mine = o.localState?.() ?? null;
+    if (held || keepingMine || (mine && !seen() && holdsMore(mine, live.state, now()))) {
+      if (keepingMine) {
+        aside = live;
+        return false;
+      }
+      held = live;
+      if (mine) o.on.choice?.({ mine, theirs: live.state });
+      return false;
+    }
+    o.applyRemote(live.state);
+    setSeen(true);
+    return true;
+  }
+  /** The coach keeps this device's game: the other devices get it (if this coach can save), theirs is put aside here. */
+  function keepMine() {
+    const theirs = held;
+    if (!theirs) return;
+    held = null;
+    o.on.choice?.(null);
+    putAside("server", theirs.state);
+    const mine = o.localState?.() ?? null;
+    if (o.canWrite() && mine) push(mine, "kept the game on this device");
+    else {
+      keepingMine = true;
+      aside = theirs;
+    }
+  }
+  /** A coach who kept their game without being able to save it has been given access: ask again, so it can be sent. */
+  function askAgainIfNowAllowed() {
+    if (!keepingMine || !aside || !o.canWrite()) return;
+    const mine = o.localState?.() ?? null;
+    keepingMine = false;
+    held = aside;
+    aside = null;
+    if (mine) o.on.choice?.({ mine, theirs: held.state });
+  }
+  /** The coach takes the other devices' game: this device's is put aside here. */
+  function useTheirs() {
+    const theirs = held;
+    if (!theirs) return;
+    const mine = o.localState?.() ?? null;
+    if (mine) putAside("device", mine);
+    held = null;
+    keepingMine = false;
+    aside = null;
+    o.on.choice?.(null);
+    o.applyRemote(theirs.state);
+    setSeen(true);
+  }
 
   async function flush(): Promise<void> {
     if (!o.canWrite() || sending || !pending) return;
@@ -112,6 +205,8 @@ export function createLiveSync(o: LiveSyncOptions) {
         o.on.conflict({ name: body.replaced.updatedByName ?? "Another coach", change: body.replaced.lastChange ?? "a change", state: body.replaced.state, by: body.replaced.updatedBy });
       }
       o.on.activity({ name: o.name() ?? "You", change: item.change, at: Date.now(), mine: true });
+      // The server has what this device had when it was sent.
+      setSeen(true);
       if (pending === item) {
         pending = null;
         clearPendingFlag();
@@ -134,7 +229,18 @@ export function createLiveSync(o: LiveSyncOptions) {
 
   /** Share a local change (the latest one wins if several queue up offline). */
   function push(state: LiveState, change: string, opts: { takeClock?: boolean } = {}) {
-    if (!o.canWrite()) return; // view-only coaches follow along but don't change the game
+    if (!o.canWrite()) {
+      // View-only coaches follow along but don't change the game. A change made here anyway stays here only:
+      // this copy no longer matches the server's.
+      setSeen(false);
+      return;
+    }
+    // A change made while "which game?" is still open is made on this device's game: that is keeping it.
+    if (held) {
+      putAside("server", held.state);
+      held = null;
+      o.on.choice?.(null);
+    }
     pending = { state, change, takeClock: opts.takeClock || pending?.takeClock };
     try { store()?.setItem(pendingKey(o.gameId), "1"); } catch { /* storage unavailable */ }
     void flush();
@@ -150,6 +256,7 @@ export function createLiveSync(o: LiveSyncOptions) {
   /** One look for the other devices' changes. While the game is deleted, it looks even with a change waiting. */
   async function tick(visible = true): Promise<void> {
     if (!visible || (pending && !gone)) return;
+    askAgainIfNowAllowed();
     try {
       const since = version;
       const r = await doFetch(`${url}${since !== null ? `?since=${since}` : ""}`);
@@ -174,8 +281,18 @@ export function createLiveSync(o: LiveSyncOptions) {
           // On first load, changes made here while offline win; otherwise take theirs.
           if (!(first && localPending()) && !pending) {
             if (live.updatedBy !== o.me) {
+              if (takeRemote(live)) {
+                o.on.activity({ name: live.updatedByName ?? "Another coach", change: live.lastChange ?? "updated the game", at: Date.parse(live.updatedAt) || Date.now(), mine: false });
+              }
+            } else if (first && !o.localState?.()) {
+              // This device saved the game last, but no longer has its copy (browser data cleared, or another
+              // coach signed in here since): take it back. Otherwise the page shows a fresh game with Start,
+              // and pressing it would replace the game that was played.
               o.applyRemote(live.state);
-              o.on.activity({ name: live.updatedByName ?? "Another coach", change: live.lastChange ?? "updated the game", at: Date.parse(live.updatedAt) || Date.now(), mine: false });
+              setSeen(true);
+            } else if (first && !held) {
+              // The server's game is this device's own last save, and nothing is waiting here: they match.
+              setSeen(true);
             }
           }
         }
@@ -204,11 +321,18 @@ export function createLiveSync(o: LiveSyncOptions) {
     get pending() {
       return pending;
     },
+    keepMine,
+    useTheirs,
     /** Reset on the court display: clear the shared copy too. */
     async clear() {
       pending = null;
       version = null;
+      held = null;
+      keepingMine = false;
+      aside = null;
+      o.on.choice?.(null);
       clearPendingFlag();
+      setSeen(false);
       await doFetch(url, { method: "DELETE" }).catch(() => undefined);
     },
   };

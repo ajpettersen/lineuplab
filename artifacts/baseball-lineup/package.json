@@ -60,7 +60,15 @@
     "test:roster-lines": "node ./test/roster-lines.test.ts",
     "test:player-names": "node ./test/player-names.test.ts",
     "test:save-error": "node ./test/save-error.test.ts",
-    "test:invite-notice": "node ./test/invite-notice.test.ts"
+    "test:invite-notice": "node ./test/invite-notice.test.ts",
+    "test:lineup-stamp": "node ./test/lineup-stamp.test.ts",
+    "test:save-line": "node ./test/save-line.test.ts",
+    "test:basketball-plan-off": "node ./test/basketball-plan-off.test.ts",
+    "test:basketball-sub-label": "node ./test/basketball-sub-label.test.ts",
+    "test:team-name": "node ./test/team-name.test.ts",
+    "test:team-theme": "node ./test/team-theme.test.ts",
+    "test:basketball-unsent": "node ./test/basketball-unsent.test.ts",
+    "test:keep-unsent-game": "node ./test/keep-unsent-game.test.ts"
   },
   "devDependencies": {
     "@dnd-kit/core": "^6.3.1",

@@ -1,8 +1,10 @@
 import type { BasketballPlayer, BasketballRole, BasketballSettings, CourtSpot, HomePosition, RotationInput } from "@/lib/basketball-rotation";
 import type { TimeoutRule } from "@/lib/basketball-live";
+import { createStampBook } from "@/lib/lineup-stamp";
 import { fivesOrder, homeSpots, savedFives, savedStarterSpots, type Fives } from "@/lib/basketball-fives";
 import { DEFAULT_FAIRNESS, type FairnessRule } from "@/lib/basketball-fairness";
 import { DEFAULT_REBALANCE_RULES, type RebalanceRules } from "@/lib/basketball-rebalance";
+import { createSaveLine } from "@/lib/save-line";
 
 // The team's Bench Sheet setup (GET /api/basketball-rotation), shared by the
 // Bench Sheet page and the basketball court display.
@@ -109,6 +111,12 @@ export interface GameLineup {
   customShifts?: number[][] | null;
   /** The flex at the end of the game: its length (null = whole shifts, see flexShifts) and who's picked for it. */
   flex?: GameFlex | null;
+  /**
+   * When the saved lineup last changed, as the server gave it. It travels with the content: a save sends the
+   * stamp of the lineup its content was built from, so the server can tell if that one has been replaced.
+   * On a lineup handed to saveGameLineup: null = built on "no lineup yet"; left out = not known (the page's copy is asked).
+   */
+  updatedAt?: string | null;
 }
 
 export interface GameFlex {
@@ -164,16 +172,83 @@ export async function fetchGameLineup(gameId: number): Promise<GameLineup | null
   return normalizeLineup(((await r.json()) as { lineup: GameLineup | null }).lineup);
 }
 
-export async function saveGameLineup(gameId: number, lineup: GameLineup): Promise<void> {
-  const r = await fetch(`${BASE}/api/basketball-games/${gameId}/lineup`, {
-    method: "PUT",
-    headers: { "Content-Type": "application/json" },
-    body: JSON.stringify(lineup),
-  });
-  if (!r.ok) {
-    const body = (await r.json().catch(() => null)) as { error?: string } | null;
-    throw new Error(body?.error ?? `Couldn't save the lineup (${r.status})`);
+/** The saved lineup changed (on another device) after this page read it, so the save was refused and nothing was stored. */
+export class LineupChanged extends Error {
+  /** The lineup as it stands on the server now. */
+  readonly lineup: GameLineup | null;
+  /** This save was never sent: it was waiting behind one that was refused, and the coach has been told already. */
+  readonly behindRefusal: boolean;
+  constructor(lineup: GameLineup | null, behindRefusal = false) {
+    super(LINEUP_CHANGED.description);
+    this.name = "LineupChanged";
+    this.lineup = lineup;
+    this.behindRefusal = behindRefusal;
   }
+}
+export const LINEUP_CHANGED = { title: "This plan changed on another device", description: "Your change wasn't saved; make it again." } as const;
+
+/** What a page needs of the query client to save a lineup (so this file doesn't depend on react-query). */
+interface LineupCache {
+  getQueryData: (key: readonly unknown[]) => unknown;
+  setQueryData: (key: readonly unknown[], data: unknown) => unknown;
+  cancelQueries: (filters: { queryKey: readonly unknown[] }) => Promise<void>;
+}
+
+const stamps = createStampBook();
+
+/** The stamp of the page's copy: the saved lineup's, null when the page read "none", undefined (no check) when it hasn't read yet. */
+export function baseStamp(cached: unknown): string | null | undefined {
+  if (cached === undefined) return undefined;
+  if (cached === null) return null;
+  const at = (cached as GameLineup).updatedAt;
+  return typeof at === "string" && at ? at : undefined;
+}
+
+const inLine = createSaveLine();
+
+/**
+ * Save this game's lineup, unless it changed on another device since this page read it.
+ *
+ * The save says which saved lineup it was made on; the server refuses it (409) when that one has been replaced.
+ * Then the page's copy becomes the server's and LineupChanged is thrown, so the caller can say so. When it is
+ * stored, the page's copy becomes what was sent, with the new stamp, so the coach's next change is made on it.
+ * Saves for one game go out one at a time, each on the stamp the one before came back with. Once one is refused,
+ * those already waiting behind it are dropped unsent (LineupChanged with behindRefusal): they were made on the
+ * plan that is gone, and would otherwise be stored on top of the other device's.
+ */
+export function saveGameLineup(cache: LineupCache, gameId: number, lineup: GameLineup): Promise<void> {
+  const run = async (): Promise<void> => {
+    const key = gameLineupKey(gameId);
+    // A refetch still on its way would put an older copy back over what is about to be saved.
+    await cache.cancelQueries({ queryKey: key });
+    // The stamp of the lineup this content was built from, as the content carries it. Not the page's copy now:
+    // a re-read since then would give old content a fresh stamp (lib/lineup-stamp.ts).
+    const { updatedAt: builtOn, ...fields } = lineup;
+    const base = builtOn === undefined ? baseStamp(cache.getQueryData(key)) : stamps.toSend(gameId, builtOn);
+    const r = await fetch(`${BASE}/api/basketball-games/${gameId}/lineup`, {
+      method: "PUT",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify(base === undefined ? fields : { ...fields, baseUpdatedAt: base }),
+    });
+    const body = (await r.json().catch(() => null)) as { error?: string; updatedAt?: string; lineup?: GameLineup | null } | null;
+    if (r.status === 409) stamps.refused(gameId);
+    else if (r.ok && base !== undefined && typeof body?.updatedAt === "string") stamps.storedWith(gameId, base, body.updatedAt);
+    if (r.status === 409 && body && "lineup" in body) {
+      await cache.cancelQueries({ queryKey: key });
+      cache.setQueryData(key, body.lineup ?? null);
+      throw new LineupChanged(body.lineup ?? null);
+    }
+    if (!r.ok) throw new Error(body?.error ?? `Couldn't save the lineup (${r.status})`);
+    // A re-read that began while this save was on its way may carry the plan from before it: its answer is dropped.
+    await cache.cancelQueries({ queryKey: key });
+    cache.setQueryData(key, typeof body?.updatedAt === "string" ? { ...fields, updatedAt: body.updatedAt } : fields);
+  };
+  return inLine(
+    gameId,
+    run,
+    (err) => err instanceof LineupChanged,
+    () => new LineupChanged((cache.getQueryData(gameLineupKey(gameId)) as GameLineup | null | undefined) ?? null, true),
+  );
 }
 
 /** The coach's two fives for this game, or null when it's generated or follows a full plan. */

@@ -22,6 +22,7 @@ import { BASKETBALL_SEASON_KEY, fetchBasketballSeason, normalizeSeason } from "@
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { minuteTargets, paceOf, seasonBeforeGame } from "@/lib/basketball-targets";
 import { useLiveSync } from "@/lib/use-live-sync";
+import { gameLabel } from "@/lib/basketball-unsent";
 import { clearPendingStats, gameStatsPayload, hasPendingStats, queueStats, sendPendingStats } from "@/lib/basketball-stats-outbox";
 import { describeChange } from "@/lib/basketball-live-sync";
 import { putBackReplaced } from "@/lib/basketball-live-edit";
@@ -75,6 +76,8 @@ import {
   fetchBasketballSetup,
   fetchGameLineup,
   saveGameLineup,
+  LineupChanged,
+  LINEUP_CHANGED,
   timeoutRuleFor,
   type GameLineup,
   normalizeLineup,
@@ -1352,8 +1355,10 @@ export default function BasketballCourtDisplay({ framed = false }: { /** Already
           ids: ids ? ids.filter((id) => /^\d+$/.test(id)).map(Number) : gameLineup.flex?.ids ?? [],
         },
       };
+      const save = saveGameLineup(qc, gameId, next);
       qc.setQueryData(gameLineupKey(gameId), next);
-      saveGameLineup(gameId, next).catch((err) => {
+      save.catch((err) => {
+        if (err instanceof LineupChanged) return void (err.behindRefusal || toast({ variant: "destructive", ...LINEUP_CHANGED, duration: 12000 }));
         toastError(toast, "Couldn't save the flex", err);
         void qc.invalidateQueries({ queryKey: gameLineupKey(gameId) });
       });
@@ -1553,6 +1558,36 @@ export default function BasketballCourtDisplay({ framed = false }: { /** Already
               <Button size="sm" variant="ghost" className="h-7" onClick={sync.dismissConflict}>OK</Button>
             </span>
           )}
+        </div>
+      )}
+
+      {/* This device holds a game the other devices don't have, and theirs would have replaced it. Nothing is sent
+          or replaced until the coach chooses (lib/live-sync-engine.ts). */}
+      {sync.choice && (
+        <div role="alert" data-testid="court-which-game" className="flex shrink-0 flex-wrap items-center justify-center gap-x-3 gap-y-1.5 border-b border-red-700 bg-red-600 px-3 py-2 text-sm font-bold text-white pad:px-5 pad:text-base">
+          <span>
+            This device has a game the other devices don't: {gameLabel(sync.choice.mine, now)}.{" "}
+            <span className="font-semibold">Theirs: {gameLabel(sync.choice.theirs, now)}.</span>
+            {/* Keeping it doesn't send it for a coach who can't save: say so, or they'd think it was saved. */}
+            {!canWrite && <span className="font-semibold"> It can't be saved from this account: ask the head coach for edit access.</span>}
+          </span>
+          <span className="flex gap-2">
+            <Button
+              size="sm"
+              className="h-9 bg-white font-bold text-black hover:bg-white/90"
+              onClick={() => {
+                const mine = sync.choice?.mine;
+                sync.keepMine();
+                // The playing time goes with it (it is only sent when something changes).
+                if (mine && canWriteRef.current) syncGameStats(gameId, mine);
+              }}
+            >
+              {canWrite ? "Keep this one" : "Keep it here"}
+            </Button>
+            <Button size="sm" variant="outline" className="h-9 border-white bg-transparent font-bold text-white hover:bg-white/15 hover:text-white" onClick={sync.useTheirs}>
+              Use the other
+            </Button>
+          </span>
         </div>
       )}
 
