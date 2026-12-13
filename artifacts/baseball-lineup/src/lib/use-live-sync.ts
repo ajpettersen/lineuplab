@@ -1,7 +1,7 @@
 import { useEffect, useMemo, useRef, useState } from "react";
 import type { LiveState } from "@/lib/basketball-live";
 import { deviceId } from "@/lib/basketball-live-sync";
-import { createLiveSync, POLL_MS, type LiveActivity, type LiveConflict } from "@/lib/live-sync-engine";
+import { createLiveSync, POLL_MS, type LiveActivity, type LiveChoice, type LiveConflict } from "@/lib/live-sync-engine";
 
 export type { LiveActivity } from "@/lib/live-sync-engine";
 
@@ -48,6 +48,8 @@ export function useLiveSync({
   const [online, setOnline] = useState(true);
   const [conflict, setConflict] = useState<LiveConflict | null>(null);
   const [ready, setReady] = useState(false);
+  // This device has a game the other devices don't, and theirs would replace it: the coach chooses.
+  const [choice, setChoice] = useState<LiveChoice | null>(null);
   // The game was deleted (the server says it doesn't exist): nothing here can be saved to it.
   const [gone, setGone] = useState(false);
 
@@ -61,7 +63,7 @@ export function useLiveSync({
         canWrite: () => latest.current.canWrite,
         applyRemote: (s) => latest.current.applyRemote(s),
         localState: () => latest.current.localState?.() ?? null,
-        on: { clockDevice: setClockDevice, clockName: setClockName, activity: setActivity, online: setOnline, conflict: setConflict, ready: () => setReady(true), gone: setGone },
+        on: { clockDevice: setClockDevice, clockName: setClockName, activity: setActivity, online: setOnline, conflict: setConflict, choice: setChoice, ready: () => setReady(true), gone: setGone },
       }),
     [gameId, me],
   );
@@ -104,6 +106,12 @@ export function useLiveSync({
       setConflict(null);
     },
     dismissConflict: () => setConflict(null),
+    /** "This device has a game the other devices don't": the two games, until the coach chooses. */
+    choice,
+    /** Keep this device's game (the other devices get it, if this coach can save). */
+    keepMine: engine.keepMine,
+    /** Take the other devices' game (this device's is put aside on the device). */
+    useTheirs: engine.useTheirs,
     /** Reset on the court display: clear the shared copy too. */
     clear: engine.clear,
   };
