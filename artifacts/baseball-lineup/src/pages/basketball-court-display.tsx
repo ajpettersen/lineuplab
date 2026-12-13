@@ -1,5 +1,6 @@
 import { AddPlayerDialog, OvertimeDialog } from "@/components/basketball/overtime-dialogs";
 import { SpotSelect } from "@/components/basketball/spot-select";
+import { CourtAlerts, type CourtAlert } from "@/components/basketball/court-alerts";
 import { useCallback, useContext, useEffect, useMemo, useRef, useState } from "react";
 import { TileTaps, useTileTap } from "@/components/basketball/use-tile-tap";
 import {
@@ -564,6 +565,7 @@ export default function BasketballCourtDisplay({ framed = false }: { /** Already
     window.scrollTo(0, 0);
   };
   const pad = useMedia(PAD);
+  const landscape = useMedia("(orientation: landscape)");
   // An iPad showing the phone layout: Safari zoomed in, or sharing the screen.
   const [tooSmallHidden, setTooSmallHidden] = useState(false);
   const squeezedPad = !pad && !tooSmallHidden && navigator.maxTouchPoints > 1 && Math.min(screen.width, screen.height) >= 700;
@@ -1416,6 +1418,56 @@ export default function BasketballCourtDisplay({ framed = false }: { /** Already
     </main>
   );
 
+  // The one-screen iPad layout on its side has no free row at the top, so its messages lie over the sub line's words.
+  // After the final whistle that line is gone and they take a row of their own.
+  const alertsOver = pad && landscape && view.phase !== "final";
+  const alertsPlace = pad && landscape ? "flow" : "top";
+  const courtAlerts: CourtAlert[] = [
+    // This device holds a game the other devices don't have, and theirs would have replaced it. Nothing is sent or
+    // replaced until the coach chooses (lib/live-sync-engine.ts).
+    ...(sync.choice
+      ? [
+          {
+            id: "which-game",
+            tone: "red" as const,
+            question: true,
+            short: "Two games: which one?",
+            pill: "Two games",
+            full: (
+              <span data-testid="court-which-game">
+                This device has a game the other devices don't: {gameLabel(sync.choice.mine, now)}. Theirs: {gameLabel(sync.choice.theirs, now)}.
+                {/* Keeping it doesn't send it for a coach who can't save: say so, or they'd think it was saved. */}
+                {!canWrite && " It can't be saved from this account: ask the head coach for edit access."}
+              </span>
+            ),
+            actions: [
+              {
+                label: canWrite ? "Keep this one" : "Keep it here",
+                primary: true,
+                onClick: () => {
+                  const mine = sync.choice?.mine;
+                  sync.keepMine();
+                  // The playing time goes with it (it is only sent when something changes).
+                  if (mine && canWriteRef.current) syncGameStats(gameId, mine);
+                },
+              },
+              { label: "Use the other", onClick: sync.useTheirs },
+            ],
+          },
+        ]
+      : []),
+    // SLOT for the save bars (PR 126 "can't save", PR 131 "Not saved"): add each here, after the question and before
+    // the rest, as { id, tone, short, pill: "Not saved", full, actions }. Delete their in-page rows; nothing else changes.
+    // Fewer than five on court and someone could come in: the coach picks who.
+    ...(short > 0 && view.phase !== "pregame"
+      ? [{ id: "short", tone: "red" as const, short: `Only ${onIds.size} on court`, pill: `${onIds.size} on court`, full: `Only ${onIds.size} on court`, actions: [{ label: "Add a player", primary: true, onClick: () => setAddOpen(true) }] }]
+      : []),
+    // Start was tapped but nothing was played, and Set Lineup is different now.
+    ...(newLineup && canWrite
+      ? [{ id: "new-lineup", tone: "amber" as const, short: "Set Lineup has changed", pill: "New lineup", full: "Set Lineup is different from this game.", actions: [{ label: "Use the new lineup", primary: true, onClick: () => { setState(newLineup); setSelected(null); } }] }]
+      : []),
+  ];
+
   return (
     <div className="flex min-h-[100dvh] flex-col bg-background pb-[calc(4rem+env(safe-area-inset-bottom))] text-foreground pad:fixed pad:inset-0 pad:min-h-0 pad:overflow-hidden pad:overscroll-none pad:pb-0">
       {squeezedPad && (
@@ -1561,36 +1613,6 @@ export default function BasketballCourtDisplay({ framed = false }: { /** Already
         </div>
       )}
 
-      {/* This device holds a game the other devices don't have, and theirs would have replaced it. Nothing is sent
-          or replaced until the coach chooses (lib/live-sync-engine.ts). */}
-      {sync.choice && (
-        <div role="alert" data-testid="court-which-game" className="flex shrink-0 flex-wrap items-center justify-center gap-x-3 gap-y-1.5 border-b border-red-700 bg-red-600 px-3 py-2 text-sm font-bold text-white pad:px-5 pad:text-base">
-          <span>
-            This device has a game the other devices don't: {gameLabel(sync.choice.mine, now)}.{" "}
-            <span className="font-semibold">Theirs: {gameLabel(sync.choice.theirs, now)}.</span>
-            {/* Keeping it doesn't send it for a coach who can't save: say so, or they'd think it was saved. */}
-            {!canWrite && <span className="font-semibold"> It can't be saved from this account: ask the head coach for edit access.</span>}
-          </span>
-          <span className="flex gap-2">
-            <Button
-              size="sm"
-              className="h-9 bg-white font-bold text-black hover:bg-white/90"
-              onClick={() => {
-                const mine = sync.choice?.mine;
-                sync.keepMine();
-                // The playing time goes with it (it is only sent when something changes).
-                if (mine && canWriteRef.current) syncGameStats(gameId, mine);
-              }}
-            >
-              {canWrite ? "Keep this one" : "Keep it here"}
-            </Button>
-            <Button size="sm" variant="outline" className="h-9 border-white bg-transparent font-bold text-white hover:bg-white/15 hover:text-white" onClick={sync.useTheirs}>
-              Use the other
-            </Button>
-          </span>
-        </div>
-      )}
-
       <PlaysViewer
         open={page === "plays"}
         onClose={() => setPage("court")}
@@ -1626,21 +1648,6 @@ export default function BasketballCourtDisplay({ framed = false }: { /** Already
         </div>
       )}
 
-      {/* Start was tapped but nothing was played, and Set Lineup is different now. */}
-      {newLineup && canWrite && (
-        <div role="alert" className="flex shrink-0 flex-wrap items-center justify-between gap-x-3 gap-y-2 bg-amber-100 px-3 py-2 text-amber-950 pad:px-5 dark:bg-amber-900/40 dark:text-amber-100">
-          <span className="font-semibold">Set Lineup is different from this game.</span>
-          <Button onClick={() => { setState(newLineup); setSelected(null); }}>Use the new lineup</Button>
-        </div>
-      )}
-
-      {/* Fewer than five on court and someone could come in: the coach picks who. */}
-      {short > 0 && view.phase !== "pregame" && (
-        <div role="alert" className="flex shrink-0 flex-wrap items-center justify-between gap-x-3 gap-y-1 bg-red-600 px-3 py-2 text-white pad:px-5">
-          <span className="text-lg font-bold">Only {onIds.size} on court</span>
-          <Button className="bg-white font-bold text-black hover:bg-white/90" onClick={() => setAddOpen(true)}>Add a player</Button>
-        </div>
-      )}
       {addOpen && short > 0 && (
         <AddPlayerDialog
           onCourt={onIds.size}
@@ -1675,6 +1682,11 @@ export default function BasketballCourtDisplay({ framed = false }: { /** Already
         />
       )}
 
+      {/* Messages about the game itself lie over the page (components/basketball/court-alerts.tsx): on screen without
+          scrolling, and the court doesn't move when one appears. On an iPad on its side they lie over the words of the
+          sub line below instead, because its top row is full. */}
+      {!alertsOver && <CourtAlerts place={alertsPlace} alerts={courtAlerts} />}
+
       {/* Sub banner */}
       {view.phase !== "final" && (
         <div
@@ -1684,7 +1696,8 @@ export default function BasketballCourtDisplay({ framed = false }: { /** Already
             due ? "sub-due bg-amber-400 text-black" : headsUp || pickFlexSoon ? "bg-amber-100 text-amber-950 dark:bg-amber-900/40 dark:text-amber-100" : "bg-muted/60"
           }`}
         >
-          <div className="min-w-0 text-base leading-snug pad:text-lg">
+          <div className="relative min-w-0 text-base leading-snug pad:text-lg pad:landscape:flex-1">
+            {alertsOver && <CourtAlerts place="over" quiet={due} alerts={courtAlerts} />}
             {due ? (
               <>
                 <span className="mr-2 font-display text-xl font-bold uppercase pad:text-2xl">{flexNext ? "Closing five now" : "Sub now"}</span>
