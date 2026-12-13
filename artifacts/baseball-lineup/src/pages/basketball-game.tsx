@@ -41,6 +41,7 @@ import { GameSheetPrint } from "@/components/basketball/game-sheet-print";
 import { shortNames } from "@/lib/short-names";
 import { LineupColumns, type BenchTile, type FloorTile } from "@/components/basketball/lineup-columns";
 import { useToast } from "@/hooks/use-toast";
+import { changedSinceOpened, openedWith, type Opened } from "@/lib/opened-with";
 import { usePermission } from "@/hooks/use-permission";
 import { useTeamSettings } from "@/hooks/use-team-settings";
 import { toastError } from "@/lib/toast-error";
@@ -649,6 +650,16 @@ export default function BasketballGame() {
   const [scoreOpen, setScoreOpen] = useState(() => typeof window !== "undefined" && new URLSearchParams(window.location.search).get("complete") === "1");
   const [lineupOpen, setLineupOpen] = useState(false);
   const [flexOpen, setFlexOpen] = useState(false);
+  // "Log the result" and "Edit" save with the game's row version, and what is typed in them is typed against
+  // the game as it was when they opened. This page re-reads the game while they are open, so they hold on to
+  // the game they opened with (lib/opened-with.ts): a change made on another device since is then refused
+  // by the server, as it should be, and never saved over.
+  const scoreOpenedRef = useRef<Opened<NonNullable<typeof game>>>(null);
+  scoreOpenedRef.current = openedWith(scoreOpenedRef.current, scoreOpen, game);
+  const scoreOpened = scoreOpenedRef.current?.value ?? null;
+  const editOpenedRef = useRef<Opened<NonNullable<typeof game>>>(null);
+  editOpenedRef.current = openedWith(editOpenedRef.current, editOpen, game);
+  const editOpened = editOpenedRef.current?.value ?? null;
   // The closing five is picked in a window, from what the page showed when it opened: its save says so.
   const flexBuiltOn = useRef<string | null | undefined>(undefined);
 
@@ -1303,7 +1314,7 @@ export default function BasketballGame() {
       )}
 
       <QuickScoreDialog
-        game={scoreOpen ? { id, opponent: game.opponent, rowVersion: game.rowVersion, ourScore: game.ourScore ?? liveScore.us, opponentScore: game.opponentScore ?? liveScore.them } : null}
+        game={scoreOpen && scoreOpened ? { id, opponent: scoreOpened.opponent, rowVersion: scoreOpened.rowVersion, ourScore: scoreOpened.ourScore ?? liveScore.us, opponentScore: scoreOpened.opponentScore ?? liveScore.them, changed: changedSinceOpened(scoreOpened, game) } : null}
         onClose={() => setScoreOpen(false)}
       />
 
@@ -1316,21 +1327,23 @@ export default function BasketballGame() {
           onChanged={() => void qc.invalidateQueries({ queryKey: getGetGameQueryKey(id) })}
         />
       )}
-      {editOpen && (
+      {editOpen && editOpened && (
         <EditGameDialog
+          rowVersion={editOpened.rowVersion}
+          changed={changedSinceOpened(editOpened, game)}
           game={{
-            id: game.id,
-            opponent: game.opponent,
-            gameDate: game.gameDate,
-            location: game.location ?? null,
-            innings: game.innings,
-            status: game.status,
-            gameType: game.gameType ?? null,
-            competitiveness: game.competitiveness ?? null,
-            tournamentId: game.tournamentId ?? null,
-            bracketStage: game.bracketStage === "pool" || game.bracketStage === "bracket" ? game.bracketStage : null,
-            isChampionship: game.isChampionship === true,
-            notes: game.notes ?? null,
+            id: editOpened.id,
+            opponent: editOpened.opponent,
+            gameDate: editOpened.gameDate,
+            location: editOpened.location ?? null,
+            innings: editOpened.innings,
+            status: editOpened.status,
+            gameType: editOpened.gameType ?? null,
+            competitiveness: editOpened.competitiveness ?? null,
+            tournamentId: editOpened.tournamentId ?? null,
+            bracketStage: editOpened.bracketStage === "pool" || editOpened.bracketStage === "bracket" ? editOpened.bracketStage : null,
+            isChampionship: editOpened.isChampionship === true,
+            notes: editOpened.notes ?? null,
           }}
           onClose={() => setEditOpen(false)}
           onSaved={() => {

@@ -42,10 +42,19 @@ export type EditableGame = {
 
 export function EditGameDialog({
   game,
+  rowVersion,
+  changed,
   onClose,
   onSaved,
 }: {
   game: EditableGame;
+  /**
+   * The row version of the game this window opened with. When given, the save is refused if the game was
+   * changed on another device since (the basketball game page gives it; without it the save is as before).
+   */
+  rowVersion?: number | null;
+  /** Said in the window when the game has changed on another device since it opened. */
+  changed?: string | null;
   onClose: () => void;
   onSaved: () => void;
 }) {
@@ -90,7 +99,7 @@ export function EditGameDialog({
     try {
       const r = await fetch(`${BASE}/api/games/${game.id}`, {
         method: "PATCH",
-        headers: { "Content-Type": "application/json" },
+        headers: { "Content-Type": "application/json", ...(rowVersion != null ? { "If-Match": String(rowVersion) } : {}) },
         body: JSON.stringify({
           opponent: opponent.trim(),
           gameDate: new Date(gameDate).toISOString(),
@@ -109,6 +118,10 @@ export function EditGameDialog({
           isChampionship: showChampionship ? isChampionship : false,
         }),
       });
+      if (r.status === 409 && rowVersion != null) {
+        toast({ variant: "destructive", title: "Not saved", description: changed ?? "This game was changed on another device. Close and reopen to see it.", duration: 12000 });
+        return;
+      }
       if (!r.ok) throw new Error();
       await timeouts.save(game.id);
       toast({ title: "Game updated" });
@@ -280,6 +293,11 @@ export function EditGameDialog({
           </div>
         </div>
 
+        {changed && (
+          <p role="alert" data-testid="edit-game-changed" className="rounded-md border border-amber-500 bg-amber-100 px-3 py-2 text-sm font-semibold text-amber-950">
+            {changed}
+          </p>
+        )}
         <DialogFooter>
           <Button variant="outline" onClick={onClose}>Cancel</Button>
           <Button onClick={handleSave} disabled={saving}>

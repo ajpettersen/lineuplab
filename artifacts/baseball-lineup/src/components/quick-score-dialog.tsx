@@ -23,6 +23,8 @@ export interface ScoreGame {
   rowVersion?: number;
   ourScore?: number | null;
   opponentScore?: number | null;
+  /** Said in the window when the game has changed on another device since it opened (set by the page). */
+  changed?: string | null;
 }
 
 /**
@@ -87,6 +89,11 @@ function ScoreForm({ game, onClose }: { game: ScoreGame; onClose: () => void }) 
           <Input id="quick-theirs" type="number" min="0" inputMode="numeric" className="h-14 text-center text-2xl font-bold" value={theirs} onChange={(e) => setTheirs(e.target.value)} />
         </div>
       </div>
+      {game.changed && (
+        <p role="alert" data-testid="score-game-changed" className="mb-4 rounded-md border border-amber-500 bg-amber-100 px-3 py-2 text-sm font-semibold text-amber-950">
+          {game.changed}
+        </p>
+      )}
       <DialogFooter className="gap-2">
         <Button type="button" variant="outline" onClick={onClose}>Cancel</Button>
         <Button type="submit" disabled={!valid || updateGame.isPending} className="gap-2">
