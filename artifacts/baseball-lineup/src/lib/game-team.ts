@@ -11,7 +11,7 @@ export type Sport = "baseball" | "basketball";
 
 /** The server's answer. "not-on-team": the game is on a team this coach is no longer on. */
 export type GameTeam =
-  | { kind: "on"; ownerUserId: string; sport: Sport; teamName: string | null }
+  | { kind: "on"; ownerUserId: string; sport: Sport; teamName: string | null; teamShortName?: string | null }
   | { kind: "not-on-team" }
   | { kind: "missing" };
 
@@ -24,14 +24,54 @@ export async function readGameTeam(r: { status: number; ok: boolean; json: () =>
     throw new Error("GET game team refused (403)");
   }
   if (!r.ok) throw new Error(`GET game team failed (${r.status})`);
-  const b = (await r.json()) as { ownerUserId?: unknown; sport?: unknown; teamName?: unknown };
+  const b = (await r.json()) as { ownerUserId?: unknown; sport?: unknown; teamName?: unknown; teamShortName?: unknown };
   if (typeof b.ownerUserId !== "string") throw new Error("GET game team: no owner");
   return {
     kind: "on",
     ownerUserId: b.ownerUserId,
     sport: b.sport === "basketball" ? "basketball" : "baseball",
     teamName: typeof b.teamName === "string" ? b.teamName : null,
+    teamShortName: typeof b.teamShortName === "string" ? b.teamShortName : null,
   };
+}
+
+type Store = Pick<Storage, "getItem" | "setItem">;
+const namesKey = (gameId: number) => `lineuplab:game-team-names:${gameId}`;
+export interface TeamNames { teamName: string; teamShortName: string }
+
+/**
+ * The names the court display's header shows. On the game's team: the team's own settings, as before. Off it:
+ * the game's team's names (the active team's settings are another team's), from the server's answer, or the
+ * ones kept on the device the last time it answered (a coach taken off the team is no longer told them).
+ * Nothing known: empty, and the header says "Us".
+ */
+export function headerNames(f: { gameId: number; gameTeam: GameTeam | undefined; offTeam: boolean; settings: TeamNames; store: Store | null }): TeamNames {
+  const g = f.gameTeam;
+  if (g?.kind === "on" && (g.teamName || g.teamShortName)) {
+    const names = { teamName: g.teamName ?? "", teamShortName: g.teamShortName ?? "" };
+    try {
+      const json = JSON.stringify(names);
+      if (f.store?.getItem(namesKey(f.gameId)) !== json) f.store?.setItem(namesKey(f.gameId), json);
+    } catch { /* storage full or off */ }
+    if (f.offTeam) return names;
+  }
+  if (!f.offTeam) return f.settings;
+  try {
+    const kept = JSON.parse(f.store?.getItem(namesKey(f.gameId)) ?? "null") as Partial<TeamNames> | null;
+    if (kept) return { teamName: String(kept.teamName ?? ""), teamShortName: String(kept.teamShortName ?? "") };
+  } catch { /* nothing kept */ }
+  return { teamName: "", teamShortName: "" };
+}
+
+/**
+ * A baseball game opened while another team is active: the field display reads games through the active team,
+ * so it would show an empty game. Say whose game it is instead, with a switch. Only when the coach is still on
+ * that team (they can switch to it); decided when the page opens, like the sport.
+ */
+export function fieldOnOtherTeam(gameTeam: GameTeam | undefined, activeOwnerUserId: string | null | undefined): { ownerUserId: string; teamName: string } | null {
+  if (gameTeam?.kind !== "on" || gameTeam.sport !== "baseball" || !activeOwnerUserId) return null;
+  if (gameTeam.ownerUserId === activeOwnerUserId) return null;
+  return { ownerUserId: gameTeam.ownerUserId, teamName: gameTeam.teamName || "its team" };
 }
 
 /**
