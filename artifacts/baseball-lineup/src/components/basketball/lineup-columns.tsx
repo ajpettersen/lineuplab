@@ -97,19 +97,20 @@ export function LineupColumns({ starters, bench, canTrade, onTrade, tradeHint, l
   useEffect(() => {
     if (picked !== null && pick === null) setPicked(null);
   }, [picked, pick]);
-  // Escape with a player picked cancels the pick and nothing else. Caught on the window, before the dialog's own
-  // Escape (which closes it) can see the key.
+  // Escape with a player picked, or in the middle of a drag, cancels that and nothing else. Marked as handled on the
+  // window, before the dialog's own Escape (which closes it and throws away what was changed) sees the key. The key
+  // still reaches the drag library, which cancels the drag.
+  const busy = pick !== null || dragging !== null;
   useEffect(() => {
-    if (pick === null) return;
+    if (!busy) return;
     const onKey = (e: KeyboardEvent) => {
       if (e.key !== "Escape") return;
       e.preventDefault();
-      e.stopPropagation();
       setPicked(null);
     };
     window.addEventListener("keydown", onKey, true);
     return () => window.removeEventListener("keydown", onKey, true);
-  }, [pick]);
+  }, [busy]);
   const active = dragging ?? pick;
   const tap = (id: string) => {
     if (pick === null) setPicked(id);
