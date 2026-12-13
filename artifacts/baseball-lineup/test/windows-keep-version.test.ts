@@ -78,6 +78,30 @@ function page() {
   assert.equal(p.window()?.rowVersion, 1);
 }
 
+// The page's own timer: a window left open for 45 seconds sees three re-reads, 15 seconds apart, with the
+// coach touching nothing. Scored on another device after the first: refused and told. Nothing changed: saves.
+for (const otherDeviceScores of [true, false]) {
+  reset();
+  const p = page();
+  p.load();
+  p.open();
+  for (let sec = 15; sec <= 45; sec += 15) {
+    if (otherDeviceScores && sec === 30) patch(1, { status: "completed", ourScore: 40, opponentScore: 10 });
+    p.load();
+    assert.equal(p.window()?.rowVersion, 1, `at ${sec} s the window still holds the game it opened with`);
+  }
+  const saved = patch(p.window()!.rowVersion, { status: "completed", ourScore: 31, opponentScore: 22 });
+  if (otherDeviceScores) {
+    assert.equal(saved, 409);
+    assert.deepEqual([server.game.ourScore, server.game.opponentScore], [40, 10]);
+    assert.equal(p.note(), "This game was changed on another device: Final 40–10. Close and reopen to see it.");
+  } else {
+    assert.equal(saved, 200);
+    assert.deepEqual([server.game.ourScore, server.game.opponentScore], [31, 22]);
+    assert.equal(p.note(), null);
+  }
+}
+
 // The words: a change that isn't a final score says so without one; no versions to compare says nothing.
 assert.equal(changedSinceOpened({ rowVersion: 1 }, { rowVersion: 2, status: "scheduled" }), "This game was changed on another device. Close and reopen to see it.");
 assert.equal(changedSinceOpened({ rowVersion: 1 }, { rowVersion: 2, status: "completed", ourScore: 0, opponentScore: 0 }), "This game was changed on another device: Final 0–0. Close and reopen to see it.");

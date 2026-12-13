@@ -578,7 +578,8 @@ export default function BasketballGame() {
   // while it is showing: one request each time. A return that says both "shown" and "focus" asks once, and a
   // request already out is not started again. A page that just sat open used to ask nothing, so a game finished
   // on another device stayed "Log the result". The answer only replaces the game's own facts on the page:
-  // windows the coach has open (Edit Lineup, the score, who played) keep what was typed in them.
+  // windows the coach has open (Edit Lineup, the score, who played) keep what was typed in them, and the score
+  // and Edit windows keep the game they opened with, so they save with its version (lib/opened-with.ts).
   useEffect(() => {
     if (!id) return;
     let last = Date.now();
