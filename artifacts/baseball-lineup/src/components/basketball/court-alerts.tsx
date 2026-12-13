@@ -6,13 +6,15 @@ import { ChevronDown, X } from "lucide-react";
  * One message about the game itself, shown in the court display's alerts strip.
  *
  * `question` is for a choice the coach must make before anything else (which of two games to keep): it can't be
- * hidden and always comes first. Everything else can sit for minutes, so it has Hide, which shrinks
+ * hidden and always comes first. `noHide` is for a message that needs one answer (OK, Undo) and then goes: no Hide,
+ * and it isn't shrunk to a pill while a sub is due. Everything else can sit for minutes, so it has Hide, which shrinks
  * it to a coloured pill with a word on it (`pill`) beside Exit.
  */
 export type CourtAlert = {
   id: string;
   tone: "red" | "amber";
   question?: boolean;
+  noHide?: boolean;
   /** A few words: what shows where the strip is narrow. */
   short: string;
   /** A word or two for the pill, e.g. "Not saved", "4 on court". */
@@ -35,6 +37,9 @@ const TONE = {
  * Keyboard presses always count.
  */
 export const ARM_MS = 500;
+/** When each thing to press came to be where it is: shared, so a strip that moves to another place keeps it. */
+const SINCE = new Map<string, number>();
+let strips = 0;
 
 /**
  * The court display's alerts strip: one message at a time, in the order given (most serious first); "+N" steps to
@@ -47,8 +52,7 @@ export const ARM_MS = 500;
  * - `place="over"` (iPad on its side, where the top row is full): over the words of the "Next sub" line, leaving that
  *   line's buttons uncovered. Render this component INSIDE that line's text box, which must be `relative`. While a
  *   sub is due (`quiet`), a message that can be hidden shows as its pill, so "Sub now" is never covered by it.
- * - `place="flow"`: an ordinary row in the page. Only for an iPad on its side after the final whistle, when the sub
- *   line is gone.
+ *   After the final whistle the page keeps that line's box, empty, for it.
  */
 export function CourtAlerts({
   alerts,
@@ -57,7 +61,7 @@ export function CourtAlerts({
   pillsHost = null,
 }: {
   alerts: CourtAlert[];
-  place: "slot" | "top" | "over" | "flow";
+  place: "slot" | "top" | "over";
   quiet?: boolean;
   pillsHost?: HTMLElement | null;
 }) {
@@ -81,7 +85,7 @@ export function CourtAlerts({
     // eslint-disable-next-line react-hooks/exhaustive-deps -- by id, not by the array's identity
   }, [ids]);
 
-  const isPill = (a: CourtAlert) => !a.question && (hidden.has(a.id) || (quiet && opened !== a.id));
+  const isPill = (a: CourtAlert) => !a.question && !a.noHide && (hidden.has(a.id) || (quiet && opened !== a.id));
   const open = alerts.filter((a) => !isPill(a));
   const pills = alerts.filter(isPill);
   const shown = open.length ? open[Math.min(step, open.length - 1) % open.length] : null;
@@ -89,7 +93,18 @@ export function CourtAlerts({
 
   // When each thing the coach could press came to be where it is. Keyed by message, not by render, so a message
   // whose words change (the other game's score going up) doesn't start the wait again.
-  const since = useRef(new Map<string, number>());
+  // Kept outside the component, so a strip that moves to another place (an iPad turning) doesn't start the wait
+  // again. Forgotten once no strip has been on screen for a second, so a game opened later starts fresh.
+  const since = useRef(SINCE);
+  useEffect(() => {
+    strips++;
+    return () => {
+      strips--;
+      setTimeout(() => {
+        if (strips === 0) SINCE.clear();
+      }, 1000);
+    };
+  }, []);
   const seen = new Set<string>();
   const mark = (key: string) => {
     seen.add(key);
@@ -168,7 +183,7 @@ export function CourtAlerts({
             +{open.length - 1}
           </button>
         )}
-        {!shown.question && (
+        {!shown.question && !shown.noHide && (
           <button type="button" onClick={guarded(front, () => hide(shown))} className={`${btn} min-w-11 ${tone.other}`} aria-label={`Hide: ${shown.pill}`}>
             <X className="h-4 w-4" aria-hidden="true" />
           </button>
@@ -210,13 +225,6 @@ export function CourtAlerts({
           {strip}
           {pillRow && pillsHost && createPortal(pillRow, pillsHost)}
         </>
-      ) : place === "flow" ? (
-        (strip || pillRow) && (
-          <div className="flex shrink-0 items-start">
-            {pillRow}
-            {strip}
-          </div>
-        )
       ) : pad ? (
         <>
           {pillRow && <div className="pointer-events-none fixed left-[4.5rem] z-40 flex" style={{ top: "env(safe-area-inset-top)" }}>{pillRow}</div>}
