@@ -2261,17 +2261,18 @@ export default function BasketballCourtDisplay({ framed = false }: { /** Already
       >
       <TileTaps.Provider value={taps}>
       <main
-        className={`flex flex-1 flex-col gap-2 p-2 pad:grid pad:min-h-0 pad:gap-3 pad:px-5 pad:py-3 low:py-1.5 pad:portrait:grid-rows-[minmax(0,1fr)_auto] pad:landscape:grid-cols-[minmax(0,1.15fr)_minmax(0,1fr)] pad:landscape:grid-rows-1`}
+        className={`flex flex-1 flex-col gap-2 p-2 side:flex-row side:items-start pad:grid pad:min-h-0 pad:gap-3 pad:px-5 pad:py-3 low:py-1.5 pad:portrait:grid-rows-[minmax(0,1fr)_auto] pad:landscape:grid-cols-[minmax(0,1.15fr)_minmax(0,1fr)] pad:landscape:grid-rows-1`}
       >
-        {/* Court: as big as the space allows, keeping its shape. */}
-        <section className="pad:flex pad:min-h-0 pad:items-center pad:justify-center pad:[container-type:size]" aria-label="On court">
+        {/* Court: as big as the space allows, keeping its shape. A phone on its side has the bench beside it, not below,
+            so every spot and every bench player fit on screen together. */}
+        <section className="side:w-60 side:shrink-0 pad:flex pad:min-h-0 pad:items-center pad:justify-center pad:[container-type:size]" aria-label="On court">
           <div className="mx-auto aspect-[500/470] w-full max-w-[min(100%,max(30dvh,15rem))] pad:mx-0 pad:w-[min(100cqw,calc(100cqh*500/470))] pad:max-w-none">
             <HalfCourt spots={spots} nameOf={nameOf} selected={selected} foulCount={(id) => foulsOf(view, id)} minutesOf={(id) => fmt(view.playedSec[id] ?? 0)} onTap={tapPlayer} />
           </div>
         </section>
 
         {/* Bench, most owed first. Phones: small chips. */}
-        <section className="flex min-h-0 flex-col gap-1.5" aria-label="Bench">
+        <section className="flex min-h-0 flex-col gap-1.5 side:min-w-0 side:flex-1" aria-label="Bench">
           {spots.some((s) => s.spot === null) && (
             <p className="text-center text-sm">Also on court: {joinNames(spots.filter((s) => s.spot === null).map((s) => nameOf(s.id)))}</p>
           )}
