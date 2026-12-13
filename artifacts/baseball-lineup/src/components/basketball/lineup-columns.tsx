@@ -1,5 +1,5 @@
 import { useTileTap } from "@/components/basketball/use-tile-tap";
-import { useState, type ReactNode } from "react";
+import { useEffect, useState, type ReactNode } from "react";
 import { createPortal } from "react-dom";
 import { DndContext, DragOverlay, MouseSensor, TouchSensor, pointerWithin, useDraggable, useDroppable, useSensor, useSensors } from "@dnd-kit/core";
 import { SpotSelect } from "@/components/basketball/spot-select";
@@ -92,8 +92,25 @@ export function LineupColumns({ starters, bench, canTrade, onTrade, tradeHint, l
   );
   const everyone = [...starters.filter((t): t is FloorTile => t !== null), ...bench];
   const nameOf = (id: string) => everyone.find((t) => t.id === id)?.name ?? "";
-  // The picked player left (marked away): forget the pick.
+  // The picked player left (marked away): forget the pick, for good, so ticking them back doesn't bring it back.
   const pick = picked !== null && everyone.some((t) => t.id === picked) ? picked : null;
+  useEffect(() => {
+    if (picked !== null && pick === null) setPicked(null);
+  }, [picked, pick]);
+  // Escape with a player picked, or in the middle of a drag, cancels that and nothing else. Marked as handled on the
+  // window, before the dialog's own Escape (which closes it and throws away what was changed) sees the key. The key
+  // still reaches the drag library, which cancels the drag.
+  const busy = pick !== null || dragging !== null;
+  useEffect(() => {
+    if (!busy) return;
+    const onKey = (e: KeyboardEvent) => {
+      if (e.key !== "Escape") return;
+      e.preventDefault();
+      setPicked(null);
+    };
+    window.addEventListener("keydown", onKey, true);
+    return () => window.removeEventListener("keydown", onKey, true);
+  }, [busy]);
   const active = dragging ?? pick;
   const tap = (id: string) => {
     if (pick === null) setPicked(id);
