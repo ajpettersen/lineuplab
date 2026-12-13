@@ -27,6 +27,26 @@ export function cantSaveHere(f: CantSaveFacts): boolean {
   return !f.loading && !f.canWrite && f.ownData;
 }
 
+/**
+ * The app doesn't know yet whether this coach can save: Start stays off (pressing it as a coach who turns out
+ * to be read-only would run a game that is never saved). The team request gives up after a few tries, so the
+ * page keeps asking for as long as this lasts, and says so; otherwise a head coach on a new device with a bad
+ * connection at page open was left with a dead Start button and no words.
+ */
+export const CHECKING_NOTE = "Checking your access… Start is off until this device hears back.";
+/** While the role is unknown: how often the page asks again. */
+export const ROLE_ASK_MS = 4_000;
+/** A team request that has been out this long is given up on and replaced. */
+export const ROLE_ASK_STUCK_MS = 12_000;
+/** The words wait this long, so an ordinary page open doesn't flash them. */
+export const CHECKING_NOTE_AFTER_MS = 1_500;
+/** While the "can't save" bar shows: how often the role is read again, so it clears by itself when access is given. */
+export const CANT_SAVE_RECHECK_MS = 15_000;
+
+export function accessUnknown(f: CantSaveFacts): boolean {
+  return f.loading;
+}
+
 /** Ask the server for the role again when the page opens: the copy on the device says "can't save" and may be out of date. */
 export function shouldAskAgain(f: CantSaveFacts & { fresh: boolean }): boolean {
   return cantSaveHere(f) && !f.fresh;

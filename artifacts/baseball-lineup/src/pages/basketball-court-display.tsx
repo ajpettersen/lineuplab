@@ -25,7 +25,8 @@ import { putBackReplaced } from "@/lib/basketball-live-edit";
 import { useTeamContext } from "@/hooks/use-team-context";
 import { usePermission } from "@/hooks/use-permission";
 import { useAuth } from "@/lib/auth";
-import { CANT_SAVE_NOTE, cantSaveHere, shouldAskAgain } from "@/lib/court-cant-save";
+import { teamContextQueryKey as TEAM_KEY } from "@/hooks/use-team-context";
+import { CANT_SAVE_NOTE, CANT_SAVE_RECHECK_MS, CHECKING_NOTE, CHECKING_NOTE_AFTER_MS, ROLE_ASK_MS, ROLE_ASK_STUCK_MS, accessUnknown, cantSaveHere, shouldAskAgain } from "@/lib/court-cant-save";
 import { getGetGameQueryKey, useGetGame } from "@workspace/api-client-react";
 import {
   ArrowLeft,
@@ -606,7 +607,7 @@ export default function BasketballCourtDisplay({ framed = false }: { /** Already
   const audio = useRef<AudioContext | null>(null);
 
   // Second-coach mode: the live game is shared with other coaches' devices.
-  const { data: teamCtx, isLoading: teamLoading, dataUpdatedAt: teamReadAt, refetch: refetchTeam } = useTeamContext();
+  const { data: teamCtx, isLoading: teamLoading, dataUpdatedAt: teamReadAt, refetch: refetchTeam, fetchStatus: teamFetch } = useTeamContext();
   const canWrite = usePermission().can("partial");
   const { userId: signedInAs } = useAuth();
   // Read when a change is made, not when setState was created (permissions load after the first render).
@@ -642,6 +643,43 @@ export default function BasketballCourtDisplay({ framed = false }: { /** Already
     askedAgain.current = true;
     void refetchTeam();
   }, [askAgain, refetchTeam]);
+  // Not known yet whether this coach can save (nothing kept on the device, and the server hasn't answered):
+  // Start is off meanwhile. The team request gives up after a few tries, so keep asking for as long as the
+  // page is open, and say so once it has lasted a moment.
+  // A request that failed is tried again by the app only while the window has focus; without it the request
+  // sits "paused" for good (until the tab is left and shown again), which is what left Start dead. So: leave a
+  // request that is really out alone, and replace a paused or finished one with a new one.
+  const teamFetchRef = useRef({ status: teamFetch, since: Date.now() });
+  if (teamFetchRef.current.status !== teamFetch) teamFetchRef.current = { status: teamFetch, since: Date.now() };
+  const askRole = useCallback(
+    (force = false) => {
+      const { status, since } = teamFetchRef.current;
+      // A request that has been "out" longer than any real one is not trusted either.
+      if (status === "fetching" && !force && Date.now() - since < ROLE_ASK_STUCK_MS) return;
+      if (status === "idle") return void refetchTeam();
+      // A paused (or stuck) request with nothing loaded yet is not replaced by asking again: drop it first.
+      void qc.cancelQueries({ queryKey: TEAM_KEY }).then(() => refetchTeam());
+    },
+    [refetchTeam, qc],
+  );
+  const checkingAccess = accessUnknown(saveFacts);
+  const [saysChecking, setSaysChecking] = useState(false);
+  useEffect(() => {
+    if (!checkingAccess) return void setSaysChecking(false);
+    const say = setTimeout(() => setSaysChecking(true), CHECKING_NOTE_AFTER_MS);
+    const again = setInterval(() => askRole(), ROLE_ASK_MS);
+    return () => {
+      clearTimeout(say);
+      clearInterval(again);
+    };
+  }, [checkingAccess, askRole]);
+  // The "can't save" bar clears by itself when the head coach gives access: the app otherwise reads the role
+  // again only when the tab is hidden and shown, so the bar stayed and presses were refused until a reload.
+  useEffect(() => {
+    if (!cantSave) return;
+    const again = setInterval(() => askRole(), CANT_SAVE_RECHECK_MS);
+    return () => clearInterval(again);
+  }, [cantSave, askRole]);
   const cantSaveRef = useRef(cantSave);
   cantSaveRef.current = cantSave;
   const saidCantSave = useRef(0);
@@ -1563,6 +1601,13 @@ export default function BasketballCourtDisplay({ framed = false }: { /** Already
         {basketRow()}
       </header>
 
+      {/* Not known yet whether this coach can save: Start is off, and this says why. */}
+      {checkingAccess && saysChecking && (
+        <div role="status" data-testid="court-checking-access" className="flex shrink-0 flex-wrap items-center justify-center gap-x-3 gap-y-1 border-b border-amber-500 bg-amber-300 px-3 py-1.5 text-center text-sm font-bold leading-tight text-black pad:px-5 pad:py-2 pad:text-base">
+          <span>{CHECKING_NOTE}</span>
+          <Button size="sm" variant="outline" className="h-11 border-black/40 bg-white px-4 text-black hover:bg-white/90" onClick={() => askRole(true)}>Try again</Button>
+        </div>
+      )}
       {/* This coach can't save here: said all game long, before Start too. */}
       {cantSave && (
         <div role="status" data-testid="court-cant-save" className="shrink-0 border-b border-amber-500 bg-amber-300 px-3 py-1.5 text-center text-sm font-bold leading-tight text-black pad:px-5 pad:py-2 pad:text-base">
