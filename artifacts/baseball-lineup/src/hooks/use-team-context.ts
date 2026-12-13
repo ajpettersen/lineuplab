@@ -109,6 +109,8 @@ export function useTeamContext() {
     queryKey: teamContextQueryKey,
     queryFn: () => fetchJson<TeamContext>(`${BASE}/api/team/context`),
     staleTime: 30_000,
+    // A 401 (nobody signed in) won't cure itself: don't try again. Other failures get the usual retries.
+    retry: (failures, error) => (error as { status?: unknown } | null)?.status !== 401 && failures < 3,
   });
 }
 

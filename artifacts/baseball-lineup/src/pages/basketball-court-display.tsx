@@ -611,7 +611,7 @@ export default function BasketballCourtDisplay({ framed = false }: { /** Already
   const audio = useRef<AudioContext | null>(null);
 
   // Second-coach mode: the live game is shared with other coaches' devices.
-  const { data: teamCtx, isLoading: teamLoading, dataUpdatedAt: teamReadAt, refetch: refetchTeam, fetchStatus: teamFetch, error: teamError } = useTeamContext();
+  const { data: teamCtx, isLoading: teamLoading, dataUpdatedAt: teamReadAt, refetch: refetchTeam, fetchStatus: teamFetch, error: teamError, failureReason: teamFailure } = useTeamContext();
   const canWrite = usePermission().can("partial");
   const { userId: signedInAs, refresh: refreshSignIn } = useAuth();
   // Read when a change is made, not when setState was created (permissions load after the first render).
@@ -637,11 +637,16 @@ export default function BasketballCourtDisplay({ framed = false }: { /** Already
   // A coach who can't save here (read-only, or uploads only) watches the game another device runs: the bar says
   // so, and nothing they press changes the game on their own screen (lib/court-cant-save.ts). Before, their taps
   // ran a whole game that was never sent anywhere, with nothing saying so.
+  // The first 401 counts (failureReason is set as soon as a try fails; error only after the last try), and it
+  // is kept: replacing a stuck request, or a cancelled retry, must not forget it. Only the role arriving ends it.
+  const saw401 = useRef(false);
+  if (statusOf(teamFailure) === 401 || statusOf(teamError) === 401) saw401.current = true;
+  if (teamCtx && !teamFailure && !teamError) saw401.current = false;
   const saveFacts = {
     canWrite,
     loading: teamLoading || !teamCtx,
     ownData: !!teamCtx && !!signedInAs && teamCtx.userId === signedInAs,
-    signedOut: statusOf(teamError) === 401,
+    signedOut: saw401.current,
   };
   const cantSave = cantSaveHere(saveFacts);
   // The role may be the copy this device kept from last time: ask the server once, in case they've been raised since.
@@ -662,6 +667,9 @@ export default function BasketballCourtDisplay({ framed = false }: { /** Already
   if (teamFetchRef.current.status !== teamFetch) teamFetchRef.current = { status: teamFetch, since: Date.now() };
   const askRole = useCallback(
     (force = false) => {
+      // The server said nobody is signed in: asking again can't help (and replacing the request would discard
+      // that answer). The sign-in page is next.
+      if (saw401.current) return;
       const { status, since } = teamFetchRef.current;
       // A request that has been "out" longer than any real one is not trusted either.
       if (status === "fetching" && !force && Date.now() - since < ROLE_ASK_STUCK_MS) return;
