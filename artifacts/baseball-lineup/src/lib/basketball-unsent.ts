@@ -50,3 +50,8 @@ export function gameLabel(s: LiveState, now: number): string {
   const when = v.phase === "final" ? "FINAL" : v.phase === "halftime" ? "HALFTIME" : v.phase === "pregame" ? "NOT STARTED" : periodName(v.half, periodsOf(v.settings)).toUpperCase();
   return `${when} ${v.score?.us ?? 0}–${v.score?.them ?? 0}`;
 }
+
+/** What the other devices are told when a coach keeps their own device's game over the shared one. */
+export function takenOverNote(name: string, label: string): string {
+  return `${name}'s device replaced this game with its own: ${label}.`;
+}

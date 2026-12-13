@@ -1,6 +1,6 @@
 // When the court display treats a coach as "can watch, can't save".
 import assert from "node:assert/strict";
-import { CANT_SAVE_NOTE, cantSaveHere, shouldAskAgain } from "../src/lib/court-cant-save.ts";
+import { CANT_SAVE_NOTE, cantSaveHere, refusedNote, shouldAskAgain } from "../src/lib/court-cant-save.ts";
 
 const readOnly = { canWrite: false, loading: false, ownData: true };
 
@@ -36,4 +36,8 @@ assert.equal(shouldAskAgain({ ...readOnly, loading: true, fresh: false }), false
 }
 
 assert.equal(CANT_SAVE_NOTE, "You can watch this game but not save it. Ask the head coach for edit access.");
+// A refused save is never called "offline" and never promises to sync.
+assert.equal(refusedNote({ why: "no-access", change: "Tigers +3" }), "Not saved: Tigers +3. You no longer have edit access.");
+assert.match(refusedNote({ why: "signed-out", change: "Tigers +3" }), /sign-in has ended.*kept on this device/);
+for (const why of ["no-access", "signed-out"] as const) assert.doesNotMatch(refusedNote({ why, change: "x" }), /offline|sync/i);
 console.log("court-cant-save: ok");
