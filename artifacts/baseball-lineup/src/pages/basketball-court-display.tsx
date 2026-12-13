@@ -702,6 +702,9 @@ export default function BasketballCourtDisplay({ framed = false }: { /** Already
   }, [cantSave, askRole]);
   const cantSaveRef = useRef(cantSave);
   cantSaveRef.current = cantSave;
+  // "The game went on without the changes made here": until the coach answers, nothing of this device's goes up.
+  const lateAskRef = useRef(false);
+  lateAskRef.current = !!sync.choice?.late;
   const saidCantSave = useRef(0);
 
   const setState = useCallback(
@@ -753,6 +756,7 @@ export default function BasketballCourtDisplay({ framed = false }: { /** Already
     const tick = setInterval(() => setNow(Date.now()), 500);
     const persist = setInterval(() => saveState(gameId, settle(state, Date.now())), 5000);
     const sync = setInterval(() => {
+      if (lateAskRef.current) return;
       if (canWrite || hasPendingStats(gameId)) syncGameStats(gameId, settle(state, Date.now()));
     }, SYNC_EVERY_MS);
     return () => {
@@ -764,6 +768,8 @@ export default function BasketballCourtDisplay({ framed = false }: { /** Already
   // Keep trying to send totals that didn't go through, even with the clock stopped.
   useEffect(() => {
     const retry = setInterval(() => {
+      // Not while the coach is being asked whose game stands: this device's playing time goes with its game.
+      if (lateAskRef.current) return;
       if (hasPendingStats(gameId)) void sendPendingStats(gameId).catch(() => undefined);
     }, RETRY_STATS_MS);
     return () => clearInterval(retry);
@@ -1677,15 +1683,32 @@ export default function BasketballCourtDisplay({ framed = false }: { /** Already
       {sync.choice && (
         <div role="alert" data-testid="court-which-game" className="flex shrink-0 flex-wrap items-center justify-center gap-x-3 gap-y-1.5 border-b border-red-700 bg-red-600 px-3 py-2 text-sm font-bold text-white pad:px-5 pad:text-base">
           <span>
-            This device has a game the other devices don't: {gameLabel(sync.choice.mine, now)}.{" "}
+            {sync.choice.late
+              ? <>While you couldn't save, the game went on without the changes made here. This device: {gameLabel(sync.choice.mine, now)}.{" "}</>
+              : <>This device has a game the other devices don't: {gameLabel(sync.choice.mine, now)}.{" "}</>}
             <span className="font-semibold">Theirs: {gameLabel(sync.choice.theirs, now)}.</span>
             {/* Keeping it doesn't send it for a coach who can't save: say so, or they'd think it was saved. */}
             {!canWrite && <span className="font-semibold"> It can't be saved from this account: ask the head coach for edit access.</span>}
           </span>
           <span className="flex gap-2">
+            {/* After a refusal the game being played is the one offered first. */}
+            {sync.choice.late && (
+              <Button
+                size="sm"
+                className="h-11 bg-white px-4 font-bold text-black hover:bg-white/90"
+                onClick={() => {
+                  // The playing time recorded here belongs to the game being given up.
+                  clearPendingStats(gameId);
+                  sync.useTheirs();
+                }}
+              >
+                Use theirs
+              </Button>
+            )}
             <Button
               size="sm"
-              className="h-9 bg-white font-bold text-black hover:bg-white/90"
+              variant={sync.choice.late ? "outline" : "default"}
+              className={sync.choice.late ? "h-11 border-white bg-transparent px-4 font-bold text-white hover:bg-white/15 hover:text-white" : "h-9 bg-white font-bold text-black hover:bg-white/90"}
               onClick={() => {
                 const mine = sync.choice?.mine;
                 sync.keepMine();
@@ -1693,11 +1716,13 @@ export default function BasketballCourtDisplay({ framed = false }: { /** Already
                 if (mine && canWriteRef.current) syncGameStats(gameId, mine);
               }}
             >
-              {canWrite ? "Keep this one" : "Keep it here"}
+              {sync.choice.late ? "Keep mine" : canWrite ? "Keep this one" : "Keep it here"}
             </Button>
-            <Button size="sm" variant="outline" className="h-9 border-white bg-transparent font-bold text-white hover:bg-white/15 hover:text-white" onClick={sync.useTheirs}>
-              Use the other
-            </Button>
+            {!sync.choice.late && (
+              <Button size="sm" variant="outline" className="h-9 border-white bg-transparent font-bold text-white hover:bg-white/15 hover:text-white" onClick={sync.useTheirs}>
+                Use the other
+              </Button>
+            )}
           </span>
         </div>
       )}
