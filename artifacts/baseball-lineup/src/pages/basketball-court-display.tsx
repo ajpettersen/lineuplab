@@ -17,7 +17,8 @@ import {
 } from "@dnd-kit/core";
 import { underFinger } from "@/components/basketball/drag-copy";
 import { DRAG_COPY_BOX } from "@/lib/drag-under-finger";
-import { Link, useRoute } from "wouter";
+import { Link, useLocation, useRoute } from "wouter";
+import { rememberReturnUrl } from "@/lib/return-url";
 import { BASKETBALL_SEASON_KEY, fetchBasketballSeason, normalizeSeason } from "@/lib/basketball-season";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { minuteTargets, paceOf, seasonBeforeGame } from "@/lib/basketball-targets";
@@ -707,6 +708,15 @@ export default function BasketballCourtDisplay({ framed = false }: { /** Already
   // The sign-in ended before the role was known: stop asking, and have the app look at the sign-in once. When the
   // server says nobody is signed in, the app's own sign-in page opens and brings the coach back here after.
   const signedOut = signedOutHere(saveFacts);
+  // "Sign in" does what the app's own signed-out redirect does: save this court display to come back to, look at
+  // the sign-in again, then open the sign-in page. Before, it was a plain link: the app still thought the coach
+  // was signed in, so the sign-in page sent them on to "/", with no way back.
+  const [here, goTo] = useLocation();
+  const goSignIn = useCallback(async () => {
+    rememberReturnUrl(here);
+    await refreshSignIn().catch(() => undefined);
+    goTo("/sign-in");
+  }, [here, goTo, refreshSignIn]);
   const lookedAtSignIn = useRef(false);
   useEffect(() => {
     if (!signedOut || lookedAtSignIn.current) return;
@@ -1717,8 +1727,8 @@ export default function BasketballCourtDisplay({ framed = false }: { /** Already
       {signedOut && (
         <div role="alert" data-testid="court-signed-out" className="flex shrink-0 flex-wrap items-center justify-center gap-x-3 gap-y-1 border-b border-amber-500 bg-amber-300 px-3 py-1.5 text-center text-sm font-bold leading-tight text-black pad:px-5 pad:py-2 pad:text-base">
           <span>{SIGNED_OUT_NOTE}</span>
-          <Button asChild size="sm" variant="outline" className="h-11 border-black/40 bg-white px-4 text-black hover:bg-white/90">
-            <Link href="/sign-in">Sign in</Link>
+          <Button size="sm" variant="outline" className="h-11 border-black/40 bg-white px-4 text-black hover:bg-white/90" onClick={() => void goSignIn()}>
+            Sign in
           </Button>
         </div>
       )}
