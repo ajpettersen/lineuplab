@@ -622,7 +622,9 @@ export function createLiveSync(o: LiveSyncOptions) {
       }
       waitedForPage = 0;
       const base = was ? was.version : version;
-      const movedOn = !!live && live.updatedBy !== o.me && (base === null || live.version > base);
+      // A different run is a different game (reset elsewhere meanwhile, maybe started again): never sent over unasked.
+      const otherRun = !!live && run !== null && !!live.run && live.run !== run;
+      const movedOn = !!live && (otherRun || (live.updatedBy !== o.me && (base === null || live.version > base)));
       noAccess = false;
       setRefused(null);
       if (movedOn && live && mine) {
@@ -633,6 +635,13 @@ export function createLiveSync(o: LiveSyncOptions) {
         return;
       }
       writeRefusal(null);
+      // The server's game is the one the change was made on (just looked): send it on top of that, as a change
+      // to it. (After a reload the version isn't known here, and a save without one over a game under way is
+      // refused as a second first save: the coach would be asked for nothing.)
+      if (live) {
+        version = live.version;
+        setRun(live.run ?? null);
+      }
       if (pending) void flush();
       else if (mine && localPending()) push(mine, was?.change ?? "changes made while offline");
     } catch {

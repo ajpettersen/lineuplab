@@ -74,7 +74,7 @@ const players = Array.from({ length: 8 }, (_, i) => ({ id: String(i + 1), name: 
 const settings = { halfMinutes: 20, shiftMinutes: 5, guardSpots: 2, frontSpots: 3, flexShifts: 0, subSize: 2, groupLayout: "guards-front" as const };
 const game = startClock(startState({ players, settings, order: players.map((p) => p.id) }), 0);
 
-const server = { live: null as RemoteLive | null, puts: 0, gets: 0, deletedGame: false, teamActive: true };
+const server = { live: null as RemoteLive | null, puts: 0, gets: 0, deletedGame: false, teamActive: true, firstSaveRule: false };
 const fakeFetch = (async (url: string, init: RequestInit = {}) => {
   // Another team active (or the game deleted): the game isn't found.
   if (!server.teamActive || server.deletedGame) {
@@ -84,6 +84,8 @@ const fakeFetch = (async (url: string, init: RequestInit = {}) => {
   if (init.method === "PUT") {
     server.puts++;
     const b = JSON.parse(String(init.body));
+    // The server's rule (PR 134): a save that carries no version, over a game under way, is a second first save.
+    if (server.firstSaveRule && b.baseVersion == null && server.live) return Response.json({ exists: true, live: server.live }, { status: 409 });
     server.live = { version: (server.live?.version ?? 0) + 1, state: b.state, clockDevice: server.live?.clockDevice ?? b.deviceId, updatedBy: b.deviceId, updatedByName: null, lastChange: b.change, updatedAt: "" };
     return Response.json({ live: server.live, replaced: null });
   }
@@ -164,6 +166,36 @@ function display(storage: Map<string, string>, team: { now: TeamStanding; server
   assert.equal(server.live?.version, 2);
   assert.equal(server.live?.state.score.us, 5, "both baskets made while off the team are saved");
   assert.equal(storage.has(refusedKey(9)), false);
+}
+
+// Reloaded while off the team, then switched back (with the server's first-save rule): the page looks first and
+// sends on top of the game it saw, not as a save without a version (which would ask "which game?" for nothing).
+{
+  Object.assign(server, { live: null, puts: 0, gets: 0, deletedGame: false, teamActive: true, firstSaveRule: true });
+  const storage = new Map<string, string>();
+  const team = { now: "on" as TeamStanding, server: "on" as TeamStanding };
+  const d = display(storage, team);
+  d.page.state = game;
+  d.engine.push(game, "started");
+  await d.settle();
+  assert.equal(server.live?.version, 1);
+  server.teamActive = false; team.server = "other-team";
+  const scored = addPoints(game, "us", 3, 1000);
+  d.page.state = scored;
+  d.engine.push(scored, "Tigers +3");
+  await d.settle();
+  assert.equal(d.seen.refused?.why, "other-team");
+  // Reload: a new page knows no version.
+  const t2 = { now: "other-team" as TeamStanding, server: "other-team" as TeamStanding };
+  const r = display(storage, t2, scored);
+  await r.runTimers();
+  server.teamActive = true; t2.now = "on"; t2.server = "on";
+  r.engine.teamChanged();
+  await r.settle(); await r.settle();
+  assert.equal(r.seen.refused, null);
+  assert.equal(server.live?.version, 2, "sent as a change to the game it saw");
+  assert.equal(server.live?.state.score.us, 3);
+  server.firstSaveRule = false;
 }
 
 // Taken off the game's team: refused as "no longer on this team"; the play stays here.
