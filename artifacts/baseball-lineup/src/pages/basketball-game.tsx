@@ -41,6 +41,7 @@ import { GameSheetPrint } from "@/components/basketball/game-sheet-print";
 import { shortNames } from "@/lib/short-names";
 import { LineupColumns, type BenchTile, type FloorTile } from "@/components/basketball/lineup-columns";
 import { useToast } from "@/hooks/use-toast";
+import { changedSinceOpened, openedWith, type Opened } from "@/lib/opened-with";
 import { usePermission } from "@/hooks/use-permission";
 import { useTeamSettings } from "@/hooks/use-team-settings";
 import { toastError } from "@/lib/toast-error";
@@ -170,6 +171,11 @@ interface GameStatsRow { playerId: number; name: string; number: number | null; 
 const withFives = (f: Fives) => ({ order: fivesOrder(f).map(Number), customShifts: fivesToShifts(f).map((shift) => shift.map(Number)) });
 
 /** Set Lineup / Edit Available: who's here, subs at a time, who starts. */
+/** The game page reads the game again this often while it is showing. */
+const GAME_REREAD_MS = 15_000;
+/** Two reasons to read again that arrive together (tab shown + window focus) count as one. */
+const GAME_REREAD_GAP_MS = 2_000;
+
 function SetLineupDialog({
   open,
   onClose,
@@ -565,18 +571,33 @@ export default function BasketballGame() {
   // only when the copy kept on the device is older than the app's 30 seconds. That copy survives a reload, so a
   // game finished on another device moments ago still showed here as not played, with the plan open to changes.
   // With no connection the request waits and the kept copy is shown, as before.
-  const { data: game, isLoading } = useGetGame(id, {
-    query: { enabled: !!id, queryKey: getGetGameQueryKey(id), staleTime: 0, refetchOnMount: "always", refetchOnWindowFocus: "always", refetchOnReconnect: "always" },
+  const { data: game, isLoading, refetch: rereadGame } = useGetGame(id, {
+    query: { enabled: !!id, queryKey: getGetGameQueryKey(id), staleTime: 0, refetchOnMount: "always", refetchOnWindowFocus: false, refetchOnReconnect: "always" },
   });
-  // The app only notices the tab being shown again; a window that was merely behind another one says "focus".
+  // Coming back to the page (the tab shown again, or the window brought to the front) and every 15 seconds
+  // while it is showing: one request each time. A return that says both "shown" and "focus" asks once, and a
+  // request already out is not started again. A page that just sat open used to ask nothing, so a game finished
+  // on another device stayed "Log the result". The answer only replaces the game's own facts on the page:
+  // windows the coach has open (Edit Lineup, the score, who played) keep what was typed in them, and the score
+  // and Edit windows keep the game they opened with, so they save with its version (lib/opened-with.ts).
   useEffect(() => {
     if (!id) return;
+    let last = Date.now();
     const reread = () => {
-      if (navigator.onLine) void qc.invalidateQueries({ queryKey: getGetGameQueryKey(id) });
+      if (document.visibilityState !== "visible" || !navigator.onLine) return;
+      if (Date.now() - last < GAME_REREAD_GAP_MS) return;
+      last = Date.now();
+      void rereadGame({ cancelRefetch: false });
     };
+    const timer = setInterval(reread, GAME_REREAD_MS);
     window.addEventListener("focus", reread);
-    return () => window.removeEventListener("focus", reread);
-  }, [id, qc]);
+    document.addEventListener("visibilitychange", reread);
+    return () => {
+      clearInterval(timer);
+      window.removeEventListener("focus", reread);
+      document.removeEventListener("visibilitychange", reread);
+    };
+  }, [id, rereadGame]);
   const { data: setup } = useQuery({ queryKey: BASKETBALL_SETUP_KEY, queryFn: fetchBasketballSetup, select: normalizeSetup });
   const { data: lineup, isLoading: lineupLoading } = useQuery({
     queryKey: gameLineupKey(id),
@@ -649,6 +670,16 @@ export default function BasketballGame() {
   const [scoreOpen, setScoreOpen] = useState(() => typeof window !== "undefined" && new URLSearchParams(window.location.search).get("complete") === "1");
   const [lineupOpen, setLineupOpen] = useState(false);
   const [flexOpen, setFlexOpen] = useState(false);
+  // "Log the result" and "Edit" save with the game's row version, and what is typed in them is typed against
+  // the game as it was when they opened. This page re-reads the game while they are open, so they hold on to
+  // the game they opened with (lib/opened-with.ts): a change made on another device since is then refused
+  // by the server, as it should be, and never saved over.
+  const scoreOpenedRef = useRef<Opened<NonNullable<typeof game>>>(null);
+  scoreOpenedRef.current = openedWith(scoreOpenedRef.current, scoreOpen, game);
+  const scoreOpened = scoreOpenedRef.current?.value ?? null;
+  const editOpenedRef = useRef<Opened<NonNullable<typeof game>>>(null);
+  editOpenedRef.current = openedWith(editOpenedRef.current, editOpen, game);
+  const editOpened = editOpenedRef.current?.value ?? null;
   // The closing five is picked in a window, from what the page showed when it opened: its save says so.
   const flexBuiltOn = useRef<string | null | undefined>(undefined);
 
@@ -1303,7 +1334,7 @@ export default function BasketballGame() {
       )}
 
       <QuickScoreDialog
-        game={scoreOpen ? { id, opponent: game.opponent, rowVersion: game.rowVersion, ourScore: game.ourScore ?? liveScore.us, opponentScore: game.opponentScore ?? liveScore.them } : null}
+        game={scoreOpen && scoreOpened ? { id, opponent: scoreOpened.opponent, rowVersion: scoreOpened.rowVersion, ourScore: scoreOpened.ourScore ?? liveScore.us, opponentScore: scoreOpened.opponentScore ?? liveScore.them, changed: changedSinceOpened(scoreOpened, game) } : null}
         onClose={() => setScoreOpen(false)}
       />
 
@@ -1316,21 +1347,23 @@ export default function BasketballGame() {
           onChanged={() => void qc.invalidateQueries({ queryKey: getGetGameQueryKey(id) })}
         />
       )}
-      {editOpen && (
+      {editOpen && editOpened && (
         <EditGameDialog
+          rowVersion={editOpened.rowVersion}
+          changed={changedSinceOpened(editOpened, game)}
           game={{
-            id: game.id,
-            opponent: game.opponent,
-            gameDate: game.gameDate,
-            location: game.location ?? null,
-            innings: game.innings,
-            status: game.status,
-            gameType: game.gameType ?? null,
-            competitiveness: game.competitiveness ?? null,
-            tournamentId: game.tournamentId ?? null,
-            bracketStage: game.bracketStage === "pool" || game.bracketStage === "bracket" ? game.bracketStage : null,
-            isChampionship: game.isChampionship === true,
-            notes: game.notes ?? null,
+            id: editOpened.id,
+            opponent: editOpened.opponent,
+            gameDate: editOpened.gameDate,
+            location: editOpened.location ?? null,
+            innings: editOpened.innings,
+            status: editOpened.status,
+            gameType: editOpened.gameType ?? null,
+            competitiveness: editOpened.competitiveness ?? null,
+            tournamentId: editOpened.tournamentId ?? null,
+            bracketStage: editOpened.bracketStage === "pool" || editOpened.bracketStage === "bracket" ? editOpened.bracketStage : null,
+            isChampionship: editOpened.isChampionship === true,
+            notes: editOpened.notes ?? null,
           }}
           onClose={() => setEditOpen(false)}
           onSaved={() => {

@@ -1,6 +1,8 @@
 import { useState, type TouchEvent } from "react";
 import { createPortal } from "react-dom";
 import { DndContext, DragOverlay, MouseSensor, TouchSensor, pointerWithin, useDraggable, useDroppable, useSensor, useSensors } from "@dnd-kit/core";
+import { underFinger } from "@/components/basketball/drag-copy";
+import { DRAG_COPY_BOX } from "@/lib/drag-under-finger";
 import { useTileTap } from "@/components/basketball/use-tile-tap";
 import { SpotSelect } from "@/components/basketball/spot-select";
 import { openSpot, tradeFives, type Fives } from "@/lib/basketball-fives";
@@ -117,10 +119,10 @@ export function FivesBoard({ fives, onChange, nameOf, detailOf }: { fives: Fives
           <div className="grid grid-cols-2 gap-1.5 sm:grid-cols-3">{fives.extras.map((id) => tile(id))}</div>
         </section>
       )}
-      {/* Outside the dialog box: its centering would throw the name off the finger. */}
+      {/* Outside the dialog box: its centering would throw the name off the finger. The name rides under the finger, wherever the row was grabbed. */}
       {createPortal(
-        <DragOverlay dropAnimation={null} zIndex={100}>
-          {dragging && <span className="inline-block rounded-full border-2 border-primary bg-background px-4 py-2 text-lg font-bold shadow-lg">{nameOf(dragging)}</span>}
+        <DragOverlay dropAnimation={null} zIndex={100} modifiers={[underFinger]}>
+          {dragging && <div className={DRAG_COPY_BOX}><span className="inline-block rounded-full border-2 border-primary bg-background px-4 py-2 text-lg font-bold shadow-lg">{nameOf(dragging)}</span></div>}
         </DragOverlay>,
         document.body,
       )}
