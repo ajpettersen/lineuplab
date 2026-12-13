@@ -21,6 +21,21 @@ export interface CantSaveFacts {
   loading: boolean;
   /** The team data is this coach's own (not the last coach's on this device, not from before the app noted whose it is). */
   ownData: boolean;
+  /** The server answered the role request with 401: nobody is signed in any more. */
+  signedOut?: boolean;
+}
+
+/**
+ * Asking for the role got a 401: the sign-in has ended. "Checking your access…" would never end (Auditor 4:
+ * a coach whose session ended before the role was known sat on it for good, the request answering 401 twice
+ * a second and Try again doing nothing). It stops, the page stops asking, and the coach is sent to sign in.
+ */
+export const SIGNED_OUT_NOTE = "Your sign-in has ended. Sign in again to run this game.";
+
+/** The status a failed request carried, if any (hooks/use-team-context attaches it). */
+export function statusOf(error: unknown): number | null {
+  const status = (error as { status?: unknown } | null)?.status;
+  return typeof status === "number" ? status : null;
 }
 
 export function cantSaveHere(f: CantSaveFacts): boolean {
@@ -44,7 +59,12 @@ export const CHECKING_NOTE_AFTER_MS = 1_500;
 export const CANT_SAVE_RECHECK_MS = 15_000;
 
 export function accessUnknown(f: CantSaveFacts): boolean {
-  return f.loading;
+  return f.loading && !f.signedOut;
+}
+
+/** The role can't be known because the sign-in ended: say so instead of "checking". */
+export function signedOutHere(f: CantSaveFacts): boolean {
+  return f.loading && !!f.signedOut;
 }
 
 /** Ask the server for the role again when the page opens: the copy on the device says "can't save" and may be out of date. */

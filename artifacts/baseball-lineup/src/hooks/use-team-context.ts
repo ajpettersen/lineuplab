@@ -92,7 +92,8 @@ async function fetchJson<T>(url: string, init?: RequestInit): Promise<T> {
       (body && typeof body === "object" && "error" in body && typeof body.error === "string"
         ? body.error
         : null) ?? `Request failed (${resp.status})`;
-    throw new Error(msg);
+    // The status goes with it, so a page can tell "signed out" (401) from a dropped connection.
+    throw Object.assign(new Error(msg), { status: resp.status });
   }
   return (await resp.json()) as T;
 }
