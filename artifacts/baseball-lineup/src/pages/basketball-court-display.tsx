@@ -2140,6 +2140,10 @@ export default function BasketballCourtDisplay({ framed = false }: { /** Already
         // The drop goes to the tile under the finger, not to wherever the dragged row's box overlaps most
         // (a bench row is far wider than a court tile, so its box reached the neighbouring spot).
         collisionDetection={pointerWithin}
+        // A drag never scrolls the page by itself. Near the screen's edge (a phone held sideways is only ~70 px of
+        // court between the scoreboard and the tabs) it used to, and the tile the finger was over moved away, so
+        // the drop did nothing or landed where a bar had been.
+        autoScroll={false}
         onDragStart={(e: DragStartEvent) => {
           setDragging(String(e.active.id).replace(/^player:/, ""));
           taps.dragStart();
