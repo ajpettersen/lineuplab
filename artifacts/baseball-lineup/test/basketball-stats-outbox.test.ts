@@ -18,7 +18,7 @@ let sent: { url: string; body: any }[] = [];
 };
 const ok = () => new Response("{}", { status: 200 });
 
-const { queueStats, sendAllPendingStats, sendPendingStats, hasPendingStats, clearPendingStats, pendingStatsKey } = await import("../src/lib/basketball-stats-outbox.ts");
+const { queueStats, sendAllPendingStats, sendPendingStats, hasPendingStats, clearPendingStats, pendingStatsKey, holdStats } = await import("../src/lib/basketball-stats-outbox.ts");
 const { getOfflineQueueCount } = await import("../src/lib/offline-queue.ts");
 const stats = (sec: number) => ({ starterIds: [1], playedSec: { "1": sec }, log: [] });
 
@@ -122,6 +122,28 @@ assert.equal(store.size, 0);
   store.delete(runKey(21));
 }
 
+// Held while the court display asks "which game?" (Auditor 4): nothing sends them, not the page's own
+// tries and not the app-wide send on reconnect, until the hold is lifted.
+{
+  answer = ok;
+  sent = [];
+  holdStats(9, true);
+  await queueStats(9, stats(30));
+  assert.ok(hasPendingStats(9), "kept on the device");
+  assert.equal(await sendPendingStats(9), false);
+  await sendAllPendingStats();
+  assert.equal(sent.filter((x) => x.url.endsWith("/9/stats")).length, 0, "nothing sent while held");
+  holdStats(9, false);
+  await sendAllPendingStats();
+  assert.equal(sent.filter((x) => x.url.endsWith("/9/stats")).length, 1, "sent once the hold is lifted");
+  // "Use theirs" / "Use the other": the totals are dropped with the game.
+  holdStats(9, true);
+  await queueStats(9, stats(40));
+  clearPendingStats(9);
+  holdStats(9, false);
+  await sendAllPendingStats();
+  assert.equal(sent.filter((x) => x.url.endsWith("/9/stats")).length, 1, "nothing more sent");
+}
 console.log("basketball-stats-outbox: ok");
 
 // Refused (this coach no longer has access to the team): dropped, and the coach is told. Trying again can't work.

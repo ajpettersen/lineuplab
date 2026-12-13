@@ -95,6 +95,22 @@ async function put(gameId: number, waiting: Waiting): Promise<void> {
 
 export const hasPendingStats = (gameId: number) => read(pendingStatsKey(gameId)) !== null;
 
+/**
+ * Held while the court display asks "which game?" for this game: the totals waiting here belong to this
+ * device's game, which the coach hasn't chosen yet, so nothing sends them, including the app-wide send on
+ * reconnect. Kept on the device, so a reload or a closed page doesn't let them go before the coach answers.
+ */
+export const statsHoldKey = (gameId: number) => `lineuplab:basketball-stats-hold:${gameId}`;
+export const statsHeld = (gameId: number) => read(statsHoldKey(gameId)) !== null;
+export function holdStats(gameId: number, on: boolean) {
+  try {
+    if (on) localStorage.setItem(statsHoldKey(gameId), "1");
+    else localStorage.removeItem(statsHoldKey(gameId));
+  } catch {
+    /* storage unavailable */
+  }
+}
+
 /** Forget a game's waiting totals (Reset game). */
 export const clearPendingStats = (gameId: number) => remove(pendingStatsKey(gameId));
 
@@ -104,6 +120,7 @@ export const clearPendingStats = (gameId: number) => remove(pendingStatsKey(game
  */
 export async function sendPendingStats(gameId: number): Promise<boolean> {
   const key = pendingStatsKey(gameId);
+  if (statsHeld(gameId)) return false;
   if (!tryClaimWriteKey(key)) return false;
   let sent = false;
   try {
@@ -156,6 +173,7 @@ export async function queueStats(gameId: number, payload: GameStatsPayload, now 
   } catch {
     stored = false; // storage full or unavailable: one direct try
   }
+  if (statsHeld(gameId)) return;
   await (stored ? sendPendingStats(gameId) : put(gameId, waiting)).catch(() => undefined);
 }
 
