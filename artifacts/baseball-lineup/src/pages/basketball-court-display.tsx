@@ -937,7 +937,8 @@ export default function BasketballCourtDisplay({ framed = false }: { /** Already
   // Whoever goes in gets the spot on the drawing of the player they go in for.
   const takeSpots = (chosen: { in: string; out: string }[]) => {
     const map = previousSpots.current;
-    if (!map) return;
+    // Not while "which game?" is open: the change itself will be refused, so the drawing mustn't move either.
+    if (!map || sync.asking()) return;
     for (const p of chosen) {
       const [a, b] = [map.get(p.in), map.get(p.out)];
       map.delete(p.in);
