@@ -92,7 +92,8 @@ async function fetchJson<T>(url: string, init?: RequestInit): Promise<T> {
       (body && typeof body === "object" && "error" in body && typeof body.error === "string"
         ? body.error
         : null) ?? `Request failed (${resp.status})`;
-    throw new Error(msg);
+    // The status goes with it, so a page can tell "signed out" (401) from a dropped connection.
+    throw Object.assign(new Error(msg), { status: resp.status });
   }
   return (await resp.json()) as T;
 }
@@ -108,6 +109,8 @@ export function useTeamContext() {
     queryKey: teamContextQueryKey,
     queryFn: () => fetchJson<TeamContext>(`${BASE}/api/team/context`),
     staleTime: 30_000,
+    // A 401 (nobody signed in) won't cure itself: don't try again. Other failures get the usual retries.
+    retry: (failures, error) => (error as { status?: unknown } | null)?.status !== 401 && failures < 3,
   });
 }
 

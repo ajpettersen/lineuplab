@@ -33,7 +33,7 @@ import { useAuth } from "@/lib/auth";
 import { refusedNote } from "@/lib/court-cant-save";
 import { SAVE_REFUSED_EVENT } from "@/lib/save-refused";
 import { teamContextQueryKey as TEAM_KEY } from "@/hooks/use-team-context";
-import { CANT_SAVE_NOTE, CANT_SAVE_RECHECK_MS, CHECKING_NOTE, CHECKING_NOTE_AFTER_MS, ROLE_ASK_MS, ROLE_ASK_STUCK_MS, accessUnknown, cantSaveHere, shouldAskAgain } from "@/lib/court-cant-save";
+import { CANT_SAVE_NOTE, CANT_SAVE_RECHECK_MS, CHECKING_NOTE, CHECKING_NOTE_AFTER_MS, ROLE_ASK_MS, ROLE_ASK_STUCK_MS, SIGNED_OUT_NOTE, accessUnknown, signedOutHere, statusOf, cantSaveHere, shouldAskAgain } from "@/lib/court-cant-save";
 import { getGetGameQueryKey, useGetGame } from "@workspace/api-client-react";
 import {
   ArrowLeft,
@@ -620,9 +620,9 @@ export default function BasketballCourtDisplay({ framed = false }: { /** Already
   const audio = useRef<AudioContext | null>(null);
 
   // Second-coach mode: the live game is shared with other coaches' devices.
-  const { data: teamCtx, isLoading: teamLoading, dataUpdatedAt: teamReadAt, refetch: refetchTeam, fetchStatus: teamFetch } = useTeamContext();
+  const { data: teamCtx, isLoading: teamLoading, dataUpdatedAt: teamReadAt, refetch: refetchTeam, fetchStatus: teamFetch, error: teamError, failureReason: teamFailure } = useTeamContext();
   const canWrite = usePermission().can("partial");
-  const { userId: signedInAs } = useAuth();
+  const { userId: signedInAs, refresh: refreshSignIn } = useAuth();
   // Read when a change is made, not when setState was created (permissions load after the first render).
   const canWriteRef = useRef(canWrite);
   canWriteRef.current = canWrite;
@@ -646,7 +646,17 @@ export default function BasketballCourtDisplay({ framed = false }: { /** Already
   // A coach who can't save here (read-only, or uploads only) watches the game another device runs: the bar says
   // so, and nothing they press changes the game on their own screen (lib/court-cant-save.ts). Before, their taps
   // ran a whole game that was never sent anywhere, with nothing saying so.
-  const saveFacts = { canWrite, loading: teamLoading || !teamCtx, ownData: !!teamCtx && !!signedInAs && teamCtx.userId === signedInAs };
+  // The first 401 counts (failureReason is set as soon as a try fails; error only after the last try), and it
+  // is kept: replacing a stuck request, or a cancelled retry, must not forget it. Only the role arriving ends it.
+  const saw401 = useRef(false);
+  if (statusOf(teamFailure) === 401 || statusOf(teamError) === 401) saw401.current = true;
+  if (teamCtx && !teamFailure && !teamError) saw401.current = false;
+  const saveFacts = {
+    canWrite,
+    loading: teamLoading || !teamCtx,
+    ownData: !!teamCtx && !!signedInAs && teamCtx.userId === signedInAs,
+    signedOut: saw401.current,
+  };
   const cantSave = cantSaveHere(saveFacts);
   // The role may be the copy this device kept from last time: ask the server once, in case they've been raised since.
   const askAgain = shouldAskAgain({ ...saveFacts, fresh: teamReadAt >= APP_LOADED_AT });
@@ -681,6 +691,9 @@ export default function BasketballCourtDisplay({ framed = false }: { /** Already
   if (teamFetchRef.current.status !== teamFetch) teamFetchRef.current = { status: teamFetch, since: Date.now() };
   const askRole = useCallback(
     (force = false) => {
+      // The server said nobody is signed in: asking again can't help (and replacing the request would discard
+      // that answer). The sign-in page is next.
+      if (saw401.current) return;
       const { status, since } = teamFetchRef.current;
       // A request that has been "out" longer than any real one is not trusted either.
       if (status === "fetching" && !force && Date.now() - since < ROLE_ASK_STUCK_MS) return;
@@ -691,6 +704,15 @@ export default function BasketballCourtDisplay({ framed = false }: { /** Already
     [refetchTeam, qc],
   );
   const checkingAccess = accessUnknown(saveFacts);
+  // The sign-in ended before the role was known: stop asking, and have the app look at the sign-in once. When the
+  // server says nobody is signed in, the app's own sign-in page opens and brings the coach back here after.
+  const signedOut = signedOutHere(saveFacts);
+  const lookedAtSignIn = useRef(false);
+  useEffect(() => {
+    if (!signedOut || lookedAtSignIn.current) return;
+    lookedAtSignIn.current = true;
+    void refreshSignIn();
+  }, [signedOut, refreshSignIn]);
   const [saysChecking, setSaysChecking] = useState(false);
   useEffect(() => {
     if (!checkingAccess) return void setSaysChecking(false);
@@ -1689,6 +1711,15 @@ export default function BasketballCourtDisplay({ framed = false }: { /** Already
         <div role="status" data-testid="court-checking-access" className="flex shrink-0 flex-wrap items-center justify-center gap-x-3 gap-y-1 border-b border-amber-500 bg-amber-300 px-3 py-1.5 text-center text-sm font-bold leading-tight text-black pad:px-5 pad:py-2 pad:text-base">
           <span>{CHECKING_NOTE}</span>
           <Button size="sm" variant="outline" className="h-11 border-black/40 bg-white px-4 text-black hover:bg-white/90" onClick={() => askRole(true)}>Try again</Button>
+        </div>
+      )}
+      {/* The sign-in ended before the role was known: Start stays off, and this says what to do. */}
+      {signedOut && (
+        <div role="alert" data-testid="court-signed-out" className="flex shrink-0 flex-wrap items-center justify-center gap-x-3 gap-y-1 border-b border-amber-500 bg-amber-300 px-3 py-1.5 text-center text-sm font-bold leading-tight text-black pad:px-5 pad:py-2 pad:text-base">
+          <span>{SIGNED_OUT_NOTE}</span>
+          <Button asChild size="sm" variant="outline" className="h-11 border-black/40 bg-white px-4 text-black hover:bg-white/90">
+            <Link href="/sign-in">Sign in</Link>
+          </Button>
         </div>
       )}
       {/* This coach can't save here: said all game long, before Start too. */}
