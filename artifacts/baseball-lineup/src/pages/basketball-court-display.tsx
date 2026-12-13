@@ -25,7 +25,8 @@ import { putBackReplaced } from "@/lib/basketball-live-edit";
 import { useTeamContext } from "@/hooks/use-team-context";
 import { usePermission } from "@/hooks/use-permission";
 import { useAuth } from "@/lib/auth";
-import { CANT_SAVE_NOTE, cantSaveHere, shouldAskAgain } from "@/lib/court-cant-save";
+import { CANT_SAVE_NOTE, cantSaveHere, refusedNote, shouldAskAgain } from "@/lib/court-cant-save";
+import { SAVE_REFUSED_EVENT } from "@/lib/save-refused";
 import { getGetGameQueryKey, useGetGame } from "@workspace/api-client-react";
 import {
   ArrowLeft,
@@ -186,6 +187,8 @@ const HEADS_UP_SEC = 30;
 const SYNC_EVERY_MS = 30_000;
 const NO_SPOTS: DrawnSpot[] = [];
 const RETRY_STATS_MS = 10_000;
+/** After a refused save: how often the coach's role is read again. */
+const ROLE_RECHECK_MS = 15_000;
 const BASE = import.meta.env.BASE_URL.replace(/\/$/, "");
 /** Team data read after this came from the server, not from the copy the device kept. */
 const APP_LOADED_AT = Date.now();
@@ -642,6 +645,21 @@ export default function BasketballCourtDisplay({ framed = false }: { /** Already
     askedAgain.current = true;
     void refetchTeam();
   }, [askAgain, refetchTeam]);
+  // The server refused a save (the game or its playing time): the role this page holds is out of date, so read it again.
+  const refusedWhy = sync.refused?.why;
+  // ...and keep asking while the refusal shows: the head coach may give the role back, and the app otherwise
+  // re-reads it only when the tab is hidden and shown again.
+  useEffect(() => {
+    if (refusedWhy !== "no-access") return;
+    void refetchTeam();
+    const again = setInterval(() => void refetchTeam(), ROLE_RECHECK_MS);
+    return () => clearInterval(again);
+  }, [refusedWhy, refetchTeam]);
+  useEffect(() => {
+    const again = () => void refetchTeam();
+    window.addEventListener(SAVE_REFUSED_EVENT, again);
+    return () => window.removeEventListener(SAVE_REFUSED_EVENT, again);
+  }, [refetchTeam]);
   const cantSaveRef = useRef(cantSave);
   cantSaveRef.current = cantSave;
   const saidCantSave = useRef(0);
@@ -1567,6 +1585,16 @@ export default function BasketballCourtDisplay({ framed = false }: { /** Already
       {cantSave && (
         <div role="status" data-testid="court-cant-save" className="shrink-0 border-b border-amber-500 bg-amber-300 px-3 py-1.5 text-center text-sm font-bold leading-tight text-black pad:px-5 pad:py-2 pad:text-base">
           {CANT_SAVE_NOTE}
+        </div>
+      )}
+
+      {/* The server refused a save: said as what it is, never as "offline". */}
+      {sync.refused && (
+        <div role="alert" data-testid="court-save-refused" className="flex shrink-0 flex-wrap items-center justify-center gap-x-3 gap-y-1 border-b border-red-700 bg-red-600 px-3 py-1.5 text-center text-sm font-bold leading-tight text-white pad:px-5 pad:py-2 pad:text-base">
+          <span>{refusedNote(sync.refused)}</span>
+          {sync.refused.why === "no-access" && (
+            <Button size="sm" variant="outline" className="h-9 border-white bg-white text-black hover:bg-white/90" onClick={() => void sync.useSaved()}>Show the saved game</Button>
+          )}
         </div>
       )}
 

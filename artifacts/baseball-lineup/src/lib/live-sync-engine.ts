@@ -31,6 +31,17 @@ export interface LiveConflict {
   by: string | null;
 }
 
+/**
+ * The server refused a save from this device. "no-access": this coach's role no longer allows saving (lowered
+ * or removed while the page was open); sending again can't work, so it stops. "signed-out": the sign-in ended;
+ * it keeps trying, since signing in again on this device fixes it. Neither is "offline".
+ */
+export interface LiveRefused {
+  why: "no-access" | "signed-out";
+  /** The change that wasn't saved, in words. It stays on this device. */
+  change: string;
+}
+
 export const pendingKey = (gameId: number) => `lineuplab:basketball-live-pending:${gameId}`;
 
 type Store = Pick<Storage, "getItem" | "setItem" | "removeItem">;
@@ -41,6 +52,8 @@ export interface LiveSyncOptions {
   base: string;
   name: () => string | null;
   canWrite: () => boolean;
+  /** The server refused a save (null: saving works again, or the coach chose the saved game). */
+  refused?: (r: LiveRefused | null) => void;
   applyRemote: (state: LiveState) => void;
   /** The game as kept on this device: sent after a reload if a change here never reached the server. */
   localState?: () => LiveState | null;
@@ -72,6 +85,16 @@ export function createLiveSync(o: LiveSyncOptions) {
   let ready = false;
   let gone = false;
   let goneRetrySet = false;
+  // The server said this coach may not save: nothing more is sent until retry() (the role came back). With the
+  // change still waiting, this device also stops taking the other devices' changes, as it does offline, so
+  // the play that wasn't saved stays on the screen until the coach chooses (useSaved) or can save again.
+  let noAccess = false;
+  let saidRefused = false;
+  const setRefused = (r: LiveRefused | null) => {
+    if (!r && !saidRefused) return;
+    saidRefused = !!r;
+    o.refused?.(r);
+  };
   const setGone = (v: boolean) => {
     gone = v;
     o.on.gone(v);
@@ -84,7 +107,7 @@ export function createLiveSync(o: LiveSyncOptions) {
   };
 
   async function flush(): Promise<void> {
-    if (!o.canWrite() || sending || !pending) return;
+    if (!o.canWrite() || sending || !pending || noAccess) return;
     sending = true;
     const item = pending;
     let retryIn: number | null = null;
@@ -101,8 +124,17 @@ export function createLiveSync(o: LiveSyncOptions) {
         if (!goneRetrySet) retryIn = GONE_RETRY_MS;
         return;
       }
+      if (r.status === 403 || r.status === 401) {
+        // Not "offline": the server answered, and the answer is no. The change stays on this device.
+        o.on.online(true);
+        if (r.status === 403) noAccess = true;
+        else retryIn = RETRY_MS;
+        setRefused({ why: r.status === 403 ? "no-access" : "signed-out", change: item.change });
+        return;
+      }
       if (!r.ok) throw new Error(String(r.status));
       if (gone) setGone(false);
+      setRefused(null);
       const body = (await r.json()) as { live: RemoteLive; replaced: RemoteLive | null };
       version = body.live.version;
       o.on.clockDevice(body.live.clockDevice);
@@ -194,10 +226,43 @@ export function createLiveSync(o: LiveSyncOptions) {
     }
   }
 
+  /** The coach's role allows saving again: send what was refused. */
+  function retry() {
+    if (!noAccess) return;
+    noAccess = false;
+    void flush();
+  }
+
+  /**
+   * After a refusal: give up the change that wasn't saved and show the game the server has. Only on the
+   * coach's say-so, and only once the server's game is in hand. Returns false if it couldn't be fetched.
+   */
+  async function useSaved(): Promise<boolean> {
+    try {
+      const r = await doFetch(url);
+      if (!r.ok) return false;
+      const { live } = (await r.json()) as { live: RemoteLive | null };
+      if (!live) return false;
+      pending = null;
+      clearPendingFlag();
+      noAccess = false;
+      version = live.version;
+      o.on.clockDevice(live.clockDevice);
+      if (live.clockDevice === live.updatedBy) o.on.clockName(live.updatedByName);
+      o.applyRemote(live.state);
+      setRefused(null);
+      return true;
+    } catch {
+      return false;
+    }
+  }
+
   return {
     flush,
     push,
     tick,
+    retry,
+    useSaved,
     get version() {
       return version;
     },
@@ -206,6 +271,8 @@ export function createLiveSync(o: LiveSyncOptions) {
     },
     /** Reset on the court display: clear the shared copy too. */
     async clear() {
+      noAccess = false;
+      setRefused(null);
       pending = null;
       version = null;
       clearPendingFlag();

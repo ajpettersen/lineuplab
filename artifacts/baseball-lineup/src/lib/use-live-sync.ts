@@ -4,6 +4,7 @@ import { deviceId } from "@/lib/basketball-live-sync";
 import { createLiveSync, POLL_MS, type LiveActivity, type LiveConflict } from "@/lib/live-sync-engine";
 
 export type { LiveActivity } from "@/lib/live-sync-engine";
+import type { LiveRefused } from "@/lib/live-sync-engine";
 
 const BASE = import.meta.env.BASE_URL.replace(/\/$/, "");
 
@@ -50,12 +51,15 @@ export function useLiveSync({
   const [ready, setReady] = useState(false);
   // The game was deleted (the server says it doesn't exist): nothing here can be saved to it.
   const [gone, setGone] = useState(false);
+  // The server refused a save: the role was lowered, or the sign-in ended, while the page was open.
+  const [refused, setRefused] = useState<LiveRefused | null>(null);
 
   const engine = useMemo(
     () =>
       createLiveSync({
         gameId,
         me,
+        refused: setRefused,
         base: BASE,
         name: () => latest.current.myName,
         canWrite: () => latest.current.canWrite,
@@ -83,12 +87,21 @@ export function useLiveSync({
     };
   }, [engine, gameId]);
 
+  // Given the role back while the page is open: what was refused goes out.
+  useEffect(() => {
+    if (canWrite) engine.retry();
+  }, [canWrite, engine]);
+
   const push = engine.push;
   return {
     deviceId: me,
     ready,
     /** The game was deleted. */
     gone,
+    /** The server refused a save here (not offline): why, and the change that wasn't saved. */
+    refused,
+    /** After a refusal: drop the change that wasn't saved and show the saved game. */
+    useSaved: engine.useSaved,
     online,
     activity,
     /** True when this device runs the clock (or nobody has claimed it yet). */

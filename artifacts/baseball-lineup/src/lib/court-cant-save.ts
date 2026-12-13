@@ -27,6 +27,16 @@ export function cantSaveHere(f: CantSaveFacts): boolean {
   return !f.loading && !f.canWrite && f.ownData;
 }
 
+/**
+ * The server refused a save from the court display (lib/live-sync-engine.ts): what the coach is told. It is
+ * not "offline", and it must not promise the change will sync.
+ */
+export function refusedNote(r: { why: "no-access" | "signed-out"; change: string }): string {
+  return r.why === "signed-out"
+    ? "Your sign-in has ended, so this game isn't being saved. It is kept on this device: sign in again here to save it."
+    : `Not saved: ${r.change}. You no longer have edit access.`;
+}
+
 /** Ask the server for the role again when the page opens: the copy on the device says "can't save" and may be out of date. */
 export function shouldAskAgain(f: CantSaveFacts & { fresh: boolean }): boolean {
   return cantSaveHere(f) && !f.fresh;
