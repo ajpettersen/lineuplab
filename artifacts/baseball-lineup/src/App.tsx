@@ -370,8 +370,8 @@ function AuthQueryClientCacheInvalidator() {
       if (plan.remember && user) rememberSignedIn(user);
 
       if (plan.resetTeam) {
-        // A real sign-in: land on the coach's default team (or their personal team if none is set)
-        // BEFORE the wipe, so the first refetch already reflects the right team. Best-effort.
+        // A real sign-in: settle the team BEFORE the wipe, so the first refetch already reflects it: the
+        // team they were last using while they're still on it, else their default, else their own. Best-effort.
         await resetToDefaultTeam().catch(() => {});
       }
       if (plan.wipe === "all") {
