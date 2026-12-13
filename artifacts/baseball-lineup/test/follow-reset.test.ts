@@ -28,7 +28,7 @@ const fakeFetch = (async (url: string, init: RequestInit = {}) => {
       server.refused++;
       return Response.json({ error: "started", started: true, live: server.live }, { status: 409 });
     }
-    if (server.live && b.baseVersion === null && !b.run && server.live.state.phase !== "pregame") {
+    if (server.live && b.baseVersion === null && server.live.state.phase !== "pregame") {
       server.refused++;
       return Response.json({ error: "exists", exists: true, live: server.live }, { status: 409 });
     }
@@ -504,6 +504,35 @@ for (const serverHasOne of [false, true]) {
   assert.equal(them(server.live?.state), 4, "A's game untouched");
   assert.ok(b.seen.choice, "B is asked");
   assert.equal(us(b.seen.choice!.mine), 30);
+}
+
+// Auditor 3 (live on main): B followed the game, closed the page; A paused with 20 s left; B reopens and,
+// before its first read, its old copy (run on to 0:00) is sent as FINAL. The page no longer does that
+// (lib/period-end waits for the read), and if anything is sent before the read anyway, the server refuses a
+// save with no version over a game under way even though it names the run: B is asked, A's game is untouched.
+{
+  fresh();
+  const a = device("d_aaaa");
+  const b = device("d_bbbb");
+  await a.tap(game, "started");
+  await a.tap(addPoints(game, "us", 2, 1000), "+2 us");
+  await b.engine.tick();
+  assert.equal(b.storage.get(runKey(7)), "run1");
+  const paused = { ...addPoints(game, "us", 2, 1000), runningSince: null, clockSec: 20 } as LiveState;
+  await a.tap(paused, "paused");
+  // B reopens: a new page over the same storage, its copy settled past zero.
+  const stale = { ...b.copy.state!, phase: "final", clockSec: 0, runningSince: null } as LiveState;
+  const b2 = device("d_bbbb", b.storage, { state: stale });
+  const before = server.live!.version;
+  await b2.tap(stale, "updated the game");
+  assert.equal(server.live!.version, before, "not saved");
+  assert.equal(server.live!.state.phase, "live");
+  assert.equal(server.live!.state.clockSec, 20, "A's paused game untouched");
+  assert.ok(b2.seen.choice, "B is asked, not silently put over");
+  b2.engine.useTheirs();
+  await b2.settle();
+  assert.equal(b2.copy.state?.clockSec, 20);
+  assert.equal(b2.storage.has(pendingKey(7)), false);
 }
 
 console.log("follow-reset (rebuild): ok");

@@ -35,13 +35,17 @@ assert.equal(notStartedOverStarted({ baseVersion: 4, claimed: undefined, incomin
 assert.equal(notStartedOverStarted({ baseVersion: null, claimed: "r1", incomingPhase: "pregame", storedPhase: "live" }), false);
 // A stored state with no phase (unreadable): not refused.
 assert.equal(notStartedOverStarted({ ...blind, incomingPhase: "pregame", storedPhase: undefined }), false);
-// A first save (no version, no run) over a game under way: refused, whatever it holds (two Starts at once,
-// or a game run only on a device). The device is handed the server's game and decides there.
-for (const storedPhase of ["live", "halftime", "final"]) assert.equal(firstSaveOverGame({ baseVersion: null, claimed: undefined, exists: true, storedPhase }), true);
-// Not refused: no game yet, a game at "Start game", or a device that followed the game (version or run).
-assert.equal(firstSaveOverGame({ baseVersion: null, claimed: undefined, exists: false, storedPhase: undefined }), false);
-assert.equal(firstSaveOverGame({ baseVersion: null, claimed: undefined, exists: true, storedPhase: "pregame" }), false);
-assert.equal(firstSaveOverGame({ baseVersion: 3, claimed: undefined, exists: true, storedPhase: "live" }), false);
-assert.equal(firstSaveOverGame({ baseVersion: null, claimed: "r1", exists: true, storedPhase: "live" }), false);
-assert.equal(firstSaveOverGame({ baseVersion: null, claimed: undefined, exists: true, storedPhase: undefined }), false);
+// A save with no version over a game under way: refused, whatever it holds and whether or not it names the
+// game's run (two Starts at once; a game run only on a device; a stale copy reopened before its first read,
+// Auditor 3's FINAL over a paused game). The device is handed the server's game and decides there.
+for (const storedPhase of ["live", "halftime", "final"]) assert.equal(firstSaveOverGame({ baseVersion: null, exists: true, storedPhase }), true);
+// Not refused: no game yet, a game at "Start game", or a device that has read the game (a version).
+assert.equal(firstSaveOverGame({ baseVersion: null, exists: false, storedPhase: undefined }), false);
+assert.equal(firstSaveOverGame({ baseVersion: null, exists: true, storedPhase: "pregame" }), false);
+assert.equal(firstSaveOverGame({ baseVersion: 3, exists: true, storedPhase: "live" }), false);
+assert.equal(firstSaveOverGame({ baseVersion: null, exists: true, storedPhase: undefined }), false);
+// The exact request: same run, no version, phase final, over the game paused at 20 s left. The run check lets
+// it through (same run), this refuses it.
+assert.equal(builtOnGoneGame({ exists: true, stored: "r1", claimed: "r1" }), false);
+assert.equal(firstSaveOverGame({ baseVersion: null, exists: true, storedPhase: "live" }), true);
 console.log("live-run: ok");

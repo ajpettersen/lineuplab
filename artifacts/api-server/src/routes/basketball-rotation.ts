@@ -934,7 +934,7 @@ router.put("/basketball-games/:gameId/live", async (req, res): Promise<void> => 
     if (row && notStartedOverStarted({ baseVersion, claimed: claimedRun, incomingPhase: state.phase, storedPhase: (row.state as { phase?: unknown }).phase })) {
       return { refused: "started" as const, live: presentLive(row) };
     }
-    if (row && firstSaveOverGame({ baseVersion, claimed: claimedRun, exists: true, storedPhase: (row.state as { phase?: unknown }).phase })) {
+    if (row && firstSaveOverGame({ baseVersion, exists: true, storedPhase: (row.state as { phase?: unknown }).phase })) {
       return { refused: "exists" as const, live: presentLive(row) };
     }
     const run = runOf(row?.state) ?? randomUUID();

@@ -52,13 +52,17 @@ export function notStartedOverStarted(o: { baseVersion: number | null; claimed: 
 }
 
 /**
- * A first save (no version, no run: the device never saw the server's game) over a game already under way is
- * refused, and the device is handed that game. Two devices pressing Start at the same moment both send a
- * first save; the one that lands second takes the first one's game (its own holds nothing more) instead of
- * replacing it with a new run, which made the first device drop its game as "reset elsewhere". A device whose
- * game has play the server's doesn't is asked which to keep. A game still at "Start game" is not under way.
+ * A save with no version (the device never read the server's game, or hasn't yet since the page opened)
+ * over a game under way is refused, and the device is handed that game.
+ * - Two devices pressing Start at the same moment both send one; the one that lands second takes the first
+ *   one's game (its own holds nothing more) instead of replacing it with a new run, which made the first
+ *   device drop its game as "reset elsewhere". A device whose game has play the server's doesn't is asked.
+ * - A device reopening a stale copy of THIS game (it names the run, but has no version yet) must not put that
+ *   copy over the game as it is now (Auditor 3: a follower's old copy, run on to 0:00, went in as FINAL over
+ *   a paused game). A save naming a run that is gone is refused earlier, as a reset (builtOnGoneGame).
+ * A game still at "Start game" is not under way.
  */
-export function firstSaveOverGame(o: { baseVersion: number | null; claimed: string | null | undefined; exists: boolean; storedPhase: unknown }): boolean {
-  if (o.baseVersion !== null || o.claimed || !o.exists) return false;
+export function firstSaveOverGame(o: { baseVersion: number | null; exists: boolean; storedPhase: unknown }): boolean {
+  if (o.baseVersion !== null || !o.exists) return false;
   return typeof o.storedPhase === "string" && o.storedPhase !== "pregame";
 }
