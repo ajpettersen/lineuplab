@@ -16,6 +16,7 @@ const allowedTests = new Set([
   "pool-play-cap.test.ts",
   "scoring.test.ts",
   "player-names.test.ts",
+  "live-run.test.ts",
   "invite-landing.test.ts",
   "invite-preview.test.ts",
 ]);
