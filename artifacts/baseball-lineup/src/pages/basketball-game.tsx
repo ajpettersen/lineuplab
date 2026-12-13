@@ -171,6 +171,11 @@ interface GameStatsRow { playerId: number; name: string; number: number | null; 
 const withFives = (f: Fives) => ({ order: fivesOrder(f).map(Number), customShifts: fivesToShifts(f).map((shift) => shift.map(Number)) });
 
 /** Set Lineup / Edit Available: who's here, subs at a time, who starts. */
+/** The game page reads the game again this often while it is showing. */
+const GAME_REREAD_MS = 15_000;
+/** Two reasons to read again that arrive together (tab shown + window focus) count as one. */
+const GAME_REREAD_GAP_MS = 2_000;
+
 function SetLineupDialog({
   open,
   onClose,
@@ -566,18 +571,32 @@ export default function BasketballGame() {
   // only when the copy kept on the device is older than the app's 30 seconds. That copy survives a reload, so a
   // game finished on another device moments ago still showed here as not played, with the plan open to changes.
   // With no connection the request waits and the kept copy is shown, as before.
-  const { data: game, isLoading } = useGetGame(id, {
-    query: { enabled: !!id, queryKey: getGetGameQueryKey(id), staleTime: 0, refetchOnMount: "always", refetchOnWindowFocus: "always", refetchOnReconnect: "always" },
+  const { data: game, isLoading, refetch: rereadGame } = useGetGame(id, {
+    query: { enabled: !!id, queryKey: getGetGameQueryKey(id), staleTime: 0, refetchOnMount: "always", refetchOnWindowFocus: false, refetchOnReconnect: "always" },
   });
-  // The app only notices the tab being shown again; a window that was merely behind another one says "focus".
+  // Coming back to the page (the tab shown again, or the window brought to the front) and every 15 seconds
+  // while it is showing: one request each time. A return that says both "shown" and "focus" asks once, and a
+  // request already out is not started again. A page that just sat open used to ask nothing, so a game finished
+  // on another device stayed "Log the result". The answer only replaces the game's own facts on the page:
+  // windows the coach has open (Edit Lineup, the score, who played) keep what was typed in them.
   useEffect(() => {
     if (!id) return;
+    let last = Date.now();
     const reread = () => {
-      if (navigator.onLine) void qc.invalidateQueries({ queryKey: getGetGameQueryKey(id) });
+      if (document.visibilityState !== "visible" || !navigator.onLine) return;
+      if (Date.now() - last < GAME_REREAD_GAP_MS) return;
+      last = Date.now();
+      void rereadGame({ cancelRefetch: false });
     };
+    const timer = setInterval(reread, GAME_REREAD_MS);
     window.addEventListener("focus", reread);
-    return () => window.removeEventListener("focus", reread);
-  }, [id, qc]);
+    document.addEventListener("visibilitychange", reread);
+    return () => {
+      clearInterval(timer);
+      window.removeEventListener("focus", reread);
+      document.removeEventListener("visibilitychange", reread);
+    };
+  }, [id, rereadGame]);
   const { data: setup } = useQuery({ queryKey: BASKETBALL_SETUP_KEY, queryFn: fetchBasketballSetup, select: normalizeSetup });
   const { data: lineup, isLoading: lineupLoading } = useQuery({
     queryKey: gameLineupKey(id),
