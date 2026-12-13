@@ -1,6 +1,6 @@
 import { AddPlayerDialog, OvertimeDialog } from "@/components/basketball/overtime-dialogs";
 import { SpotSelect } from "@/components/basketball/spot-select";
-import { CourtAlerts, type CourtAlert } from "@/components/basketball/court-alerts";
+import { CourtAlerts, useSteadyScroll, type CourtAlert } from "@/components/basketball/court-alerts";
 import { useCallback, useContext, useEffect, useMemo, useRef, useState } from "react";
 import { TileTaps, useTileTap } from "@/components/basketball/use-tile-tap";
 import {
@@ -562,9 +562,20 @@ export default function BasketballCourtDisplay({ framed = false }: { /** Already
     setPageRaw(next);
     setSelected(null);
     setFoulNote(null);
-    window.scrollTo(0, 0);
+    if (!toTop()) window.scrollTo(0, 0);
   };
   const pad = useMedia(PAD);
+  // Phones: the page scrolls in its own box under the alerts slot (components/basketball/court-alerts.tsx), so a
+  // message is never over anything at any scroll position.
+  const [alertsSlot, setAlertsSlot] = useState<HTMLDivElement | null>(null);
+  const [scrollBox, setScrollBox] = useState<HTMLDivElement | null>(null);
+  const [scrollGap, setScrollGap] = useState<HTMLDivElement | null>(null);
+  const toTop = useSteadyScroll(alertsSlot, scrollBox, scrollGap, !pad);
+  const [pillsHost, setPillsHost] = useState<HTMLDivElement | null>(null);
+  // Arrow keys and Page Down scroll the focused element's scroll box: with nothing focused, that's this one.
+  useEffect(() => {
+    if (!pad && document.activeElement === document.body) scrollBox?.focus({ preventScroll: true });
+  });
   const landscape = useMedia("(orientation: landscape)");
   // An iPad showing the phone layout: Safari zoomed in, or sharing the screen.
   const [tooSmallHidden, setTooSmallHidden] = useState(false);
@@ -1431,10 +1442,11 @@ export default function BasketballCourtDisplay({ framed = false }: { /** Already
             id: "which-game",
             tone: "red" as const,
             question: true,
+            testId: "court-which-game",
             short: "Two games: which one?",
             pill: "Two games",
             full: (
-              <span data-testid="court-which-game">
+              <span>
                 This device has a game the other devices don't: {gameLabel(sync.choice.mine, now)}. Theirs: {gameLabel(sync.choice.theirs, now)}.
                 {/* Keeping it doesn't send it for a coach who can't save: say so, or they'd think it was saved. */}
                 {!canWrite && " It can't be saved from this account: ask the head coach for edit access."}
@@ -1469,7 +1481,18 @@ export default function BasketballCourtDisplay({ framed = false }: { /** Already
   ];
 
   return (
-    <div className="flex min-h-[100dvh] flex-col bg-background pb-[calc(4rem+env(safe-area-inset-bottom))] text-foreground pad:fixed pad:inset-0 pad:min-h-0 pad:overflow-hidden pad:overscroll-none pad:pb-0">
+    <div className="fixed inset-0 flex flex-col overflow-hidden bg-background pb-[calc(4rem+env(safe-area-inset-bottom))] text-foreground pad:fixed pad:inset-0 pad:min-h-0 pad:overflow-hidden pad:overscroll-none pad:pb-0">
+      {/* Phones: messages about the game, above the page's scroll box (so never over anything in it). */}
+      {!pad && (
+        <div ref={setAlertsSlot} className="shrink-0">
+          <CourtAlerts place="slot" alerts={courtAlerts} pillsHost={pillsHost} />
+        </div>
+      )}
+      {/* Everything that scrolls on a phone. On an iPad these two boxes don't exist for layout (display: contents):
+          the one-screen layout is exactly as before. */}
+      <div ref={setScrollBox} tabIndex={-1} className="min-h-0 flex-1 overflow-y-auto overscroll-contain outline-none pad:contents">
+      <div ref={setScrollGap} aria-hidden="true" className="pad:hidden" />
+      <div className="flex min-h-full flex-col pad:contents">
       {squeezedPad && (
         <div role="status" className="flex shrink-0 items-center gap-2 bg-amber-300 px-3 text-sm font-semibold text-amber-950" style={{ paddingTop: "max(0.375rem, env(safe-area-inset-top))", paddingBottom: "0.375rem" }}>
           <span className="min-w-0 flex-1">
@@ -1495,6 +1518,8 @@ export default function BasketballCourtDisplay({ framed = false }: { /** Already
         <Link href={`/games/${gameId}`} className="absolute left-2 z-10">
           <Button variant="ghost" size="sm" className="gap-1 px-2 text-white/80 hover:bg-white/10 hover:text-white"><ArrowLeft className="h-4 w-4" /> Exit</Button>
         </Link>
+        {/* Phones: hidden messages' pills, in the empty part of the Exit row (they scroll with it, like Exit). */}
+        <div ref={setPillsHost} className="absolute left-[4.5rem] z-10 flex" />
         <div className="grid grid-cols-[minmax(0,1fr)_auto_minmax(0,1fr)] items-end gap-x-3 pt-7 pad:items-center pad:gap-x-4 pad:portrait:pt-6 pad:landscape:pt-0">
           {scoreSide("us")}
           {/* Phones: one width whatever the button says, so the score buttons never shrink. */}
@@ -1682,10 +1707,10 @@ export default function BasketballCourtDisplay({ framed = false }: { /** Already
         />
       )}
 
-      {/* Messages about the game itself lie over the page (components/basketball/court-alerts.tsx): on screen without
-          scrolling, and the court doesn't move when one appears. On an iPad on its side they lie over the words of the
-          sub line below instead, because its top row is full. */}
-      {!alertsOver && <CourtAlerts place={alertsPlace} alerts={courtAlerts} />}
+      {/* iPad: messages about the game itself lie over the page, which doesn't scroll there
+          (components/basketball/court-alerts.tsx). On its side they lie over the words of the sub line below instead,
+          because its top row is full. Phones have them in the slot above the scroll box. */}
+      {pad && !alertsOver && <CourtAlerts place={alertsPlace} alerts={courtAlerts} />}
 
       {/* Sub banner */}
       {view.phase !== "final" && (
@@ -2006,6 +2031,8 @@ export default function BasketballCourtDisplay({ framed = false }: { /** Already
         </div>
       )}
       {scorerPopup()}
+      </div>
+      </div>
       <CourtNav page={page} onPage={setPage} />
     </div>
   );

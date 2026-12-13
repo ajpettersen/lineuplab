@@ -1,4 +1,4 @@
-import { useEffect, useState, type ReactNode } from "react";
+import { useCallback, useEffect, useLayoutEffect, useRef, useState, type MouseEvent, type ReactNode } from "react";
 import { createPortal } from "react-dom";
 import { ChevronDown, X } from "lucide-react";
 
@@ -6,7 +6,7 @@ import { ChevronDown, X } from "lucide-react";
  * One message about the game itself, shown in the court display's alerts strip.
  *
  * `question` is for a choice the coach must make before anything else (which of two games to keep): it can't be
- * hidden, always comes first, and may cover Exit. Everything else can sit for minutes, so it has Hide, which shrinks
+ * hidden and always comes first. Everything else can sit for minutes, so it has Hide, which shrinks
  * it to a coloured pill with a word on it (`pill`) beside Exit.
  */
 export type CourtAlert = {
@@ -20,6 +20,8 @@ export type CourtAlert = {
   /** The whole message. */
   full: ReactNode;
   actions: { label: string; onClick: () => void; primary?: boolean }[];
+  /** Test id for this message's strip (the copy read to screen readers doesn't get it). */
+  testId?: string;
 };
 
 const TONE = {
@@ -28,20 +30,37 @@ const TONE = {
 } as const;
 
 /**
- * The court display's alerts strip. It lies OVER the page and takes no room, so nothing on the court moves when a
- * message appears or goes, and it is always on screen without scrolling.
+ * A press on the strip counts only if it began on that same button at least this long after the message came to the
+ * front (or the pill appeared). A finger already on its way to a control when the message appeared does nothing.
+ * Keyboard presses always count.
+ */
+export const ARM_MS = 500;
+
+/**
+ * The court display's alerts strip: one message at a time, in the order given (most serious first); "+N" steps to
+ * the next. Where it goes:
  *
- * - `place="top"` (phones, and an upright iPad): pinned to the top of the screen, inside the Exit / team-names row,
- *   above the scores, clock and score buttons.
+ * - `place="slot"` (phones, where the page scrolls): an ordinary row at the top of the screen, OUTSIDE the page's
+ *   scroll box, so nothing is ever under it at any scroll position. `useSteadyScroll` keeps what's on screen still
+ *   when it appears or goes. Pills go in `pillsHost` (an empty spot in the scoreboard's Exit row, which scrolls).
+ * - `place="top"` (an upright iPad, which doesn't scroll): over the Exit / team-names row, above the scores.
  * - `place="over"` (iPad on its side, where the top row is full): over the words of the "Next sub" line, leaving that
  *   line's buttons uncovered. Render this component INSIDE that line's text box, which must be `relative`. While a
  *   sub is due (`quiet`), a message that can be hidden shows as its pill, so "Sub now" is never covered by it.
- * - `place="flow"`: an ordinary row that takes room, as these messages used to be. Only for the one case with nowhere
- *   to overlay: an iPad on its side after the final whistle, when the sub line is gone.
- *
- * One message at a time, in the order given (put the most serious first); "+N" steps to the next.
+ * - `place="flow"`: an ordinary row in the page. Only for an iPad on its side after the final whistle, when the sub
+ *   line is gone.
  */
-export function CourtAlerts({ alerts, place, quiet = false }: { alerts: CourtAlert[]; place: "top" | "over" | "flow"; quiet?: boolean }) {
+export function CourtAlerts({
+  alerts,
+  place,
+  quiet = false,
+  pillsHost = null,
+}: {
+  alerts: CourtAlert[];
+  place: "slot" | "top" | "over" | "flow";
+  quiet?: boolean;
+  pillsHost?: HTMLElement | null;
+}) {
   const pad = place === "over";
   const [hidden, setHidden] = useState<Set<string>>(() => new Set());
   // A message the coach reopened from its pill stays open even while a sub is due.
@@ -67,6 +86,33 @@ export function CourtAlerts({ alerts, place, quiet = false }: { alerts: CourtAle
   const pills = alerts.filter(isPill);
   const shown = open.length ? open[Math.min(step, open.length - 1) % open.length] : null;
   const tone = shown ? TONE[shown.tone] : null;
+
+  // When each thing the coach could press came to be where it is. Keyed by message, not by render, so a message
+  // whose words change (the other game's score going up) doesn't start the wait again.
+  const since = useRef(new Map<string, number>());
+  const seen = new Set<string>();
+  const mark = (key: string) => {
+    seen.add(key);
+    if (!since.current.has(key)) since.current.set(key, performance.now());
+  };
+  if (shown) mark(`front:${shown.id}`);
+  for (const a of pills) mark(`pill:${a.id}`);
+  for (const key of [...since.current.keys()]) if (!seen.has(key)) since.current.delete(key);
+
+  const down = useRef<{ el: Element | null; t: number }>({ el: null, t: 0 });
+  const onPointerDownCapture = useCallback((e: { target: EventTarget }) => {
+    down.current = { el: e.target instanceof Element ? e.target.closest("button") : null, t: performance.now() };
+  }, []);
+  /** Runs `fn` only for a press that began on this button once it had been there `ARM_MS`, or for a key press. */
+  const guarded = (key: string, fn: () => void) => (e: MouseEvent<HTMLButtonElement>) => {
+    if (e.detail === 0) return fn();
+    const at = since.current.get(key);
+    const d = down.current;
+    down.current = { el: null, t: 0 };
+    if (at === undefined || d.el !== e.currentTarget || d.t < at + ARM_MS) return;
+    fn();
+  };
+
   const hide = (a: CourtAlert) => {
     setHidden((h) => new Set(h).add(a.id));
     setOpened(null);
@@ -82,36 +128,43 @@ export function CourtAlerts({ alerts, place, quiet = false }: { alerts: CourtAle
     setStep(Math.max(0, alerts.filter((x) => x.id === a.id || !isPill(x)).findIndex((x) => x.id === a.id)));
   };
 
+  const slot = place === "slot";
   const btn = "inline-flex min-h-11 shrink-0 items-center justify-center whitespace-nowrap rounded-md px-2.5 text-sm font-bold";
+  const front = shown ? `front:${shown.id}` : "";
   const strip = shown && tone && (
     <div
       data-testid="court-alert"
       data-alert={shown.id}
-      className={`pointer-events-auto relative flex min-w-0 flex-1 items-center gap-1.5 px-2 shadow-md ${tone.bar} ${pad ? "min-h-11 rounded-md" : "min-h-12"}`}
+      onPointerDownCapture={onPointerDownCapture}
+      className={`pointer-events-auto relative min-w-0 flex-1 shadow-md ${tone.bar} ${pad ? "rounded-md" : ""}`}
     >
-      {/* Narrow: a few words; tap them for the whole message. Wide: the whole message, two lines at most. */}
-      <button type="button" aria-expanded={more} onClick={() => setMore((m) => !m)} className="flex min-h-11 min-w-0 flex-1 items-center gap-1 text-left text-sm font-bold leading-tight min-[700px]:hidden">
-        <span className="truncate">{shown.short}</span>
-        <ChevronDown className={`h-4 w-4 shrink-0 ${more ? "rotate-180" : ""}`} aria-hidden="true" />
-      </button>
-      <span className="hidden min-w-0 flex-1 text-sm font-bold leading-tight min-[700px]:line-clamp-2 pad:text-base pad:leading-tight">{shown.full}</span>
-      {shown.actions.map((a) => (
-        <button key={a.label} type="button" onClick={a.onClick} className={`${btn} ${a.primary ? tone.main : tone.other}`}>
-          {a.label}
+      <div className={`flex items-center gap-1.5 px-2 ${pad ? "min-h-11" : "min-h-12"}`} style={slot ? { paddingLeft: "max(0.5rem, env(safe-area-inset-left))", paddingRight: "max(0.5rem, env(safe-area-inset-right))" } : undefined}>
+        {/* Narrow: a few words; tap them for the whole message. Wide: the whole message, two lines at most. */}
+        <button type="button" aria-expanded={more} onClick={guarded(front, () => setMore((m) => !m))} className="flex min-h-11 min-w-0 flex-1 items-center gap-1 text-left text-sm font-bold leading-tight min-[700px]:hidden">
+          <span className="truncate">{shown.short}</span>
+          <ChevronDown className={`h-4 w-4 shrink-0 ${more ? "rotate-180" : ""}`} aria-hidden="true" />
         </button>
-      ))}
-      {open.length > 1 && (
-        <button type="button" onClick={() => { setStep((s) => (Math.min(s, open.length - 1) + 1) % open.length); setMore(false); }} className={`${btn} min-w-11 ${tone.other}`} aria-label={`${open.length - 1} more: show the next`}>
-          +{open.length - 1}
-        </button>
-      )}
-      {!shown.question && (
-        <button type="button" onClick={() => hide(shown)} className={`${btn} min-w-11 ${tone.other}`} aria-label={`Hide: ${shown.pill}`}>
-          <X className="h-4 w-4" aria-hidden="true" />
-        </button>
-      )}
+        <span data-testid={shown.testId} className="hidden min-w-0 flex-1 text-sm font-bold leading-tight min-[700px]:line-clamp-2 pad:text-base pad:leading-tight">{shown.full}</span>
+        {shown.actions.map((a) => (
+          <button key={a.label} type="button" onClick={guarded(front, a.onClick)} className={`${btn} ${a.primary ? tone.main : tone.other}`}>
+            {a.label}
+          </button>
+        ))}
+        {open.length > 1 && (
+          <button type="button" onClick={guarded(front, () => { setStep((s) => (Math.min(s, open.length - 1) + 1) % open.length); setMore(false); })} className={`${btn} min-w-11 ${tone.other}`} aria-label={`${open.length - 1} more: show the next`}>
+            +{open.length - 1}
+          </button>
+        )}
+        {!shown.question && (
+          <button type="button" onClick={guarded(front, () => hide(shown))} className={`${btn} min-w-11 ${tone.other}`} aria-label={`Hide: ${shown.pill}`}>
+            <X className="h-4 w-4" aria-hidden="true" />
+          </button>
+        )}
+      </div>
+      {/* The whole message, under the strip. In the slot it is part of the strip (the page below steps aside, as for
+          the strip itself); elsewhere the page doesn't scroll and this only shows on narrow screens, which use the slot. */}
       {more && (
-        <div className={`absolute inset-x-0 top-full px-3 py-2 text-sm font-semibold shadow-md min-[700px]:hidden ${tone.bar}`} data-testid="court-alert-more">
+        <div className={`px-3 pb-2 text-sm font-semibold min-[700px]:hidden ${slot ? "" : `absolute inset-x-0 top-full pt-2 shadow-md ${tone.bar}`}`} data-testid="court-alert-more">
           {shown.full}
         </div>
       )}
@@ -120,9 +173,9 @@ export function CourtAlerts({ alerts, place, quiet = false }: { alerts: CourtAle
 
   // Hidden messages: coloured pills with a word on them, beside Exit. Tap one to bring its message back.
   const pillRow = pills.length > 0 && (
-    <div className="flex shrink-0 gap-1 pr-1">
+    <div className="flex shrink-0 gap-1 pr-1" onPointerDownCapture={onPointerDownCapture}>
       {pills.map((a) => (
-        <button key={a.id} type="button" data-testid="court-alert-pill" onClick={() => reopen(a)} aria-label={`${a.pill}: show the message`} className="pointer-events-auto flex h-11 items-start pt-1.5">
+        <button key={a.id} type="button" data-testid="court-alert-pill" onClick={guarded(`pill:${a.id}`, () => reopen(a))} aria-label={`${a.pill}: show the message`} className="pointer-events-auto flex h-11 items-start pt-1.5">
           <span className={`whitespace-nowrap rounded-full px-2 py-0.5 text-xs font-bold shadow ${TONE[a.tone].pill}`}>{a.pill}</span>
         </button>
       ))}
@@ -139,7 +192,12 @@ export function CourtAlerts({ alerts, place, quiet = false }: { alerts: CourtAle
         </div>,
         document.body,
       )}
-      {place === "flow" ? (
+      {slot ? (
+        <>
+          {strip}
+          {pillRow && pillsHost && createPortal(pillRow, pillsHost)}
+        </>
+      ) : place === "flow" ? (
         (strip || pillRow) && (
           <div className="flex shrink-0 items-start">
             {pillRow}
@@ -156,8 +214,8 @@ export function CourtAlerts({ alerts, place, quiet = false }: { alerts: CourtAle
         </>
       ) : (
         (strip || pillRow) && (
-          // A question may cover Exit; anything else, and the pills, start to the right of it.
-          <div className="pointer-events-none fixed right-0 z-40 flex items-start" style={{ top: "env(safe-area-inset-top)", left: shown?.question ? 0 : "4.5rem" }}>
+          // Right of Exit, so nothing is ever under it.
+          <div className="pointer-events-none fixed left-[4.5rem] right-0 z-40 flex items-start" style={{ top: "env(safe-area-inset-top)" }}>
             {pillRow}
             {strip}
           </div>
@@ -165,4 +223,73 @@ export function CourtAlerts({ alerts, place, quiet = false }: { alerts: CourtAle
       )}
     </>
   );
+}
+
+/**
+ * Keeps what's on screen still while the slot above the page's scroll box grows or shrinks (a message appearing,
+ * going, or opening its "more" text).
+ *
+ * The slot growing by d makes the box d shorter at the top, so the box scrolls d further: everything still visible
+ * stays put, and the top d of it is now scrolled out of the box, never under the slot. Shrinking does the reverse.
+ * When the box is too near its top to scroll back by d, a blank spacer at the top of the box takes the difference
+ * instead of letting the page slide down; it is removed (with the same scroll change) once it's out of sight.
+ *
+ * Runs in a ResizeObserver, which reports after layout and before paint, so the page never shows a moved frame.
+ * Returns `toTop`, for going to the top of the page (switching pages).
+ * Takes the elements themselves (from callback refs), so it starts once the page has actually rendered them.
+ */
+export function useSteadyScroll(s: HTMLElement | null, b: HTMLElement | null, sp: HTMLElement | null, on: boolean) {
+  const gap = useRef(0);
+  useLayoutEffect(() => {
+    if (!on || !s || !b || !sp) return;
+    let h = s.getBoundingClientRect().height;
+    // The scroll position as the coach left it. Read from here, not from the box, when the slot changes: by then
+    // the browser may already have clamped it to the box's new size.
+    let top = b.scrollTop;
+    const scrollTo = (px: number) => {
+      b.scrollTop = px;
+      top = b.scrollTop;
+    };
+    const setGap = (px: number) => {
+      gap.current = px;
+      sp.style.height = `${px}px`;
+    };
+    const ro = new ResizeObserver(() => {
+      const next = s.getBoundingClientRect().height;
+      const d = next - h;
+      h = next;
+      if (!d) return;
+      // What's on screen sits at (slot + gap - scrollTop) + its place in the page: keep that sum.
+      const want = gap.current - top - d;
+      if (want <= 0) {
+        setGap(0);
+        scrollTo(-want);
+      } else {
+        setGap(want);
+        scrollTo(0);
+      }
+    });
+    ro.observe(s);
+    const onScroll = () => {
+      top = b.scrollTop;
+      if (gap.current > 0 && top >= gap.current) {
+        const to = top - gap.current;
+        setGap(0);
+        scrollTo(to);
+      }
+    };
+    b.addEventListener("scroll", onScroll, { passive: true });
+    return () => {
+      ro.disconnect();
+      b.removeEventListener("scroll", onScroll);
+      setGap(0);
+    };
+  }, [on, s, b, sp]);
+  return useCallback(() => {
+    if (!on || !b) return false;
+    gap.current = 0;
+    if (sp) sp.style.height = "0px";
+    b.scrollTo(0, 0);
+    return true;
+  }, [on, b, sp]);
 }
