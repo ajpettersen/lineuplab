@@ -50,3 +50,15 @@ export function notStartedOverStarted(o: { baseVersion: number | null; claimed: 
   if (o.incomingPhase !== "pregame") return false;
   return typeof o.storedPhase === "string" && o.storedPhase !== "pregame";
 }
+
+/**
+ * A first save (no version, no run: the device never saw the server's game) over a game already under way is
+ * refused, and the device is handed that game. Two devices pressing Start at the same moment both send a
+ * first save; the one that lands second takes the first one's game (its own holds nothing more) instead of
+ * replacing it with a new run, which made the first device drop its game as "reset elsewhere". A device whose
+ * game has play the server's doesn't is asked which to keep. A game still at "Start game" is not under way.
+ */
+export function firstSaveOverGame(o: { baseVersion: number | null; claimed: string | null | undefined; exists: boolean; storedPhase: unknown }): boolean {
+  if (o.baseVersion !== null || o.claimed || !o.exists) return false;
+  return typeof o.storedPhase === "string" && o.storedPhase !== "pregame";
+}

@@ -1,5 +1,7 @@
 import { randomUUID } from "node:crypto";
-import { RUN_KEY, builtOnGoneGame, notStartedOverStarted, runOf, withoutRun } from "../lib/liveRun";
+import { RUN_KEY, builtOnGoneGame, firstSaveOverGame, notStartedOverStarted, runOf, withoutRun } from "../lib/liveRun";
+/** Advisory lock namespace for saves of a court display's live game (any fixed number unique in this app). */
+const LIVE_SAVE_LOCK = 41_207;
 import { Router, type IRouter } from "express";
 import { and, asc, eq, isNull, sql } from "drizzle-orm";
 import { z } from "zod";
@@ -918,6 +920,9 @@ router.put("/basketball-games/:gameId/live", async (req, res): Promise<void> => 
     return;
   }
   const result = await db.transaction(async (tx) => {
+    // One save at a time per game, even when there is no row yet to lock: two first saves at the same moment
+    // (two devices pressing Start) must not both make the game. The second waits here, then sees the first's.
+    await tx.execute(sql`select pg_advisory_xact_lock(${LIVE_SAVE_LOCK}, ${gameId})`);
     const [row] = await tx
       .select()
       .from(basketballLiveGamesTable)
@@ -928,6 +933,9 @@ router.put("/basketball-games/:gameId/live", async (req, res): Promise<void> => 
     // A not-started game from a device that never saw this one must not replace it once it has started.
     if (row && notStartedOverStarted({ baseVersion, claimed: claimedRun, incomingPhase: state.phase, storedPhase: (row.state as { phase?: unknown }).phase })) {
       return { refused: "started" as const, live: presentLive(row) };
+    }
+    if (row && firstSaveOverGame({ baseVersion, claimed: claimedRun, exists: true, storedPhase: (row.state as { phase?: unknown }).phase })) {
+      return { refused: "exists" as const, live: presentLive(row) };
     }
     const run = runOf(row?.state) ?? randomUUID();
     const replaced = row && baseVersion !== row.version ? presentLive(row) : null;
@@ -953,6 +961,7 @@ router.put("/basketball-games/:gameId/live", async (req, res): Promise<void> => 
   });
   if ("refused" in result) {
     if (result.refused === "reset") res.status(409).json({ error: "This game was reset on another device.", reset: true });
+    else if (result.refused === "exists") res.status(409).json({ error: "This game is already under way on another device.", exists: true, live: result.live });
     else res.status(409).json({ error: "This game was already started on another device.", started: true, live: result.live });
     return;
   }

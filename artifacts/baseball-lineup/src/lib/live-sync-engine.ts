@@ -164,6 +164,9 @@ export function createLiveSync(o: LiveSyncOptions) {
     held = null;
     o.on.choice?.(null);
     putAside("server", theirs.state);
+    // Sent over the game the coach was shown (its version and run): a choice made, not a first save.
+    version = theirs.version;
+    setRun(theirs.run ?? null);
     const mine = o.localState?.() ?? null;
     if (o.canWrite() && mine) push(mine, "kept the game on this device");
     else {
@@ -189,6 +192,11 @@ export function createLiveSync(o: LiveSyncOptions) {
     held = null;
     keepingMine = false;
     aside = null;
+    // A change waiting here belonged to this device's game, which is put aside: it is not sent.
+    pending = null;
+    clearPendingFlag();
+    version = theirs.version;
+    setRun(theirs.run ?? null);
     o.on.choice?.(null);
     o.applyRemote(theirs.state);
     setSeen(true);
@@ -206,21 +214,48 @@ export function createLiveSync(o: LiveSyncOptions) {
       else store()?.removeItem(runKey(o.gameId));
     } catch { /* storage unavailable */ }
   };
+  /** Ask which game to keep: this device's, or the one the server has. Nothing is sent or taken until then. */
+  const ask = (live: RemoteLive) => {
+    const mine = pending?.state ?? o.localState?.() ?? null;
+    if (!mine) return false;
+    held = live;
+    o.on.choice?.({ mine, theirs: live.state });
+    return true;
+  };
+  /**
+   * The game this device followed is gone from the server (reset elsewhere); `live` is what the server has now.
+   * - A copy of the server's game (marked as seen: taken from or saved to it; a Reset clears the mark) with
+   *   nothing waiting: dropped, as before.
+   * - Changes made here that never reached it: with a new game on the server, the coach is asked which to keep
+   *   (before, they were dropped). With none, the Reset stands: dropped, and the coach is told they weren't
+   *   saved (sending them would bring back the game that was reset).
+   * - A game only this device has (no seen mark), or one with "which game?" open: kept.
+   * A kept copy follows nothing until the coach chooses.
+   */
+  const followedGameGone = (live: RemoteLive | null) => {
+    const waiting = pending !== null || localPending();
+    if (!held && seen() && (!waiting || !live)) return void wasReset();
+    version = null;
+    setRun(null);
+    if (!held && live && waiting) ask(live);
+  };
   /** The game this device held was reset elsewhere: drop it (and anything waiting to be sent for it). */
   const wasReset = () => {
     const unsent = pending !== null || localPending();
     pending = null;
     version = null;
     setRun(null);
+    setSeen(false);
     try { store()?.removeItem(pendingKey(o.gameId)); } catch { /* storage unavailable */ }
     o.reset?.({ unsent });
   };
   /** This device hadn't started the game, and another device already had: take theirs, drop the change here. */
-  const takeStarted = (live: RemoteLive | null) => {
+  const takeStarted = (live: RemoteLive | null, quiet = false) => {
     pending = null;
     try { store()?.removeItem(pendingKey(o.gameId)); } catch { /* storage unavailable */ }
-    o.reset?.({ unsent: true, started: true });
+    if (!quiet) o.reset?.({ unsent: true, started: true });
     if (!live) return;
+    setSeen(true);
     version = live.version;
     setRun(live.run ?? null);
     o.on.clockDevice(live.clockDevice);
@@ -229,7 +264,7 @@ export function createLiveSync(o: LiveSyncOptions) {
   };
 
   async function flush(): Promise<void> {
-    if (!o.canWrite() || sending || !pending) return;
+    if (!o.canWrite() || sending || !pending || held) return;
     sending = true;
     const item = pending;
     let retryIn: number | null = null;
@@ -239,11 +274,25 @@ export function createLiveSync(o: LiveSyncOptions) {
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify({ baseVersion: version, state: item.state, deviceId: o.me, change: item.change, name: o.name(), takeClock: item.takeClock, run: run ?? undefined }),
       });
-      const refusal = r.status === 409 ? ((await r.json().catch(() => null)) as { reset?: boolean; started?: boolean; live?: RemoteLive } | null) : null;
+      const refusal = r.status === 409 ? ((await r.json().catch(() => null)) as { reset?: boolean; started?: boolean; exists?: boolean; live?: RemoteLive } | null) : null;
       if (refusal?.reset) {
-        // Refused: this change was made on a game that was reset since. The next look takes the new one.
+        // Refused: this change was made on a game that was reset since. Same rules as a look that finds the
+        // game gone (followedGameGone): a new game there → asked; none → the Reset stands (or, for a game only
+        // this device has, it is sent as the game).
         o.on.online(true);
-        wasReset();
+        const now_ = await doFetch(url).then((x) => (x.ok ? (x.json() as Promise<{ live: RemoteLive | null }>) : null)).catch(() => null);
+        followedGameGone(now_?.live ?? null);
+        if (!held && pending) retryIn = 0;
+        return;
+      }
+      if (refusal?.exists && refusal.live) {
+        // Refused: a first save (no version, no run) over a game another device already has. Two Starts at the
+        // same moment: this device's game holds nothing theirs doesn't, so it takes theirs without a word.
+        // Otherwise the coach is asked, as for any game the other devices don't have.
+        o.on.online(true);
+        const theirs = refusal.live;
+        if (!holdsMore(item.state, theirs.state, now())) takeStarted(theirs, true);
+        else ask(theirs);
         return;
       }
       if (refusal?.started) {
@@ -314,14 +363,15 @@ export function createLiveSync(o: LiveSyncOptions) {
 
   /** A change made here that never reached the server (before a reload): send it now. */
   function sendLeftover() {
-    if (pending || !localPending()) return;
+    if (pending || !localPending() || held) return;
     const local = o.localState?.();
     if (local) push(local, "changes made while offline");
   }
 
   /** One look for the other devices' changes. While the game is deleted, it looks even with a change waiting. */
   async function tick(visible = true): Promise<void> {
-    if (!visible || (pending && !gone)) return;
+    // (While "which game?" is open it looks even with a change waiting, to ask against the server's latest.)
+    if (!visible || (pending && !gone && !held)) return;
     askAgainIfNowAllowed();
     try {
       const since = version;
@@ -341,32 +391,55 @@ export function createLiveSync(o: LiveSyncOptions) {
         const { live } = (await r.json()) as { live: RemoteLive | null };
         // Reset on another device: the game this device follows is gone (nothing there now, a different
         // game, or version numbers that went backwards). Drop the copy here; a new game is taken just below.
+        // (Only a copy that IS the server's game is dropped; see followedGameGone.)
         const followed = run !== null || version !== null;
-        if (followed && (!live || (run !== null && !!live.run && live.run !== run) || (version !== null && live.version < version))) wasReset();
+        const gameGone = followed && (!live || (run !== null && !!live.run && live.run !== run) || (version !== null && live.version < version));
+        if (gameGone) followedGameGone(live);
+        // The question is open: with no game on the server any more there is nothing to choose, and this
+        // device's game is simply the game; otherwise it is asked against the server's latest.
+        if (held && !live) {
+          held = null;
+          o.on.choice?.(null);
+        } else if (held && live && (live.version !== held.version || live.run !== held.run)) ask(live);
         // A change waiting from before a reload, made on a screen that hadn't started, while the game was
         // started elsewhere: it must not be sent over that game (after this look it would carry its version).
         if (live && !ready && run === null && localPending() && live.state.phase !== "pregame" && o.localState?.()?.phase === "pregame") takeStarted(null);
-        if (live && (version === null || live.version > version)) setRun(live.run ?? null);
         const first = !ready;
-        if (live && (version === null || live.version > version)) {
-          version = live.version;
+        // While asked, this device follows nothing: it adopts neither the server's version nor its run.
+        if (live && !held && (version === null || live.version > version)) {
           o.on.clockDevice(live.clockDevice);
           if (live.clockDevice === live.updatedBy) o.on.clockName(live.updatedByName);
-          // On first load, changes made here while offline win; otherwise take theirs.
-          if (!(first && localPending()) && !pending) {
+          const adopt = () => {
+            version = live.version;
+            setRun(live.run ?? null);
+          };
+          // On first load, changes made here while offline win; otherwise take theirs. They go over the server's
+          // game only when they were made on that same game (same run). Made on a game the server no longer has,
+          // or on none, they go as a first save, and the server refuses that over a game under way: this device
+          // then takes it quietly, or the coach is asked (see flush). Before, they took the server's version
+          // here and replaced another device's game without a word.
+          if ((first && localPending()) || pending) {
+            if (run !== null && live.run === run) adopt();
+          }
+          else {
             if (live.updatedBy !== o.me) {
+              // (Asked instead: nothing adopted.)
               if (takeRemote(live)) {
+                adopt();
                 o.on.activity({ name: live.updatedByName ?? "Another coach", change: live.lastChange ?? "updated the game", at: Date.parse(live.updatedAt) || Date.now(), mine: false });
               }
-            } else if (first && !o.localState?.()) {
-              // This device saved the game last, but no longer has its copy (browser data cleared, or another
-              // coach signed in here since): take it back. Otherwise the page shows a fresh game with Start,
-              // and pressing it would replace the game that was played.
-              o.applyRemote(live.state);
-              setSeen(true);
-            } else if (first && !held) {
-              // The server's game is this device's own last save, and nothing is waiting here: they match.
-              setSeen(true);
+            } else {
+              adopt();
+              if (first && !o.localState?.()) {
+                // This device saved the game last, but no longer has its copy (browser data cleared, or another
+                // coach signed in here since): take it back. Otherwise the page shows a fresh game with Start,
+                // and pressing it would replace the game that was played.
+                o.applyRemote(live.state);
+                setSeen(true);
+              } else if (first) {
+                // The server's game is this device's own last save, and nothing is waiting here: they match.
+                setSeen(true);
+              }
             }
           }
         }
