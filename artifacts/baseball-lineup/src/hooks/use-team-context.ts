@@ -159,11 +159,11 @@ export function useSetDefaultTeam() {
 /**
  * Not a hook — called once, imperatively, from `AuthQueryClientCacheInvalidator`
  * in App.tsx right when it detects a genuine sign-in (not just the SPA
- * reloading while already authenticated). Switches the active team to
- * the coach's saved default (or their personal team if none is set)
+ * reloading while already authenticated). Picks the team to land on
  * BEFORE the query cache is cleared, so the very first refetch after
- * sign-in already lands on the right team instead of flashing whatever
- * was last active on a previous device/session.
+ * sign-in already shows it: the team they were last using while they're
+ * still on it, else their saved default, else their personal team
+ * (server: lib/signInTeam).
  */
 export function resetToDefaultTeam(): Promise<{ activeOwnerUserId: string }> {
   return fetchJson<{ activeOwnerUserId: string }>(`${BASE}/api/team/reset-to-default`, {
