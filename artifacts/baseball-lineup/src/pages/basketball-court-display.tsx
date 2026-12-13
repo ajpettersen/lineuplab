@@ -25,7 +25,7 @@ import { putBackReplaced } from "@/lib/basketball-live-edit";
 import { useTeamContext } from "@/hooks/use-team-context";
 import { usePermission } from "@/hooks/use-permission";
 import { useAuth } from "@/lib/auth";
-import { CANT_SAVE_NOTE, cantSaveHere, refusedNote, shouldAskAgain } from "@/lib/court-cant-save";
+import { refusedNote } from "@/lib/court-cant-save";
 import { SAVE_REFUSED_EVENT } from "@/lib/save-refused";
 import { teamContextQueryKey as TEAM_KEY } from "@/hooks/use-team-context";
 import { CANT_SAVE_NOTE, CANT_SAVE_RECHECK_MS, CHECKING_NOTE, CHECKING_NOTE_AFTER_MS, ROLE_ASK_MS, ROLE_ASK_STUCK_MS, accessUnknown, cantSaveHere, shouldAskAgain } from "@/lib/court-cant-save";
