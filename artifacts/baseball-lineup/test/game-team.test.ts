@@ -44,8 +44,11 @@ await assert.rejects(readGameTeam(res(403, {})), "a 403 that isn't 'not on team'
   const store = { getItem: (k: string) => kept.get(k) ?? null, setItem: (k: string, v: string) => void kept.set(k, v) };
   const active = { teamName: "Bats Baseball", teamShortName: "BATS" };
   const tigers: GameTeam = { ...bb, teamShortName: "Tigers" };
-  // On the team: the team's settings, as before (and the game's names are noted on the device).
-  assert.deepEqual(headerNames({ gameId: 5, gameTeam: tigers, offTeam: false, settings: { teamName: "Testville Tigers", teamShortName: "Tigers" }, store }), { teamName: "Testville Tigers", teamShortName: "Tigers" });
+  // On the team: the game's team's names, not the settings kept on the device, which may be the last team used
+  // here (Auditor 1: "BATS" on a Tiles game until a reload). The names are noted on the device.
+  assert.deepEqual(headerNames({ gameId: 5, gameTeam: tigers, offTeam: false, settings: active, store }), { teamName: "Testville Tigers", teamShortName: "Tigers" });
+  // On the team with no answer yet (offline, nothing saved): its settings, as before.
+  assert.deepEqual(headerNames({ gameId: 7, gameTeam: undefined, offTeam: false, settings: active, store }), active);
   // Another team active (also after a reload): the game's team's names from the server.
   assert.deepEqual(headerNames({ gameId: 5, gameTeam: tigers, offTeam: true, settings: active, store }), { teamName: "Testville Tigers", teamShortName: "Tigers" });
   // Taken off the team (the server no longer says the names): the ones kept on the device.

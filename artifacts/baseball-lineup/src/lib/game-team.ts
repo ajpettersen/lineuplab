@@ -40,10 +40,11 @@ const namesKey = (gameId: number) => `lineuplab:game-team-names:${gameId}`;
 export interface TeamNames { teamName: string; teamShortName: string }
 
 /**
- * The names the court display's header shows. On the game's team: the team's own settings, as before. Off it:
- * the game's team's names (the active team's settings are another team's), from the server's answer, or the
- * ones kept on the device the last time it answered (a coach taken off the team is no longer told them).
- * Nothing known: empty, and the header says "Us".
+ * The names the court display's header shows: the game's team's, from the server's answer, on the team or off
+ * it. The team settings kept on the device may be another team's (the last one used here, before a switch on
+ * another sign-in), and off the team the active team's settings are another team's. Without an answer: on the
+ * team, its settings; off it, the names kept on the device the last time it answered (a coach taken off the
+ * team is no longer told them). Nothing known: empty, and the header says "Us".
  */
 export function headerNames(f: { gameId: number; gameTeam: GameTeam | undefined; offTeam: boolean; settings: TeamNames; store: Store | null }): TeamNames {
   const g = f.gameTeam;
@@ -53,7 +54,7 @@ export function headerNames(f: { gameId: number; gameTeam: GameTeam | undefined;
       const json = JSON.stringify(names);
       if (f.store?.getItem(namesKey(f.gameId)) !== json) f.store?.setItem(namesKey(f.gameId), json);
     } catch { /* storage full or off */ }
-    if (f.offTeam) return names;
+    return names;
   }
   if (!f.offTeam) return f.settings;
   try {
