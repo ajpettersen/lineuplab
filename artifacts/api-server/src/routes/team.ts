@@ -1,5 +1,5 @@
 import { Router, type IRouter } from "express";
-import { signInTeam } from "../lib/signInTeam";
+import { canUseTeam, signInTeam } from "../lib/signInTeam";
 import { and, desc, eq, inArray, isNull, gt } from "drizzle-orm";
 import {
   parseIfMatch,
@@ -527,6 +527,22 @@ router.post("/team/default", async (req, res): Promise<void> => {
  * (not just an app reload while already signed in) — see
  * `AuthQueryClientCacheInvalidator` in App.tsx.
  */
+/** A team exists: it has settings, or someone's membership row on it (every team has its owner's). */
+async function teamExists(ownerUserId: string): Promise<boolean> {
+  const [settings] = await db
+    .select({ userId: teamSettingsTable.userId })
+    .from(teamSettingsTable)
+    .where(eq(teamSettingsTable.userId, ownerUserId))
+    .limit(1);
+  if (settings) return true;
+  const [member] = await db
+    .select({ id: teamMembershipsTable.id })
+    .from(teamMembershipsTable)
+    .where(eq(teamMembershipsTable.ownerUserId, ownerUserId))
+    .limit(1);
+  return !!member;
+}
+
 router.post("/team/reset-to-default", async (req, res): Promise<void> => {
   const userId = req.userId!;
   const [row] = await db
@@ -541,7 +557,12 @@ router.post("/team/reset-to-default", async (req, res): Promise<void> => {
     userId,
     active: row?.activeOwnerUserId,
     defaultTeam: row?.defaultOwnerUserId,
-    canUse: async (owner) => isMasterAdmin(userId) || !!(await getUserPermission(userId, owner)),
+    canUse: (owner) =>
+      canUseTeam({
+        isMasterAdmin: isMasterAdmin(userId),
+        membership: () => getUserPermission(userId, owner),
+        exists: () => teamExists(owner),
+      }),
   });
 
   await db
