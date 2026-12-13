@@ -104,6 +104,9 @@ export function QueueList({ title, players, onReorder, spots, onSpot, disabled =
         <DndContext
           sensors={sensors}
           collisionDetection={pointerWithin}
+          // A drag never scrolls the page by itself: near an edge it used to, the row under the finger moved away, and
+          // the drop did nothing or landed on the wrong player.
+          autoScroll={false}
           onDragStart={(e) => {
             setDragging(String(e.active.id));
             taps.dragStart();

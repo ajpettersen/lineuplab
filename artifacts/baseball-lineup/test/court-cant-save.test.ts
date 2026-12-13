@@ -1,6 +1,6 @@
 // When the court display treats a coach as "can watch, can't save".
 import assert from "node:assert/strict";
-import { CANT_SAVE_NOTE, cantSaveHere, refusedNote, shouldAskAgain } from "../src/lib/court-cant-save.ts";
+import { CANT_SAVE_NOTE, accessUnknown, cantSaveHere, refusedNote, shouldAskAgain } from "../src/lib/court-cant-save.ts";
 
 const readOnly = { canWrite: false, loading: false, ownData: true };
 
@@ -40,4 +40,23 @@ assert.equal(CANT_SAVE_NOTE, "You can watch this game but not save it. Ask the h
 assert.equal(refusedNote({ why: "no-access", change: "Tigers +3" }), "Not saved: Tigers +3. You no longer have edit access.");
 assert.match(refusedNote({ why: "signed-out", change: "Tigers +3" }), /sign-in has ended.*kept on this device/);
 for (const why of ["no-access", "signed-out"] as const) assert.doesNotMatch(refusedNote({ why, change: "x" }), /offline|sync/i);
+// Auditor 4: the sign-in ended while the role was still unknown. The role request answers 401: no more
+// "Checking your access…" (and no more asking); the page says the sign-in ended instead. Start stays off.
+{
+  const { signedOutHere, statusOf, SIGNED_OUT_NOTE } = await import("../src/lib/court-cant-save.ts");
+  const unknown = { canWrite: false, loading: true, ownData: false };
+  assert.equal(accessUnknown({ ...unknown, signedOut: true }), false, "not checking any more");
+  assert.equal(signedOutHere({ ...unknown, signedOut: true }), true);
+  assert.equal(cantSaveHere({ ...unknown, signedOut: true }), false, "not the can't-save bar");
+  // A dropped connection or a server error is not "signed out": still checking.
+  assert.equal(accessUnknown({ ...unknown, signedOut: false }), true);
+  assert.equal(signedOutHere({ ...unknown, signedOut: false }), false);
+  // Once the role is known, a later 401 doesn't replace what is known.
+  assert.equal(signedOutHere({ canWrite: true, loading: false, ownData: true, signedOut: true }), false);
+  // The status travels on the request's error.
+  assert.equal(statusOf(Object.assign(new Error("x"), { status: 401 })), 401);
+  assert.equal(statusOf(new Error("Request failed")), null);
+  assert.equal(statusOf(null), null);
+  assert.match(SIGNED_OUT_NOTE, /sign-in has ended/);
+}
 console.log("court-cant-save: ok");
