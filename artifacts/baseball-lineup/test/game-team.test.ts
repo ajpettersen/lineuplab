@@ -4,7 +4,7 @@
 import assert from "node:assert/strict";
 import { addPoints, startClock, startState, type LiveState } from "../src/lib/basketball-live.ts";
 import { createLiveSync, pendingKey, refusedKey, type LiveRefused, type RemoteLive } from "../src/lib/live-sync-engine.ts";
-import { displaySport, readGameTeam, teamStanding, type GameTeam, type TeamStanding } from "../src/lib/game-team.ts";
+import { displaySport, fieldOnOtherTeam, headerNames, readGameTeam, teamStanding, type GameTeam, type TeamStanding } from "../src/lib/game-team.ts";
 import { refusedNote } from "../src/lib/court-cant-save.ts";
 
 // ---- Which display: the game's sport.
@@ -31,11 +31,35 @@ assert.equal(teamStanding(bb, null), "unknown");
 
 // ---- The server's answer.
 const res = (status: number, body: unknown) => ({ status, ok: status >= 200 && status < 300, json: async () => body });
-assert.deepEqual(await readGameTeam(res(200, { ownerUserId: "usr_head", sport: "basketball", teamName: "Testville Tigers" })), bb);
+assert.deepEqual(await readGameTeam(res(200, { ownerUserId: "usr_head", sport: "basketball", teamName: "Testville Tigers", teamShortName: "Tigers" })), { ...bb, teamShortName: "Tigers" });
+assert.equal((await readGameTeam(res(200, { ownerUserId: "usr_head", sport: "basketball", teamName: "Testville Tigers" }))).kind, "on", "a server without the short name still answers");
 assert.deepEqual(await readGameTeam(res(403, { notOnTeam: true })), { kind: "not-on-team" });
 assert.deepEqual(await readGameTeam(res(404, {})), { kind: "missing" });
 await assert.rejects(readGameTeam(res(500, {})), "no answer: the last one is kept");
 await assert.rejects(readGameTeam(res(403, {})), "a 403 that isn't 'not on team' is not taken as one");
+
+// ---- The court header's names (Auditor 1 on 144): off the team, the game's team's, never the active team's.
+{
+  const kept = new Map<string, string>();
+  const store = { getItem: (k: string) => kept.get(k) ?? null, setItem: (k: string, v: string) => void kept.set(k, v) };
+  const active = { teamName: "Bats Baseball", teamShortName: "BATS" };
+  const tigers: GameTeam = { ...bb, teamShortName: "Tigers" };
+  // On the team: the team's settings, as before (and the game's names are noted on the device).
+  assert.deepEqual(headerNames({ gameId: 5, gameTeam: tigers, offTeam: false, settings: { teamName: "Testville Tigers", teamShortName: "Tigers" }, store }), { teamName: "Testville Tigers", teamShortName: "Tigers" });
+  // Another team active (also after a reload): the game's team's names from the server.
+  assert.deepEqual(headerNames({ gameId: 5, gameTeam: tigers, offTeam: true, settings: active, store }), { teamName: "Testville Tigers", teamShortName: "Tigers" });
+  // Taken off the team (the server no longer says the names): the ones kept on the device.
+  assert.deepEqual(headerNames({ gameId: 5, gameTeam: { kind: "not-on-team" }, offTeam: true, settings: active, store }), { teamName: "Testville Tigers", teamShortName: "Tigers" });
+  // Nothing kept: empty (the header says "Us"), never the active team's.
+  assert.deepEqual(headerNames({ gameId: 6, gameTeam: { kind: "not-on-team" }, offTeam: true, settings: active, store }), { teamName: "", teamShortName: "" });
+}
+
+// ---- A baseball game opened while another team is active: say whose it is, with a switch.
+assert.deepEqual(fieldOnOtherTeam(base, "usr_bb"), { ownerUserId: "usr_head", teamName: "Owls" });
+assert.equal(fieldOnOtherTeam(base, "usr_head"), null, "its own team: the field, as before");
+assert.equal(fieldOnOtherTeam(bb, "usr_bb"), null, "basketball: the court handles it");
+assert.equal(fieldOnOtherTeam({ kind: "not-on-team" }, "usr_bb"), null);
+assert.equal(fieldOnOtherTeam(base, null), null, "active team not known: nothing said");
 
 // ---- The words.
 assert.equal(refusedNote({ why: "left-team", change: "Tigers +3" }), "Not saved: Tigers +3. You are no longer on this team.");

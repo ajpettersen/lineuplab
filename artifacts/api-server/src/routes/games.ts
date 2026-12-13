@@ -121,13 +121,14 @@ router.get("/games/:id/team", async (req, res): Promise<void> => {
     return;
   }
   const [team] = await db
-    .select({ sport: teamSettingsTable.sport, teamName: teamSettingsTable.teamName })
+    .select({ sport: teamSettingsTable.sport, teamName: teamSettingsTable.teamName, teamShortName: teamSettingsTable.teamShortName })
     .from(teamSettingsTable)
     .where(eq(teamSettingsTable.userId, game.ownerUserId));
   res.json({
     ownerUserId: game.ownerUserId,
     sport: team?.sport === "basketball" ? "basketball" : "baseball",
     teamName: team?.teamName ?? null,
+    teamShortName: team?.teamShortName ?? null,
   });
 });
 

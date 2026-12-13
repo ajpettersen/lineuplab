@@ -31,7 +31,7 @@ import { describeChange } from "@/lib/basketball-live-sync";
 import { putBackReplaced } from "@/lib/basketball-live-edit";
 import { teamContextQueryKey, useSwitchTeam, useTeamContext, type TeamContext } from "@/hooks/use-team-context";
 import { gameTeamKey, useGameTeam } from "@/hooks/use-game-team";
-import { teamStanding, type GameTeam, type TeamStanding } from "@/lib/game-team";
+import { headerNames, teamStanding, type GameTeam, type TeamStanding } from "@/lib/game-team";
 import { usePermission } from "@/hooks/use-permission";
 import { useAuth } from "@/lib/auth";
 import { refusedNote } from "@/lib/court-cant-save";
@@ -509,9 +509,14 @@ export default function BasketballCourtDisplay({ framed = false }: { /** Already
   const standing: TeamStanding = teamStanding(gameTeam, activeNow?.activeOwnerUserId);
   const offTeam = standing === "other-team" || standing === "left-team";
   const settingsNow = useTeamSettings();
-  const onTeamNames = useRef({ teamShortName: settingsNow.teamShortName, teamName: settingsNow.teamName });
-  if (!offTeam && !settingsNow.isLoading) onTeamNames.current = { teamShortName: settingsNow.teamShortName, teamName: settingsNow.teamName };
-  const { teamShortName, teamName } = offTeam ? onTeamNames.current : settingsNow;
+  // Off the game's team, the active team's settings are another team's: the header uses the game's team's names.
+  const { teamShortName, teamName } = headerNames({
+    gameId,
+    gameTeam,
+    offTeam,
+    settings: { teamShortName: settingsNow.teamShortName ?? "", teamName: settingsNow.teamName ?? "" },
+    store: typeof localStorage === "undefined" ? null : localStorage,
+  });
   const { data: game } = useGetGame(gameId, { query: { enabled: !!gameId && !offTeam, queryKey: getGetGameQueryKey(gameId) } });
   const { data: setup, isLoading: setupLoading } = useQuery({ queryKey: BASKETBALL_SETUP_KEY, queryFn: fetchBasketballSetup, select: normalizeSetup, enabled: !offTeam });
   // Season minutes (before this game) nudge each player's target for today.
