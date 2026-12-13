@@ -1,4 +1,4 @@
-import { useMemo, useRef, useState } from "react";
+import { useEffect, useMemo, useRef, useState } from "react";
 import { createPortal } from "react-dom";
 import { Link, useRoute } from "wouter";
 import { useQuery, useQueryClient, useMutation } from "@tanstack/react-query";
@@ -559,7 +559,22 @@ export default function BasketballGame() {
   const { can } = usePermission();
   const canEdit = can("partial");
   const { teamName } = useTeamSettings();
-  const { data: game, isLoading } = useGetGame(id, { query: { enabled: !!id, queryKey: getGetGameQueryKey(id) } });
+  // The game is read from the server every time this page opens and whenever the coach comes back to it, not
+  // only when the copy kept on the device is older than the app's 30 seconds. That copy survives a reload, so a
+  // game finished on another device moments ago still showed here as not played, with the plan open to changes.
+  // With no connection the request waits and the kept copy is shown, as before.
+  const { data: game, isLoading } = useGetGame(id, {
+    query: { enabled: !!id, queryKey: getGetGameQueryKey(id), staleTime: 0, refetchOnMount: "always", refetchOnWindowFocus: "always", refetchOnReconnect: "always" },
+  });
+  // The app only notices the tab being shown again; a window that was merely behind another one says "focus".
+  useEffect(() => {
+    if (!id) return;
+    const reread = () => {
+      if (navigator.onLine) void qc.invalidateQueries({ queryKey: getGetGameQueryKey(id) });
+    };
+    window.addEventListener("focus", reread);
+    return () => window.removeEventListener("focus", reread);
+  }, [id, qc]);
   const { data: setup } = useQuery({ queryKey: BASKETBALL_SETUP_KEY, queryFn: fetchBasketballSetup, select: normalizeSetup });
   const { data: lineup, isLoading: lineupLoading } = useQuery({
     queryKey: gameLineupKey(id),
