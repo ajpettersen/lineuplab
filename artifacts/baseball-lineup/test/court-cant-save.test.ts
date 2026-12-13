@@ -23,6 +23,18 @@ assert.equal(shouldAskAgain({ ...readOnly, fresh: true }), false);
 assert.equal(shouldAskAgain({ canWrite: true, loading: false, ownData: true, fresh: false }), false);
 assert.equal(shouldAskAgain({ ...readOnly, loading: true, fresh: false }), false);
 
+// Not known yet: the page keeps asking and says so. Known either way: it doesn't.
+{
+  const m = await import("../src/lib/court-cant-save.ts");
+  assert.equal(m.accessUnknown({ canWrite: false, loading: true, ownData: false }), true);
+  assert.equal(m.accessUnknown({ canWrite: true, loading: false, ownData: true }), false);
+  assert.equal(m.accessUnknown(readOnly), false);
+  assert.equal(m.CHECKING_NOTE, "Checking your access… Start is off until this device hears back.");
+  // Asked more often than the role is re-read once known, and the words don't flash on an ordinary open.
+  assert.ok(m.ROLE_ASK_MS <= 5_000 && m.CHECKING_NOTE_AFTER_MS < m.ROLE_ASK_MS);
+  assert.equal(m.CANT_SAVE_RECHECK_MS, 15_000);
+}
+
 assert.equal(CANT_SAVE_NOTE, "You can watch this game but not save it. Ask the head coach for edit access.");
 // A refused save is never called "offline" and never promises to sync.
 assert.equal(refusedNote({ why: "no-access", change: "Tigers +3" }), "Not saved: Tigers +3. You no longer have edit access.");
