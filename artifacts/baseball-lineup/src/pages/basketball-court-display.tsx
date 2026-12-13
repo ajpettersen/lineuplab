@@ -1529,6 +1529,12 @@ export default function BasketballCourtDisplay({ framed = false }: { /** Already
   };
 
   const resetGame = async () => {
+    // Not while "which game?" is open: Reset clears the game on every device, so pressing it here would wipe the
+    // other devices' game before the coach has chosen. Answer first, then reset.
+    if (sync.asking()) {
+      toast({ title: "Not reset", description: "Choose which game to keep first." });
+      return;
+    }
     if (!(await confirm({ title: "Reset this game?", description: "The clock, subs and playing time go back to the start, using the Bench Sheet's current setup.", confirmText: "Reset game", variant: "destructive" }))) return;
     setState(null);
     setFoulNote(null);
