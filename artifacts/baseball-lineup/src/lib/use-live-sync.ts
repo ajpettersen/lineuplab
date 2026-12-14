@@ -31,6 +31,7 @@ export function useLiveSync({
   applyRemote,
   putBack,
   localState,
+  onReset,
   standing = "on",
   recheckTeam,
 }: {
@@ -42,14 +43,16 @@ export function useLiveSync({
   putBack?: (replaced: LiveState, by: string | null) => LiveState;
   /** The game as kept on this device, sent after a reload if a change never reached the server. */
   localState?: () => LiveState | null;
+  /** The game was reset on another device: put the page back to before the start. */
+  onReset?: (info: import("@/lib/live-sync-engine").LiveResetInfo) => void;
   /** Where this coach stands with the game's team (lib/game-team). Off it, nothing is sent; see the engine. */
   standing?: TeamStanding;
   /** Look again at where the coach stands (after the server says the game isn't there). */
   recheckTeam?: () => Promise<TeamStanding>;
 }) {
   const me = useRef(deviceId()).current;
-  const latest = useRef({ myName, canWrite, applyRemote, localState, standing, recheckTeam });
-  latest.current = { myName, canWrite, applyRemote, localState, standing, recheckTeam };
+  const latest = useRef({ myName, canWrite, applyRemote, localState, onReset, standing, recheckTeam });
+  latest.current = { myName, canWrite, applyRemote, localState, onReset, standing, recheckTeam };
   const [clockDevice, setClockDevice] = useState<string | null>(null);
   const [clockName, setClockName] = useState<string | null>(null);
   const [activity, setActivity] = useState<LiveActivity | null>(null);
@@ -76,6 +79,7 @@ export function useLiveSync({
         name: () => latest.current.myName,
         canWrite: () => latest.current.canWrite,
         applyRemote: (s) => latest.current.applyRemote(s),
+        reset: (info) => latest.current.onReset?.(info),
         localState: () => latest.current.localState?.() ?? null,
         standing: () => latest.current.standing,
         recheckTeam: () => latest.current.recheckTeam?.() ?? Promise.resolve(latest.current.standing),
@@ -148,6 +152,9 @@ export function useLiveSync({
     /** True while "which game to keep" is unanswered (read when a change is made, not at render). */
     asking: () => engine.asking,
     /** Reset on the court display: clear the shared copy too. */
-    clear: engine.clear,
+    clear: () => {
+      engine.forgetRun();
+      return engine.clear();
+    },
   };
 }

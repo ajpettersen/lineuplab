@@ -59,6 +59,7 @@
     "test:basketball-plays": "node ./test/basketball-plays.test.ts",
     "test:basketball-live-edit": "node ./test/basketball-live-edit.test.ts",
     "test:basketball-plan-edit": "node test/basketball-plan-edit.test.ts",
+    "test:follow-reset": "node ./test/follow-reset.test.ts",
     "test:live-sync-engine": "node ./test/live-sync-engine.test.ts",
     "test:court-cant-save": "node ./test/court-cant-save.test.ts",
     "test:court-save-refused": "node ./test/court-save-refused.test.ts",

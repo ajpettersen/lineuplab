@@ -26,6 +26,7 @@ import { minuteTargets, paceOf, seasonBeforeGame } from "@/lib/basketball-target
 import { useLiveSync } from "@/lib/use-live-sync";
 import { gameLabel, takenOverNote } from "@/lib/basketball-unsent";
 import { clearPendingStats, gameStatsPayload, hasPendingStats, holdStats, queueStats, sendPendingStats } from "@/lib/basketball-stats-outbox";
+import { resetNote } from "@/lib/live-reset-note";
 import { periodEndStep } from "@/lib/period-end";
 import { describeChange } from "@/lib/basketball-live-sync";
 import { putBackReplaced } from "@/lib/basketball-live-edit";
@@ -645,6 +646,8 @@ export default function BasketballCourtDisplay({ framed = false }: { /** Already
     useSensor(TouchSensor, { activationConstraint: { delay: 150, tolerance: 8 } }),
   );
   const [editingClock, setEditingClock] = useState(false);
+  // Another device pressed Reset game while this one had the game open.
+  const [resetElsewhere, setResetElsewhere] = useState<{ unsent: boolean; started?: boolean } | null>(null);
   // How far the clock buttons move it: 1 second, or bigger chunks.
   const [clockStep, setClockStep] = useState<1 | 10 | 60>(1);
   const [clockInput, setClockInput] = useState("");
@@ -678,6 +681,14 @@ export default function BasketballCourtDisplay({ framed = false }: { /** Already
     putBack: (replaced, by) => putBackReplaced(stateRef.current, replaced, by, Date.now()),
     // After a reload: a change kept here that never reached the server (offline, or the game was deleted) is sent.
     localState: () => stateRef.current,
+    // Reset on another device: this screen goes back to before the start too (and takes the new game, if any).
+    onReset: (info) => {
+      stateRef.current = null;
+      setStateRaw(null);
+      saveState(gameId, null);
+      clearPendingStats(gameId);
+      setResetElsewhere(info);
+    },
     standing,
     // "Not found" may be the active team changing, not the game being deleted: read both again and say.
     recheckTeam: async () => {
@@ -1762,6 +1773,10 @@ export default function BasketballCourtDisplay({ framed = false }: { /** Already
     // Another coach chose their device's game over the one this screen was showing.
     ...(sync.takenOver
       ? [{ id: "taken-over", tone: "amber" as const, noHide: true, testId: "court-taken-over", short: "Another device's game is in", pill: "Replaced", full: takenOverNote(sync.takenOver.name, gameLabel(sync.takenOver.state, now)), actions: [{ label: "OK", primary: true, onClick: sync.dismissTakenOver }] }]
+      : []),
+    // The game was reset on another device: this screen went back to before the start too (lib/live-reset-note).
+    ...(resetElsewhere
+      ? [{ id: "reset-elsewhere", tone: "amber" as const, noHide: true, testId: "court-reset-elsewhere", short: "Reset on another device", pill: "Reset", full: resetNote(resetElsewhere), actions: [{ label: "OK", primary: true, onClick: () => setResetElsewhere(null) }] }]
       : []),
     // Both coaches changed something at once.
     ...(sync.conflict

@@ -74,7 +74,7 @@ const players = Array.from({ length: 8 }, (_, i) => ({ id: String(i + 1), name: 
 const settings = { halfMinutes: 20, shiftMinutes: 5, guardSpots: 2, frontSpots: 3, flexShifts: 0, subSize: 2, groupLayout: "guards-front" as const };
 const game = startClock(startState({ players, settings, order: players.map((p) => p.id) }), 0);
 
-const server = { live: null as RemoteLive | null, puts: 0, gets: 0, deletedGame: false, teamActive: true };
+const server = { live: null as RemoteLive | null, puts: 0, gets: 0, deletedGame: false, teamActive: true, firstSaveRule: false };
 const fakeFetch = (async (url: string, init: RequestInit = {}) => {
   // Another team active (or the game deleted): the game isn't found.
   if (!server.teamActive || server.deletedGame) {
@@ -84,6 +84,8 @@ const fakeFetch = (async (url: string, init: RequestInit = {}) => {
   if (init.method === "PUT") {
     server.puts++;
     const b = JSON.parse(String(init.body));
+    // The server's rule (PR 134): a save that carries no version, over a game under way, is a second first save.
+    if (server.firstSaveRule && b.baseVersion == null && server.live) return Response.json({ exists: true, live: server.live }, { status: 409 });
     server.live = { version: (server.live?.version ?? 0) + 1, state: b.state, clockDevice: server.live?.clockDevice ?? b.deviceId, updatedBy: b.deviceId, updatedByName: null, lastChange: b.change, updatedAt: "" };
     return Response.json({ live: server.live, replaced: null });
   }
@@ -97,14 +99,15 @@ const fakeFetch = (async (url: string, init: RequestInit = {}) => {
 function display(storage: Map<string, string>, team: { now: TeamStanding; server: TeamStanding }, start: LiveState | null = null) {
   const page = { state: start };
   const timers: { fn: () => void; ms: number }[] = [];
-  const seen = { refused: null as LiveRefused | null, gone: false, online: true, rechecks: 0 };
+  const seen = { refused: null as LiveRefused | null, gone: false, online: true, rechecks: 0, asked: 0, resets: 0 };
   const engine = createLiveSync({
     gameId: 9, me: "d_ipad", base: "", name: () => "Sam", canWrite: () => true,
     refused: (r) => (seen.refused = r),
     applyRemote: (s) => { page.state = s; }, localState: () => page.state,
     standing: () => team.now,
+    reset: () => void seen.resets++,
     recheckTeam: async () => { seen.rechecks++; team.now = team.server; return team.now; },
-    on: { clockDevice() {}, clockName() {}, activity() {}, online: (v) => (seen.online = v), conflict() {}, ready() {}, gone: (v) => (seen.gone = v) },
+    on: { clockDevice() {}, clockName() {}, activity() {}, online: (v) => (seen.online = v), conflict() {}, ready() {}, gone: (v) => (seen.gone = v), choice: (c) => { if (c) seen.asked++; } },
     fetch: fakeFetch,
     storage: { getItem: (k) => storage.get(k) ?? null, setItem: (k, v) => void storage.set(k, v), removeItem: (k) => void storage.delete(k) },
     later: (fn, ms) => void timers.push({ fn, ms }),
@@ -164,6 +167,76 @@ function display(storage: Map<string, string>, team: { now: TeamStanding; server
   assert.equal(server.live?.version, 2);
   assert.equal(server.live?.state.score.us, 5, "both baskets made while off the team are saved");
   assert.equal(storage.has(refusedKey(9)), false);
+}
+
+// Reloaded while off the team, then switched back (with the server's first-save rule): the page looks first and
+// sends on top of the game it saw, not as a save without a version (which would ask "which game?" for nothing).
+{
+  Object.assign(server, { live: null, puts: 0, gets: 0, deletedGame: false, teamActive: true, firstSaveRule: true });
+  const storage = new Map<string, string>();
+  const team = { now: "on" as TeamStanding, server: "on" as TeamStanding };
+  const d = display(storage, team);
+  d.page.state = game;
+  d.engine.push(game, "started");
+  await d.settle();
+  assert.equal(server.live?.version, 1);
+  server.teamActive = false; team.server = "other-team";
+  const scored = addPoints(game, "us", 3, 1000);
+  d.page.state = scored;
+  d.engine.push(scored, "Tigers +3");
+  await d.settle();
+  assert.equal(d.seen.refused?.why, "other-team");
+  // Reload: a new page knows no version.
+  const t2 = { now: "other-team" as TeamStanding, server: "other-team" as TeamStanding };
+  const r = display(storage, t2, scored);
+  await r.runTimers();
+  server.teamActive = true; t2.now = "on"; t2.server = "on";
+  r.engine.teamChanged();
+  await r.settle(); await r.settle();
+  assert.equal(r.seen.refused, null);
+  assert.equal(server.live?.version, 2, "sent as a change to the game it saw");
+  assert.equal(server.live?.state.score.us, 3);
+  server.firstSaveRule = false;
+}
+
+// Auditor 3, F-B: the game was started on another device and this one followed it. Refused off the team, the
+// page reloaded (still off it), then the team back with nothing played meanwhile: same run, same version. It
+// is sent as it is, without "the game went on" and without a "reset" bar. With and without the reload.
+for (const reload of [true, false]) {
+  Object.assign(server, { live: null, puts: 0, gets: 0, deletedGame: false, teamActive: true, firstSaveRule: true });
+  server.live = { version: 1, state: game, clockDevice: "d_phone", updatedBy: "d_phone", updatedByName: "Alex", lastChange: "started", updatedAt: "", run: "run-1" } as RemoteLive;
+  const storage = new Map<string, string>();
+  const team = { now: "on" as TeamStanding, server: "on" as TeamStanding };
+  const d = display(storage, team);
+  await d.engine.tick();
+  await d.settle();
+  assert.deepEqual(d.page.state, game, "follows the phone's game");
+  server.teamActive = false; team.server = "other-team"; team.now = "other-team";
+  d.engine.teamChanged();
+  const scored = addPoints(game, "us", 3, 1000);
+  d.page.state = scored;
+  d.engine.push(scored, "Tigers +3");
+  await d.settle();
+  assert.equal(d.seen.refused?.why, "other-team");
+  let e = d;
+  if (reload) {
+    const t2 = { now: "other-team" as TeamStanding, server: "other-team" as TeamStanding };
+    e = display(storage, t2, scored);
+    // The page tells the engine where it stands, as it does on every load.
+    e.engine.teamChanged();
+    await e.runTimers();
+    server.teamActive = true; t2.now = "on"; t2.server = "on";
+  } else {
+    server.teamActive = true; team.now = "on"; team.server = "on";
+  }
+  e.engine.teamChanged();
+  await e.settle(); await e.settle();
+  assert.equal(e.seen.asked, 0, `${reload ? "after a reload" : "no reload"}: nothing happened meanwhile, so nothing to ask`);
+  assert.equal(e.seen.resets, 0, `${reload ? "after a reload" : "no reload"}: no "reset on another device"`);
+  assert.equal(e.seen.refused, null);
+  assert.equal(server.live?.version, 2, "sent as a change to the game it was made on");
+  assert.equal(server.live?.state.score.us, 3);
+  server.firstSaveRule = false;
 }
 
 // Taken off the game's team: refused as "no longer on this team"; the play stays here.
