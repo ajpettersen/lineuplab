@@ -730,8 +730,8 @@ function forPlacement(s: LiveState, ids: string[]): PlacementPlayer[] {
   });
 }
 
-/** The coach's picks made up to a full five: open spots go to whoever is on court, then the least time. */
-function coverFive(s: LiveState, ids: string[]): string[] {
+/** The coach's picks made up to a full five (or `size`): open spots go to whoever is on court, then the least time. */
+function coverFive(s: LiveState, ids: string[], size = 5): string[] {
   const inGame = s.queues.flat();
   const picks = [...new Set(ids)].filter((id) => inGame.includes(id)).slice(0, 5);
   if (picks.length === 0) return [];
@@ -740,9 +740,9 @@ function coverFive(s: LiveState, ids: string[]): string[] {
     .filter((id) => !picks.includes(id))
     .sort((a, b) => Number(on.includes(b)) - Number(on.includes(a)) || (s.playedSec[a] ?? 0) - (s.playedSec[b] ?? 0));
   // With home spots: an open place goes to the first of them who can play it within a step of home.
-  if (![...picks, ...fill].some((id) => homeIn(s, id) !== null)) return [...picks, ...fill].slice(0, 5);
+  if (![...picks, ...fill].some((id) => homeIn(s, id) !== null)) return [...picks, ...fill].slice(0, Math.max(size, picks.length));
   const five = [...picks];
-  while (five.length < 5 && fill.length) {
+  while (five.length < Math.max(size, picks.length) && fill.length) {
     const k = Math.max(0, fill.findIndex((id) => fitsTheRule({ players: forPlacement(s, [...five, id]) })));
     five.push(...fill.splice(k, 1));
   }
@@ -757,7 +757,9 @@ function coverFive(s: LiveState, ids: string[]): string[] {
  */
 export function pairsForFive(s: LiveState, ids: string[], chosen: { in: string; out: string }[] = []): { in: string; out: string }[] {
   const on = fiveBySpot(s);
-  const five = coverFive(s, ids);
+  // With only 4 on court (players taken out), four picks are the whole group: made up to five,
+  // the fill would bring back the player going off, and nobody would be traded.
+  const five = coverFive(s, ids, on.length > 0 && on.length < 5 ? on.length : 5);
   if (five.length === 0) return [];
   const role = (id: string) => s.players.find((p) => p.id === id)?.role;
   const outs = on.filter((id) => !five.includes(id));

@@ -23,8 +23,10 @@ import { minuteTargets } from "../src/lib/basketball-targets.ts";
 const RECORDED: Record<string, string> = {
   sheets: "a13744ef8fcd3a52",
   // Recorded from main (7e32cca) with this file's own game(): see the note on game().
-  gamesWhoPlays: "7b7ad57fa0bede5b",
-  gamesFloor: "bc6410670c3de8df",
+  // 4-on-court fix: a bench <-> court trade with 3 or 4 on court now trades the two (on main it changed nobody). Every game that differs first differs at such a trade. Before: 7b7ad57fa0bede5b.
+  gamesWhoPlays: "6be429374296db1d",
+  // Same fix. Before: bc6410670c3de8df.
+  gamesFloor: "6b204ac498748610",
   rebalanceGamesWhoPlays: "d920d5e75f3a4af2",
   // The order of the spots while following a plan (Functionality's fingerprint, same name and meaning). In
   // these games a plan is only followed after a Rebalance is applied. The court spots fix changes this on

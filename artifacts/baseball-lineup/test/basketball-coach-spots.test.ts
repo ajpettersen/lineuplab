@@ -173,10 +173,12 @@ const RECORDED: Record<string, string> = {
   "tradedGamesPlanSpots": "23d4d38eaad445cb", // before the court spots fix: 3d9d684a5cdc8118
   "tradedRebalanceGames": "253dbacff4c4e2fd",
   "starterSheets": "1f112612eb1d6221",
-  "starterGames": "0df10a293408fc00",
+  // 4-on-court fix: a bench <-> court trade with 3 or 4 on court now trades the two (on main it changed nobody). Every game that differs first differs at such a trade. Before: 0df10a293408fc00.
+  "starterGames": "80ddc4d6c5add919",
   "starterGamesPlanSpots": "2e16ca9c439e40d1", // before the court spots fix: 3bd6803e9245814b
   "starterRebalanceGames": "4f02b8c1ada67c5e",
-  "movedGames": "189a3d0d3c14337f",
+  // Same fix. Before: 189a3d0d3c14337f.
+  "movedGames": "099987e2bf3dc9ca",
   "movedGamesPlanSpots": "ce54029f9a1155f4", // before the court spots fix: 5a06a720297e0b78
   "movedRebalanceGames": "4f02b8c1ada67c5e",
 };
