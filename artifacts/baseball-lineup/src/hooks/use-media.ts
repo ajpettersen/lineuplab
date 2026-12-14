@@ -15,3 +15,6 @@ export function useMedia(query: string): boolean {
 
 /** The same test as the `pad:` variant in index.css. */
 export const PAD = "(min-width: 700px) and (min-height: 580px)";
+
+/** The same test as the `side:` variant in index.css (a phone on its side). */
+export const SIDE = "(orientation: landscape) and (max-height: 579.98px) and (pointer: coarse)";
