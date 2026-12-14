@@ -614,7 +614,13 @@ export default function BasketballCourtDisplay({ framed = false }: { /** Already
   useLayoutEffect(() => {
     const root = alertsSlot?.parentElement;
     if (!phone || !alertsSlot || !root) return;
-    const ro = new ResizeObserver(() => root.style.setProperty("--court-alerts-h", `${alertsSlot.getBoundingClientRect().height}px`));
+    // How far they rise: the row, plus the half rem between the tabs (3.5rem, where the bar sits without a message)
+    // and the page's bottom padding (4rem, where the row sits). Nothing without a message.
+    const ro = new ResizeObserver(() => {
+      const h = alertsSlot.getBoundingClientRect().height;
+      const halfRem = parseFloat(getComputedStyle(document.documentElement).fontSize) / 2;
+      root.style.setProperty("--court-alerts-h", h > 0 ? `${h + halfRem}px` : "0px");
+    });
     ro.observe(alertsSlot);
     return () => {
       ro.disconnect();
@@ -2362,7 +2368,15 @@ export default function BasketballCourtDisplay({ framed = false }: { /** Already
 
       {/* What another coach just did, for a few seconds, just above the bottom bar so nothing moves or is covered. */}
       {sync.activity && !sync.activity.mine && now - sync.activity.at < 8000 && (
-        <div className="pointer-events-none fixed inset-x-0 bottom-[calc(4rem+env(safe-area-inset-bottom))] phone:bottom-[calc(4rem+env(safe-area-inset-bottom)+var(--court-alerts-h,0px))] z-30 flex justify-center pad:bottom-[calc(4.75rem+env(safe-area-inset-bottom))]" aria-live="polite">
+        <div
+          className={`pointer-events-none fixed inset-x-0 ${
+            // Over the selected player's bar on a phone (3.5rem tall), so the bar's buttons stay readable.
+            !pad && page === "court" && selected && onIds.has(selected) && dragging === null
+              ? "bottom-[calc(7.25rem+env(safe-area-inset-bottom)+var(--court-alerts-h,0px))]"
+              : "bottom-[calc(4rem+env(safe-area-inset-bottom))] phone:bottom-[calc(4rem+env(safe-area-inset-bottom)+var(--court-alerts-h,0px))]"
+          } z-30 flex justify-center pad:bottom-[calc(4.75rem+env(safe-area-inset-bottom))]`}
+          aria-live="polite"
+        >
           <span className="max-w-[90%] truncate rounded-full bg-foreground px-3 py-1 text-sm text-background shadow-lg"><span className="font-bold">{sync.activity.name}</span>: {sync.activity.change}</span>
         </div>
       )}
