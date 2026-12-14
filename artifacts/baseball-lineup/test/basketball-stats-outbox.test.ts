@@ -22,6 +22,33 @@ const { queueStats, sendAllPendingStats, sendPendingStats, hasPendingStats, clea
 const { getOfflineQueueCount } = await import("../src/lib/offline-queue.ts");
 const stats = (sec: number) => ({ starterIds: [1], playedSec: { "1": sec }, log: [] });
 
+// A game played here that follows none of the server's (offline from Start): its totals wait while its own live
+// save hasn't been accepted (Auditor 3: they went first, and the refused game's minutes kept the real game's out).
+{
+  const liveWaiting = "lineuplab:basketball-live-pending:31";
+  store.set(liveWaiting, "1");
+  answer = ok;
+  sent = [];
+  await queueStats(31, stats(2400));
+  assert.equal(await sendAllPendingStats(), false);
+  assert.equal(sent.length, 0, "not sent before the game's own save is accepted");
+  assert.ok(hasPendingStats(31), "kept on the device");
+  // Totals naming a run are sent (the server checks the run).
+  store.set("lineuplab:basketball-live-run:32", "run-32");
+  store.set("lineuplab:basketball-live-pending:32", "1");
+  await queueStats(32, stats(60));
+  assert.equal(sent.length, 1);
+  assert.equal(sent[0].body.run, "run-32");
+  // The game's save was accepted (the flag clears): they go.
+  store.delete(liveWaiting);
+  assert.equal(await sendPendingStats(31), true);
+  assert.equal(sent.length, 2);
+  assert.ok(!hasPendingStats(31));
+  for (const k of ["lineuplab:basketball-live-run:32", "lineuplab:basketball-live-pending:32"]) store.delete(k);
+  answer = () => { throw new TypeError("offline"); };
+  sent = [];
+}
+
 // Offline: kept on the device, newest only.
 await queueStats(7, stats(10));
 await queueStats(7, stats(20));

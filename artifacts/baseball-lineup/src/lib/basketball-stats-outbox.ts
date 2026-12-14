@@ -2,7 +2,7 @@ import { bumpOfflineQueueCount, releaseWriteKey, tryClaimWriteKey } from "./offl
 import type { LiveState } from "./basketball-live.ts";
 import { mayReplay } from "./session-gate.ts";
 import { announceSaveRefused } from "./save-refused.ts";
-import { runKey } from "./live-sync-engine.ts";
+import { pendingKey, runKey } from "./live-sync-engine.ts";
 
 /**
  * Starters, minutes and plus/minus from the court display, waiting to reach
@@ -102,6 +102,15 @@ export const hasPendingStats = (gameId: number) => read(pendingStatsKey(gameId))
  */
 export const statsHoldKey = (gameId: number) => `lineuplab:basketball-stats-hold:${gameId}`;
 export const statsHeld = (gameId: number) => read(statsHoldKey(gameId)) !== null;
+
+/**
+ * Totals recorded in a game that follows none of the server's (played offline from Start, or before the Start
+ * reached the server) wait until that game's own save is accepted. Until then the server may already have
+ * another game under way, and this device's game may be refused and given up ("which game?"); its playing
+ * time, sent first, would stand as that game's and keep the real one's out (Auditor 3, PR 134). Totals that
+ * name a run are checked against it by the server instead.
+ */
+const waitsForGame = (gameId: number, w: Waiting) => !w.run && read(pendingKey(gameId)) === "1";
 export function holdStats(gameId: number, on: boolean) {
   try {
     if (on) localStorage.setItem(statsHoldKey(gameId), "1");
@@ -139,6 +148,8 @@ export async function sendPendingStats(gameId: number): Promise<boolean> {
         remove(key);
         break;
       }
+      // Kept for later: the court display tries again every few seconds, and the app on its next reconnect.
+      if (waitsForGame(gameId, waiting)) break;
       try {
         await put(gameId, waiting);
       } catch (err) {
