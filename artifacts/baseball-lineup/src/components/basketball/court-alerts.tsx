@@ -46,7 +46,8 @@ let strips = 0;
  * the next. Where it goes:
  *
  * - `place="slot"` (phones, where the page scrolls): an ordinary row at the top of the screen, OUTSIDE the page's
- *   scroll box, so nothing is ever under it at any scroll position. `useSteadyScroll` keeps what's on screen still
+ *   scroll box, so nothing is ever under it at any scroll position. On a phone on its side the row is at the bottom,
+ *   above the tabs: at the top it would push the team names out of sight (the screen is too short for both). `useSteadyScroll` keeps what's on screen still
  *   when it appears or goes. Pills go in `pillsHost` (an empty spot in the scoreboard's Exit row, which scrolls).
  * - `place="top"` (an upright iPad, which doesn't scroll): over the Exit / team-names row, above the scores.
  * - `place="over"` (iPad on its side, where the top row is full): over the words of the "Next sub" line, leaving that
@@ -258,8 +259,11 @@ export function CourtAlerts({
  * Runs in a ResizeObserver, which reports after layout and before paint, so the page never shows a moved frame.
  * Returns `toTop`, for going to the top of the page (switching pages).
  * Takes the elements themselves (from callback refs), so it starts once the page has actually rendered them.
+ *
+ * `below`: the slot is under the scroll box instead (a phone on its side). Then the box just gets shorter at the
+ * bottom and nothing on screen moves by itself, so there is nothing to keep still.
  */
-export function useSteadyScroll(s: HTMLElement | null, b: HTMLElement | null, sp: HTMLElement | null, on: boolean) {
+export function useSteadyScroll(s: HTMLElement | null, b: HTMLElement | null, sp: HTMLElement | null, on: boolean, below = false) {
   const gap = useRef(0);
   useLayoutEffect(() => {
     if (!on || !s || !b || !sp) return;
@@ -279,7 +283,7 @@ export function useSteadyScroll(s: HTMLElement | null, b: HTMLElement | null, sp
       const next = s.getBoundingClientRect().height;
       const d = next - h;
       h = next;
-      if (!d) return;
+      if (!d || below) return;
       // What's on screen sits at (slot + gap - scrollTop) + its place in the page: keep that sum.
       const want = gap.current - top - d;
       if (want <= 0) {
@@ -305,7 +309,7 @@ export function useSteadyScroll(s: HTMLElement | null, b: HTMLElement | null, sp
       b.removeEventListener("scroll", onScroll);
       setGap(0);
     };
-  }, [on, s, b, sp]);
+  }, [on, s, b, sp, below]);
   return useCallback(() => {
     if (!on || !b) return false;
     gap.current = 0;
