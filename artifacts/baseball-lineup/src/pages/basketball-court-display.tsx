@@ -343,7 +343,7 @@ function CourtToken({
           {fouls}F
         </span>
       )}
-      <span className="mt-1 max-w-[14rem] truncate rounded-md border bg-background/95 px-2 py-0.5 text-[clamp(0.8rem,3.6cqw,1.4rem)] font-bold text-foreground shadow-sm">
+      <span className="mt-1 max-w-[14rem] truncate rounded-md side:max-w-[7.5rem] border bg-background/95 px-2 py-0.5 text-[clamp(0.8rem,3.6cqw,1.4rem)] font-bold text-foreground shadow-sm">
         {name}
         <span className="ml-1.5 hidden font-mono text-[0.7em] font-normal tabular-nums text-muted-foreground pad:inline">{minutes}</span>
       </span>
@@ -1654,6 +1654,9 @@ export default function BasketballCourtDisplay({ framed = false }: { /** Already
   // The one-screen iPad layout on its side has no free row at the top, so its messages lie over the sub line's words.
   // After the final whistle that line's box stays, empty, for them: nothing moves at the whistle or when one comes.
   const alertsOver = pad && landscape;
+  // A phone on its side has the court and bench side by side: a bar that appears because of a swap goes BELOW that row,
+  // so it never pushes a bench card out from under the finger that's tapping it (its button would take the tap).
+  const belowCourt = page === "court" ? "side:order-1" : "";
   // Final: overtime, or time that should go back on the clock.
   const finalRow = view.phase === "final" && !clockLocked && canWrite;
   const tied = (view.score?.us ?? 0) === (view.score?.them ?? 0);
@@ -2092,7 +2095,7 @@ export default function BasketballCourtDisplay({ framed = false }: { /** Already
         );
         if (problems.length === 0) return null;
         return (
-          <div className="flex shrink-0 flex-wrap items-center justify-between gap-x-3 gap-y-1 border-b bg-amber-50 px-3 py-1.5 text-amber-950 pad:px-5 dark:bg-amber-950/40 dark:text-amber-100">
+          <div className={`flex shrink-0 flex-wrap items-center justify-between gap-x-3 gap-y-1 border-b bg-amber-50 px-3 py-1.5 text-amber-950 pad:px-5 dark:bg-amber-950/40 dark:text-amber-100 ${belowCourt}`}>
             <span className="font-semibold">Pairing rule: {problems.map((p) => p.text).join("; ")}.</span>
             {!inOvertime && !otNext && <Button size="sm" variant="outline" onClick={() => setRebalanceOpen(true)}>Rebalance rest of game</Button>}
           </div>
@@ -2101,7 +2104,7 @@ export default function BasketballCourtDisplay({ framed = false }: { /** Already
 
       {/* After subs the plan didn't call for: offer to even out the rest of the game. */}
       {view.offPlan && view.phase !== "final" && !inOvertime && !otNext && (
-        <div className="flex shrink-0 flex-wrap items-center justify-between gap-x-3 gap-y-1 border-b bg-sky-50 px-3 py-1.5 text-sky-950 pad:px-5 dark:bg-sky-950/40 dark:text-sky-100">
+        <div className={`flex shrink-0 flex-wrap items-center justify-between gap-x-3 gap-y-1 border-b bg-sky-50 px-3 py-1.5 text-sky-950 pad:px-5 dark:bg-sky-950/40 dark:text-sky-100 ${belowCourt}`}>
           <span className="font-semibold">The lineup changed from the plan.</span>
           <div className="flex gap-2">
             <Button size="sm" onClick={() => setRebalanceOpen(true)}>Rebalance rest of game</Button>
@@ -2265,7 +2268,7 @@ export default function BasketballCourtDisplay({ framed = false }: { /** Already
       >
         {/* Court: as big as the space allows, keeping its shape. A phone on its side has the bench beside it, not below,
             so every spot and every bench player fit on screen together. */}
-        <section className="side:w-60 side:shrink-0 pad:flex pad:min-h-0 pad:items-center pad:justify-center pad:[container-type:size]" aria-label="On court">
+        <section className="side:w-72 side:shrink-0 pad:flex pad:min-h-0 pad:items-center pad:justify-center pad:[container-type:size]" aria-label="On court">
           <div className="mx-auto aspect-[500/470] w-full max-w-[min(100%,max(30dvh,15rem))] pad:mx-0 pad:w-[min(100cqw,calc(100cqh*500/470))] pad:max-w-none">
             <HalfCourt spots={spots} nameOf={nameOf} selected={selected} foulCount={(id) => foulsOf(view, id)} minutesOf={(id) => fmt(view.playedSec[id] ?? 0)} onTap={tapPlayer} />
           </div>
