@@ -100,7 +100,7 @@ function display(storage: Map<string, string>, start: LiveState | null = null, c
   d.engine.push(scored, "+3 us");
   await d.settle(); await d.settle();
   assert.equal(d.seen.refused?.why, "no-access");
-  assert.deepEqual(JSON.parse(storage.get(refusedKey(7))!), { change: "+3 us", version: 1 }, "written down, with the version it was made on");
+  assert.deepEqual(JSON.parse(storage.get(refusedKey(7))!), { change: "+3 us", version: 1, run: null }, "written down, with the version (and run, none here) it was made on");
   server.refuse = 0;
   await d.engine.retry();
   await d.settle(); await d.settle();

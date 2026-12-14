@@ -45,6 +45,29 @@ const stats = (sec: number) => ({ starterIds: [1], playedSec: { "1": sec }, log:
   assert.equal(sent.length, 2);
   assert.ok(!hasPendingStats(31));
   for (const k of ["lineuplab:basketball-live-run:32", "lineuplab:basketball-live-pending:32"]) store.delete(k);
+  // Held, then the coach picks "Use the other" (or the game turns out reset): the court display drops them
+  // before the flag clears, so the given-up game's minutes never go. The next totals are the kept game's,
+  // tagged with its run.
+  store.set(liveWaiting, "1");
+  await queueStats(31, stats(2400));
+  clearPendingStats(31);
+  store.delete(liveWaiting);
+  store.set("lineuplab:basketball-live-run:31", "run-a");
+  assert.equal(await sendAllPendingStats(), false, "nothing of the given-up game is sent");
+  await queueStats(31, stats(45));
+  assert.equal(sent.length, 3);
+  assert.deepEqual([sent[2].body.playedSec["1"], sent[2].body.run], [45, "run-a"]);
+  store.delete("lineuplab:basketball-live-run:31");
+  // Held across a reload: everything is on the device (the flag and the totals), so a fresh start of the app
+  // still holds them, and sends them once the game's save is accepted.
+  store.set(liveWaiting, "1");
+  await queueStats(31, stats(2400));
+  const reloaded = await import(`../src/lib/basketball-stats-outbox.ts?reload=${Date.now()}`);
+  assert.equal(await reloaded.sendAllPendingStats(), false, "still held after a reload");
+  assert.equal(sent.length, 3);
+  store.delete(liveWaiting);
+  assert.equal(await reloaded.sendAllPendingStats(), true);
+  assert.equal(sent[3].body.playedSec["1"], 2400);
   answer = () => { throw new TypeError("offline"); };
   sent = [];
 }

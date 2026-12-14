@@ -164,16 +164,25 @@ export function createLiveSync(o: LiveSyncOptions) {
   };
   // The refusal is written down: after a reload the change is still waiting on this device, the coach must
   // still be told, and it must still not be sent without checking what the other devices did meanwhile.
-  type Refusal = { change: string; version: number | null; why?: LiveRefused["why"] };
+  // It also keeps which game the change was made on (version and run), so the look before sending can tell
+  // "nothing happened meanwhile" from "the game went on"; a reload, which knows neither, keeps what was noted.
+  type Refusal = { change: string; version: number | null; run?: string | null; why?: LiveRefused["why"] };
   const readRefusal = (): Refusal | null => {
     try {
       const raw = store()?.getItem(refusedKey(o.gameId));
       const r = raw ? (JSON.parse(raw) as Partial<Refusal>) : null;
       const why = r?.why === "other-team" || r?.why === "left-team" ? r.why : "no-access";
-      return r && typeof r.change === "string" ? { change: r.change, version: typeof r.version === "number" ? r.version : null, why } : null;
+      return r && typeof r.change === "string"
+        ? { change: r.change, version: typeof r.version === "number" ? r.version : null, run: typeof r.run === "string" ? r.run : null, why }
+        : null;
     } catch { return null; }
   };
   const writeRefusal = (r: Refusal | null) => {
+    if (r) {
+      // Refused again after a reload (the page doesn't know the version yet): the game is the one noted before.
+      const before = r.version === null ? readRefusal() : null;
+      r = before ? { ...r, version: before.version, run: before.run ?? run } : { ...r, run };
+    }
     try {
       if (r) store()?.setItem(refusedKey(o.gameId), JSON.stringify(r));
       else store()?.removeItem(refusedKey(o.gameId));
@@ -623,7 +632,8 @@ export function createLiveSync(o: LiveSyncOptions) {
       waitedForPage = 0;
       const base = was ? was.version : version;
       // A different run is a different game (reset elsewhere meanwhile, maybe started again): never sent over unasked.
-      const otherRun = !!live && run !== null && !!live.run && live.run !== run;
+      const madeOn = run ?? was?.run ?? null;
+      const otherRun = !!live && madeOn !== null && !!live.run && live.run !== madeOn;
       const movedOn = !!live && (otherRun || (live.updatedBy !== o.me && (base === null || live.version > base)));
       noAccess = false;
       setRefused(null);
