@@ -18,6 +18,9 @@
    the court there, so a court spot and any bench player are on screen together (a drag can't scroll the page). A short
    computer window (a mouse) keeps the phone layout. */
 @custom-variant side (@media (orientation: landscape) and (max-height: 579.98px) and (pointer: coarse));
+/* A phone, either way up: a touch screen too small for `pad`. The court display's game messages go above the tabs
+   there, so they never push the team names out of sight. Computer windows (a mouse) keep them at the top. */
+@custom-variant phone (@media (pointer: coarse) and ((max-width: 699.98px) or (max-height: 579.98px)));
 
 @theme inline {
   --color-background: hsl(var(--background));

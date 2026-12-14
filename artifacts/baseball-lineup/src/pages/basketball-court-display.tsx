@@ -72,7 +72,7 @@ import { FlexFiveDialog, FlexLengthField, type FlexChoice } from "@/components/b
 import { TimeoutBar, TimeoutsDialog, WhoCalledDialog } from "@/components/basketball/timeouts";
 import { CourtNav, type CourtPage } from "@/components/basketball/court-nav";
 import { AllSubs } from "@/components/basketball/all-subs";
-import { PAD, SIDE, useMedia } from "@/hooks/use-media";
+import { PAD, PHONE, useMedia } from "@/hooks/use-media";
 import type { BasketballPlayer } from "@/lib/basketball-rotation";
 import { useCourtDark } from "@/lib/use-court-dark";
 import { ManualSubDialog } from "@/components/basketball/manual-sub-dialog";
@@ -469,7 +469,7 @@ function OutZone({ active, hint, bar }: { active: boolean; hint: React.ReactNode
       }`}
     >
       {active ? <><UserMinus className="h-5 w-5" /> Drop here to take out of the game</> : bar ? (
-        <div className="fixed inset-x-0 bottom-[calc(3.5rem+env(safe-area-inset-bottom))] side:bottom-[calc(3.5rem+env(safe-area-inset-bottom)+var(--court-alerts-h,0px))] z-20 flex h-14 items-center gap-2 border-t bg-background px-2 pad:static pad:h-full pad:w-full pad:border-0 pad:bg-transparent pad:px-0">{bar}</div>
+        <div className="fixed inset-x-0 bottom-[calc(3.5rem+env(safe-area-inset-bottom))] phone:bottom-[calc(3.5rem+env(safe-area-inset-bottom)+var(--court-alerts-h,0px))] z-20 flex h-14 items-center gap-2 border-t bg-background px-2 pad:static pad:h-full pad:w-full pad:border-0 pad:bg-transparent pad:px-0">{bar}</div>
       ) : hint}
     </div>
   );
@@ -605,22 +605,22 @@ export default function BasketballCourtDisplay({ framed = false }: { /** Already
   const [alertsSlot, setAlertsSlot] = useState<HTMLDivElement | null>(null);
   const [scrollBox, setScrollBox] = useState<HTMLDivElement | null>(null);
   const [scrollGap, setScrollGap] = useState<HTMLDivElement | null>(null);
-  // A phone on its side: the slot goes under the scroll box, above the tabs. At the top, a message would have to
+  // A phone (either way up): the slot goes under the scroll box, above the tabs. At the top, a message would have to
   // either push the team names out of sight or move the page under the coach's finger.
-  const side = useMedia(SIDE);
-  const toTop = useSteadyScroll(alertsSlot, scrollBox, scrollGap, !pad, side);
+  const phone = useMedia(PHONE);
+  const toTop = useSteadyScroll(alertsSlot, scrollBox, scrollGap, !pad, phone);
   // There the selected player's bar and the other coach's notice sit above the message row, not over it
   // (--court-alerts-h).
   useLayoutEffect(() => {
     const root = alertsSlot?.parentElement;
-    if (!side || !alertsSlot || !root) return;
+    if (!phone || !alertsSlot || !root) return;
     const ro = new ResizeObserver(() => root.style.setProperty("--court-alerts-h", `${alertsSlot.getBoundingClientRect().height}px`));
     ro.observe(alertsSlot);
     return () => {
       ro.disconnect();
       root.style.removeProperty("--court-alerts-h");
     };
-  }, [side, alertsSlot]);
+  }, [phone, alertsSlot]);
   const [pillsHost, setPillsHost] = useState<HTMLDivElement | null>(null);
   // Arrow keys and Page Down scroll the focused element's scroll box: with nothing focused, that's this one.
   useEffect(() => {
@@ -1824,10 +1824,10 @@ export default function BasketballCourtDisplay({ framed = false }: { /** Already
 
   return (
     <div className="fixed inset-0 flex flex-col overflow-hidden bg-background pb-[calc(4rem+env(safe-area-inset-bottom))] text-foreground pad:fixed pad:inset-0 pad:min-h-0 pad:overflow-hidden pad:overscroll-none pad:pb-0">
-      {/* Phones: messages about the game, above the page's scroll box (so never over anything in it). On a phone on
-          its side, below it (CSS order), above the tabs. */}
+      {/* Phones: messages about the game, outside the page's scroll box (so never over anything in it): below it (CSS
+          order), above the tabs. A short computer window (a mouse) has them above it. */}
       {!pad && (
-        <div ref={setAlertsSlot} className="shrink-0 side:order-1">
+        <div ref={setAlertsSlot} className="shrink-0 phone:order-1">
           <CourtAlerts place="slot" alerts={courtAlerts} pillsHost={pillsHost} />
         </div>
       )}
@@ -2362,7 +2362,7 @@ export default function BasketballCourtDisplay({ framed = false }: { /** Already
 
       {/* What another coach just did, for a few seconds, just above the bottom bar so nothing moves or is covered. */}
       {sync.activity && !sync.activity.mine && now - sync.activity.at < 8000 && (
-        <div className="pointer-events-none fixed inset-x-0 bottom-[calc(4rem+env(safe-area-inset-bottom))] side:bottom-[calc(4rem+env(safe-area-inset-bottom)+var(--court-alerts-h,0px))] z-30 flex justify-center pad:bottom-[calc(4.75rem+env(safe-area-inset-bottom))]" aria-live="polite">
+        <div className="pointer-events-none fixed inset-x-0 bottom-[calc(4rem+env(safe-area-inset-bottom))] phone:bottom-[calc(4rem+env(safe-area-inset-bottom)+var(--court-alerts-h,0px))] z-30 flex justify-center pad:bottom-[calc(4.75rem+env(safe-area-inset-bottom))]" aria-live="polite">
           <span className="max-w-[90%] truncate rounded-full bg-foreground px-3 py-1 text-sm text-background shadow-lg"><span className="font-bold">{sync.activity.name}</span>: {sync.activity.change}</span>
         </div>
       )}

@@ -18,3 +18,6 @@ export const PAD = "(min-width: 700px) and (min-height: 580px)";
 
 /** The same test as the `side:` variant in index.css (a phone on its side). */
 export const SIDE = "(orientation: landscape) and (max-height: 579.98px) and (pointer: coarse)";
+
+/** The same test as the `phone:` variant in index.css (a touch screen too small for `pad`, either way up). */
+export const PHONE = "(pointer: coarse) and ((max-width: 699.98px) or (max-height: 579.98px))";
