@@ -20,6 +20,8 @@ const allowedTests = new Set([
   "invite-landing.test.ts",
   "invite-preview.test.ts",
   "sign-in-team.test.ts",
+  "ai-usage-rules.test.ts",
+  "ai-usage-watch.test.ts",
 ]);
 if (!allowedTests.has(testFile)) {
   throw new Error(`Unknown test file: ${testFile}`);

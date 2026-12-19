@@ -55,10 +55,18 @@ export async function sendEmail(opts: {
   subject: string;
   text: string;
   html?: string;
+  /**
+   * "resend" skips SMTP when a Resend key is set. Railway blocks outbound
+   * SMTP, so mail that has to arrive from production (the owner's usage
+   * alert) asks for the HTTPS sender; it reaches the Resend account's own
+   * address even with no verified domain.
+   */
+  prefer?: "resend";
 }): Promise<SendResult> {
   const smtpUser = process.env.SMTP_USER;
   const smtpPass = process.env.SMTP_PASS;
-  if (smtpUser && smtpPass) {
+  const skipSmtp = opts.prefer === "resend" && !!process.env.RESEND_API_KEY;
+  if (smtpUser && smtpPass && !skipSmtp) {
     try {
       await smtpTransport(smtpUser, smtpPass).sendMail({
         from: process.env.EMAIL_FROM ?? `Lineup Lab <${smtpUser}>`,

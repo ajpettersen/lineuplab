@@ -1,22 +1,22 @@
 import type { Request } from "express";
-import { and, count, eq, gte } from "drizzle-orm";
+import { gte, sql } from "drizzle-orm";
 import { db, aiUsageLogTable } from "@workspace/db";
 import { isMasterAdmin } from "./permissions";
+import { capMessage, capReached } from "./ai-usage-rules";
 
 /**
- * Per-team daily ceiling on AI requests. Sized to comfortably cover a
- * busy game day (lineup gen + assistant chat + box-score import + a
- * practice plan + a few help asks ≈ 30 calls) with plenty of headroom.
- * Tunable at runtime via the `AI_DAILY_TEAM_BUDGET` env var without a
- * code deploy. Exists primarily to contain runaway loops or a single
- * over-eager test coach — legitimate use should never trip it.
+ * Called when the whole-app cap turns a request away, so the owner's alert
+ * doesn't wait for the next ten-minute look. Set at server start
+ * (`startAiUsageWatch`); null in tests.
  */
-export const AI_DAILY_TEAM_BUDGET: number = (() => {
-  const raw = process.env.AI_DAILY_TEAM_BUDGET;
-  if (!raw) return 150;
-  const n = Number.parseInt(raw, 10);
-  return Number.isFinite(n) && n > 0 ? n : 150;
-})();
+let onServerCap: (() => void) | null = null;
+export function onAiServerCap(listener: (() => void) | null): void {
+  onServerCap = listener;
+}
+
+// The caps themselves (per team, per coach, whole app) and their wording
+// live in ai-usage-rules.ts, which has no database so it can be tested.
+export { AI_DAILY_TEAM_BUDGET, AI_DAILY_USER_BUDGET, AI_DAILY_SERVER_BUDGET } from "./ai-usage-rules";
 
 export type AiChargeResult =
   | { ok: true }
@@ -24,10 +24,13 @@ export type AiChargeResult =
 
 /**
  * Reserve `units` AI requests for the current team and log them. Returns
- * `{ ok: false, status: 429 }` when the team has already burned through
- * its daily budget. Master admins are exempt (they're debugging the
- * system) and intentionally NOT recorded — their calls would inflate the
- * usage dashboard with noise that doesn't reflect actual customer load.
+ * `{ ok: false, status: 429 }` when the last 24 hours are already full for
+ * this team, for this coach across all their teams (so making more teams
+ * doesn't buy more), or for the whole app. Master admins are exempt
+ * (they're debugging the system) and intentionally NOT recorded — their
+ * calls would inflate the usage dashboard with noise that doesn't reflect
+ * actual customer load. What they cost is still counted, in
+ * `ai_token_usage` (see ai-usage-watch.ts).
  *
  * Mount AFTER `requireAuth` + `resolveTeamContext` so both
  * `req.userId` and `req.ownerUserId` are populated.
@@ -55,23 +58,34 @@ export async function chargeAiCall(
     return { ok: true };
   }
 
+  // One pass over the last 24 hours (a small table, indexed on created_at)
+  // gives all three counts.
   const since = new Date(Date.now() - 24 * 60 * 60 * 1000);
   const [usedRow] = await db
-    .select({ n: count(aiUsageLogTable.id) })
+    .select({
+      team: sql<number>`count(*) filter (where ${aiUsageLogTable.ownerUserId} = ${ownerUserId})`,
+      user: sql<number>`count(*) filter (where ${aiUsageLogTable.callerUserId} = ${callerUserId})`,
+      server: sql<number>`count(*)`,
+    })
     .from(aiUsageLogTable)
-    .where(
-      and(
-        eq(aiUsageLogTable.ownerUserId, ownerUserId),
-        gte(aiUsageLogTable.createdAt, since),
-      ),
-    );
-  const used = Number(usedRow?.n ?? 0);
-  if (used + units > AI_DAILY_TEAM_BUDGET) {
-    return {
-      ok: false,
-      status: 429,
-      error: `This team has reached its AI usage limit (${AI_DAILY_TEAM_BUDGET} requests in the last 24 hours). Try again later, or contact the app owner if you need more.`,
-    };
+    .where(gte(aiUsageLogTable.createdAt, since));
+  const cap = capReached(
+    {
+      team: Number(usedRow?.team ?? 0),
+      user: Number(usedRow?.user ?? 0),
+      server: Number(usedRow?.server ?? 0),
+    },
+    units,
+  );
+  if (cap) {
+    if (cap === "server") {
+      try {
+        onServerCap?.();
+      } catch {
+        // Telling the owner must never change what the coach is told.
+      }
+    }
+    return { ok: false, status: 429, error: capMessage(cap) };
   }
 
   await db.insert(aiUsageLogTable).values(

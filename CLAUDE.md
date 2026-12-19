@@ -69,3 +69,40 @@ through Replit's managed integration.
 Screenshots uploaded for box-score import are read by the AI and discarded.
 They used to be saved to Replit's object storage, which doesn't exist outside
 Replit. `imagePaths` remains in the API, always empty, for older clients.
+
+## AI usage: caps, cost and the owner's alert
+
+Every AI call goes through two places, so that's where it's counted:
+`chargeAiCall` (`lib/ai-usage.ts`, once per coach action, before the call)
+and `createChatCompletion` (`lib/ai.ts`, every OpenAI answer). A new AI
+route must use both. The numbers and wording live in `lib/ai-usage-rules.ts`
+(no database, test `test:ai-usage-rules`); the counting and the email in
+`lib/ai-usage-watch.ts` (test `test:ai-usage-watch`, an empty local database).
+
+- **Three caps**, each over a rolling 24 hours, from `ai_usage_log`: 150 per
+  team (`AI_DAILY_TEAM_BUDGET`), 200 per coach across all their teams
+  (`AI_DAILY_USER_BUDGET`: anyone can make more teams, so the team cap alone
+  could be multiplied), and 600 for the whole app (`AI_DAILY_SERVER_BUDGET`).
+  Past the last one AI features rest for everyone but master admins;
+  everything else keeps working. Master admins are never stopped or counted
+  there.
+- **What it cost** is in `ai_token_usage`: one row per hour and model with
+  the tokens OpenAI billed, master admins and the assistant's extra calls
+  included. Numbers only, kept 400 days. Dollars are an estimate at list
+  price (`aiPrices`, gpt-5.2: $1.75 in / $0.175 cached / $14 out per million;
+  `AI_PRICE_*_PER_MTOK` override them). Change the model, change the prices.
+- **The alert**: every 10 minutes, and at once when the app-wide cap turns a
+  coach away, the last 24 hours are checked. At 100 requests
+  (`AI_ALERT_REQUESTS`), $5 (`AI_ALERT_SPEND_USD`) or the app-wide cap, the
+  owner gets one email of that kind a day (`owner_alerts` remembers), with
+  counts, the estimate and the three busiest teams' names: never what anyone
+  asked. It goes to `OWNER_ALERT_EMAIL`, else the master admins' sign-in
+  emails, **by Resend** (`prefer: "resend"` in `lib/email.ts`), because
+  Railway blocks SMTP; without a verified domain Resend only delivers to its
+  own account's address. If it can't be sent, nothing is marked sent and the
+  log says so at error level.
+- Admin → AI usage shows the estimate and limits and has "Send a test alert"
+  (`POST /api/admin/ai-usage/test-alert`, 5 an hour).
+- Tables: `lib/db/sql/ai-usage-alerts.sql` (two new tables, nothing existing
+  changes). Until it's applied, the caps and the request alert still work;
+  the cost reads "not recorded yet".
