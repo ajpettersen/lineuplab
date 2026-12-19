@@ -37,6 +37,22 @@ export interface BasketballWatchSnapshot {
   serverTime: string;
 }
 
+/** What a season link (GET /api/watch/team/:token) adds: the rest of the schedule. No players in it. */
+export interface SeasonSnapshot {
+  season: true;
+  teamName: string;
+  teamShortName: string;
+  schedule: {
+    opponent: string;
+    gameDate: string;
+    location: string | null;
+    status: "upcoming" | "final" | "cancelled";
+    score: { us: number; them: number } | null;
+    /** The game shown above. */
+    current: boolean;
+  }[];
+}
+
 const STALE_SEC = 120;
 const LOST_SEC = 20;
 
@@ -56,7 +72,7 @@ function clock(sec: number): string {
 }
 
 /** The basketball page families open: score, clock and who scored. `receivedAt` is when this device got the snapshot. */
-export function BasketballWatch({ snapshot: s, receivedAt, overlay }: { snapshot: BasketballWatchSnapshot; receivedAt: number; overlay: boolean }) {
+export function BasketballWatch({ snapshot: s, receivedAt, overlay, after }: { snapshot: BasketballWatchSnapshot; receivedAt: number; overlay: boolean; after?: React.ReactNode }) {
   const [now, setNow] = useState(() => Date.now());
   useEffect(() => {
     const t = setInterval(() => setNow(Date.now()), 250);
@@ -148,8 +164,36 @@ export function BasketballWatch({ snapshot: s, receivedAt, overlay }: { snapshot
             <TabsContent value="points">{s.box && <BoxScore box={s.box} name={name} />}</TabsContent>
           </Tabs>
         )}
+        {after}
       </div>
     </main>
+  );
+}
+
+/** The season link's schedule: when and who, and how it ended. */
+export function SeasonSchedule({ schedule }: { schedule: SeasonSnapshot["schedule"] }) {
+  if (schedule.length < 2) return null;
+  return (
+    <section aria-label="Schedule" className="space-y-1.5 pt-2">
+      <h2 className="px-1 text-base font-semibold text-white/80">Schedule</h2>
+      <ol className="divide-y divide-white/10 overflow-hidden rounded-xl bg-white/5">
+        {schedule.map((g, i) => (
+          <li key={i} className={`flex items-center gap-3 px-3 py-2.5 ${g.current ? "bg-white/10" : ""}`} aria-current={g.current ? "true" : undefined}>
+            <span className="w-24 shrink-0 text-sm leading-tight text-white/70">
+              {format(new Date(g.gameDate), "EEE MMM d")}
+              <span className="block tabular-nums">{format(new Date(g.gameDate), "h:mm a")}</span>
+            </span>
+            <span className={`min-w-0 flex-1 leading-tight [overflow-wrap:anywhere] ${g.current ? "font-semibold" : ""}`}>
+              vs. {g.opponent}
+              {g.location && <span className="block text-sm font-normal text-white/70">{g.location}</span>}
+            </span>
+            <span className="shrink-0 text-right text-sm font-semibold tabular-nums">
+              {g.current ? "Above" : g.status === "cancelled" ? "Cancelled" : g.score ? `${g.score.us > g.score.them ? "W" : g.score.us < g.score.them ? "L" : "T"} ${g.score.us}–${g.score.them}` : g.status === "final" ? "Final" : ""}
+            </span>
+          </li>
+        ))}
+      </ol>
+    </section>
   );
 }
 
