@@ -29,3 +29,4 @@ export * from "./idempotency_keys";
 export * from "./row-version";
 export * from "./user_accounts";
 export * from "./basketball_rotation";
+export * from "./season_watch_links";

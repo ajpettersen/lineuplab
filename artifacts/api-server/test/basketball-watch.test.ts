@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import { basketsFrom } from "@workspace/scoring/basketball";
-import { basketballScoreboard, familyLabels } from "../src/lib/basketballWatch";
+import { basketballScoreboard, familyLabels, pickSeasonGame, seasonLabels } from "../src/lib/basketballWatch";
 
 const now = new Date("2026-12-05T15:30:00Z");
 const game = { status: "upcoming", us: null, them: null };
@@ -120,4 +120,38 @@ assert.deepEqual(Object.keys(board()).sort(), ["bonus", "box", "clock", "fouls",
 const broken = basketballScoreboard(game, { updatedAt: now, phase: 7, half: "x", score: null, scoreLog: [null, { team: "us" }, tap("us", 2, 1, 5)], teamFouls: "no" }, now);
 assert.equal(broken.status, "upcoming");
 assert.deepEqual(broken.recent.map((r) => r.id), [2]);
+// ── Season link ──────────────────────────────────────────────────────────
+// What families call players: by number unless the coach turned names on; never a last name.
+assert.deepEqual(team.map((p) => seasonLabels(false)(team)(String(p.id))), ["A player", "#4", "#5", "#6", "#7", "A player", "#9", "A player", "#10"]);
+assert.deepEqual(team.map((p) => seasonLabels(true)(team)(String(p.id))), labels());
+for (const show of [true, false]) for (const p of team) for (const last of ["Petersen", "Adams", "Olson", "Berg", "Boyd", "Quist", "Zeller", "Ivers"]) assert.ok(!seasonLabels(show)(team)(String(p.id)).includes(last));
+assert.equal(seasonLabels(false)(team)("99"), "A player");
+// Which game: live, then one that just ended, then the next, then the last.
+const hour = 60 * 60 * 1000;
+const sg = (id: number, inHours: number, status = "upcoming") => ({ id, gameDate: new Date(now.getTime() + inHours * hour), status });
+const season = [sg(1, -72, "completed"), sg(2, -24), sg(3, -1), sg(4, 24), sg(5, 48), sg(6, 96, "cancelled")];
+const court = (gameId: number, phase: unknown, agoHours = 0) => ({ gameId, phase, updatedAt: new Date(now.getTime() - agoHours * hour) });
+const pick = (courts: ReturnType<typeof court>[], games = season) => pickSeasonGame(games, courts, now)?.id ?? null;
+assert.equal(pick([]), 3, "a game that should have started an hour ago is still next");
+assert.equal(pick([], season.filter((g) => g.id !== 3)), 4, "otherwise the next one");
+assert.equal(pick([court(4, "live")]), 4, "live wins, even ahead of its time");
+assert.equal(pick([court(4, "halftime")]), 4);
+assert.equal(pick([court(4, "pregame")]), 3, "a court display opened early isn't live");
+assert.equal(pick([court(2, "live", 0.5), court(4, "live", 0.1)]), 4, "two left running: the latest change");
+assert.equal(pick([court(4, "live", 7)]), 3, "a court display nobody touched for hours isn't live");
+assert.equal(pick([court(1, "live")]), 3, "a saved result is never live again");
+const played = [...season.filter((g) => g.id !== 3), sg(3, -2, "completed")];
+assert.equal(pick([court(3, "final", 0.5)], played), 3, "the final stays up after the buzzer, ahead of the next game");
+assert.equal(pick([court(3, "live", 0.5)], played), 3, "saved as completed with the court display still running");
+assert.equal(pick([court(3, "final", 3)], played), 4, "…for a couple of hours");
+assert.equal(pick([court(3, "final", 0.5), court(4, "live")], played), 4, "…until the next one starts");
+assert.equal(pick([court(2, "final", 0.5)]), 3, "an old game a coach just fixed doesn't come back");
+assert.equal(pick([court(1, "live", 1)]), 3, "a saved result is never live again");
+assert.equal(pick([court(1, "live", 1)], [season[0]]), 1);
+assert.equal(pick([], season.slice(0, 2)), 2, "season over: the most recent");
+assert.equal(pick([], [sg(7, -5, "completed"), sg(8, -1, "cancelled")]), 7, "a cancelled game only when there's nothing else");
+assert.equal(pick([], [sg(8, -1, "cancelled")]), 8);
+assert.equal(pick([], [sg(9, 24, "cancelled")]), null, "nothing played and nothing coming");
+assert.equal(pick([]), pick([court(6, "live")]), "never a cancelled game as live");
+assert.equal(pick([], []), null);
 console.log("basketball-watch: all checks passed");
