@@ -10,8 +10,12 @@ import { hashPassword } from "../lib/passwords";
  * Coach-side controls for a game's public watch link (the page itself is
  * routes/watch.ts, which is deliberately unauthenticated).
  *
- * Sharing is per game and off until switched on: a link that shows a live
- * youth game is not something to enable season-wide by default.
+ * Sharing a game is off until switched on. This used to be the only way to
+ * share, deliberately per game; on 2026-12-19 AJ chose to add a season link
+ * for basketball teams too (routes/season-watch.ts): one link for every game
+ * on the schedule, still off until a coach turns it on. A game's own link
+ * here is separate from it and keeps working either way. Baseball is per
+ * game only.
  */
 const router: IRouter = Router();
 router.use("/games", gateWrites("full"));

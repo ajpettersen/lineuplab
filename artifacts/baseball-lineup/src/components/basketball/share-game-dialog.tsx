@@ -4,13 +4,18 @@ import { Button } from "@/components/ui/button";
 import { Dialog, DialogContent, DialogDescription, DialogHeader, DialogTitle } from "@/components/ui/dialog";
 import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
+import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/components/ui/tabs";
+import { SeasonLinkPanel } from "@/components/basketball/season-link-panel";
 import { useToast } from "@/hooks/use-toast";
 
 const BASE = import.meta.env.BASE_URL.replace(/\/$/, "");
 
 export interface WatchSettings { token: string | null; hasCode: boolean }
 
-/** A basketball game's public follow-along link (the page is pages/watch.tsx). Off until a coach turns it on. */
+/**
+ * A basketball game's public follow-along link (the page is pages/watch.tsx), and on its
+ * second tab the team's season link, which covers every game. Both off until a coach turns them on.
+ */
 export function ShareGameDialog({ gameId, title, initial, onClose, onChanged }: {
   gameId: number;
   title: string;
@@ -74,32 +79,44 @@ export function ShareGameDialog({ gameId, title, initial, onClose, onChanged }: 
     <Dialog open onOpenChange={(o) => !o && onClose()}>
       <DialogContent className="max-w-md">
         <DialogHeader>
-          <DialogTitle>Share this game</DialogTitle>
-          <DialogDescription>Families see the score and the first names of players who score. They don't need an account and can't change anything.</DialogDescription>
+          <DialogTitle>Share</DialogTitle>
+          <DialogDescription>Families see the score as it happens. They don't need an account and can't change anything.</DialogDescription>
         </DialogHeader>
-        {url ? (
-          <div className="space-y-5">
-            <div className="space-y-2">
-              <Input readOnly value={url} aria-label="Follow-along link" onFocus={(e) => e.target.select()} className="h-11 text-sm" />
-              <div className="flex gap-2">
-                {"share" in navigator && <Button type="button" className="h-11 flex-1 gap-2" onClick={share}><Share2 className="h-4 w-4" /> Send link</Button>}
-                <Button type="button" variant={"share" in navigator ? "outline" : "default"} className="h-11 flex-1 gap-2" onClick={copy}><Copy className="h-4 w-4" /> Copy link</Button>
+        <Tabs defaultValue="game">
+          <TabsList className="grid w-full grid-cols-2">
+            <TabsTrigger value="game">This game</TabsTrigger>
+            <TabsTrigger value="season">Whole season</TabsTrigger>
+          </TabsList>
+          <TabsContent value="season" className="pt-3">
+            <SeasonLinkPanel gameId={gameId} title={title} />
+          </TabsContent>
+          <TabsContent value="game" className="pt-3">
+            <p className="mb-4 text-sm text-muted-foreground">A link for this game only. Families see the first names of players who score.</p>
+            {url ? (
+              <div className="space-y-5">
+                <div className="space-y-2">
+                  <Input readOnly value={url} aria-label="Follow-along link" onFocus={(e) => e.target.select()} className="h-11 text-sm" />
+                  <div className="flex gap-2">
+                    {"share" in navigator && <Button type="button" className="h-11 flex-1 gap-2" onClick={share}><Share2 className="h-4 w-4" /> Send link</Button>}
+                    <Button type="button" variant={"share" in navigator ? "outline" : "default"} className="h-11 flex-1 gap-2" onClick={copy}><Copy className="h-4 w-4" /> Copy link</Button>
+                  </div>
+                </div>
+                {codeField}
+                <div className="border-t pt-4">
+                  <Button type="button" variant="outline" className="h-11 w-full" disabled={busy} onClick={() => save({ enabled: false }, "Sharing is off")}>Turn off sharing</Button>
+                  <p className="mt-1.5 text-sm text-muted-foreground">The link stops working right away. Sharing again makes a new link.</p>
+                </div>
               </div>
-            </div>
-            {codeField}
-            <div className="border-t pt-4">
-              <Button type="button" variant="outline" className="h-11 w-full" disabled={busy} onClick={() => save({ enabled: false }, "Sharing is off")}>Turn off sharing</Button>
-              <p className="mt-1.5 text-sm text-muted-foreground">The link stops working right away. Sharing again makes a new link.</p>
-            </div>
-          </div>
-        ) : (
-          <div className="space-y-5">
-            {codeField}
-            <Button type="button" className="h-11 w-full gap-2" disabled={busy || (typed.length > 0 && typed.length < 4)} onClick={() => save({ enabled: true, ...(typed ? { code: typed } : {}) }, "Sharing is on")}>
-              {busy && <Loader2 className="h-4 w-4 animate-spin" />} Create link
-            </Button>
-          </div>
-        )}
+            ) : (
+              <div className="space-y-5">
+                {codeField}
+                <Button type="button" className="h-11 w-full gap-2" disabled={busy || (typed.length > 0 && typed.length < 4)} onClick={() => save({ enabled: true, ...(typed ? { code: typed } : {}) }, "Sharing is on")}>
+                  {busy && <Loader2 className="h-4 w-4 animate-spin" />} Create link
+                </Button>
+              </div>
+            )}
+          </TabsContent>
+        </Tabs>
       </DialogContent>
     </Dialog>
   );

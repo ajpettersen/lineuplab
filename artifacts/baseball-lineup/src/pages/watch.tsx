@@ -3,7 +3,7 @@ import { useRoute, useSearch } from "wouter";
 import { Loader2 } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
-import { BasketballWatch, type BasketballWatchSnapshot } from "@/components/basketball/watch-game";
+import { BasketballWatch, SeasonSchedule, type BasketballWatchSnapshot, type SeasonSnapshot } from "@/components/basketball/watch-game";
 
 /**
  * The page families open. Public, no sign-in, optionally behind a code.
@@ -12,6 +12,10 @@ import { BasketballWatch, type BasketballWatchSnapshot } from "@/components/bask
  *   - normal: the stream embedded with the scoreboard under it;
  *   - ?overlay=1: just the scoreboard on a transparent background, for
  *     OBS to layer over the camera so the score is burned into the video.
+ *
+ * Two kinds of link: a game's own (/watch/:token), and a basketball team's
+ * season link (/watch/team/:token), which shows whichever game is live, else
+ * the next one, else the last one, with the schedule under it.
  *
  * The scoreboard is held back by the game's `streamDelaySeconds`, because
  * YouTube runs 10-30s behind and an instant score spoils every play
@@ -69,10 +73,14 @@ function embedUrl(raw: string): string | null {
 
 export default function Watch() {
   const [, params] = useRoute("/watch/:token");
-  const token = params?.token ?? "";
+  const [, seasonParams] = useRoute("/watch/team/:token");
+  const season = !!seasonParams;
+  const token = seasonParams?.token ?? params?.token ?? "";
   const overlay = new URLSearchParams(useSearch()).get("overlay") === "1";
   const [snapshot, setSnapshot] = useState<Snapshot | null>(null);
-  const [basketball, setBasketball] = useState<{ snapshot: BasketballWatchSnapshot; receivedAt: number } | null>(null);
+  const [basketball, setBasketball] = useState<{ snapshot: BasketballWatchSnapshot & Partial<SeasonSnapshot>; receivedAt: number } | null>(null);
+  /** A season link for a team with no games on the schedule yet. */
+  const [noGames, setNoGames] = useState<SeasonSnapshot | null>(null);
   const [needsCode, setNeedsCode] = useState(false);
   const [code, setCode] = useState("");
   const [error, setError] = useState<string | null>(null);
@@ -91,15 +99,21 @@ export default function Watch() {
       const request = new AbortController();
       const giveUp = hoops ? setTimeout(() => request.abort(), GIVE_UP_MS) : undefined;
       try {
-        const r = await fetch(`/api/watch/${token}`, { signal: request.signal });
+        const r = await fetch(season ? `/api/watch/team/${token}` : `/api/watch/${token}`, { signal: request.signal });
         if (r.status === 401) setNeedsCode(true);
         else if (r.status === 404) setMissing(true);
         else if (r.ok) {
           setNeedsCode(false);
-          const raw = (await r.json()) as Snapshot | BasketballWatchSnapshot;
+          const raw = (await r.json()) as Snapshot | (BasketballWatchSnapshot & Partial<SeasonSnapshot>) | (SeasonSnapshot & { sport: "basketball"; noGames: true });
           if ("sport" in raw && raw.sport === "basketball") {
             hoops = true;
-            setBasketball({ snapshot: raw, receivedAt: Date.now() });
+            if ("noGames" in raw && raw.noGames) {
+              setNoGames(raw);
+              setBasketball(null);
+            } else {
+              setNoGames(null);
+              setBasketball({ snapshot: raw as BasketballWatchSnapshot & Partial<SeasonSnapshot>, receivedAt: Date.now() });
+            }
             if (!stopped) timer = setTimeout(tick, POLL_MS);
             return;
           }
@@ -126,7 +140,7 @@ export default function Watch() {
       stopped = true;
       clearTimeout(timer);
     };
-  }, [token, overlay]);
+  }, [token, overlay, season]);
 
   const submitCode = async (e: React.FormEvent) => {
     e.preventDefault();
@@ -170,7 +184,29 @@ export default function Watch() {
     );
   }
 
-  if (basketball) return <BasketballWatch {...basketball} overlay={overlay} />;
+  if (noGames) {
+    return (
+      <Centered>
+        <div className="max-w-xs space-y-2 text-center">
+          <h1 className="text-lg font-semibold">{noGames.teamName}</h1>
+          <p className="text-muted-foreground">No games on the schedule yet. Keep this link: games show up here as the coach adds them.</p>
+        </div>
+      </Centered>
+    );
+  }
+
+  if (basketball) {
+    const s = basketball.snapshot;
+    return (
+      <BasketballWatch
+        // A season link can move on to the next game: start that one fresh (its spoken updates too).
+        key={`${s.gameDate}|${s.opponent}`}
+        {...basketball}
+        overlay={overlay}
+        after={s.schedule ? <SeasonSchedule schedule={s.schedule} /> : null}
+      />
+    );
+  }
 
   if (!snapshot) return <Centered><Loader2 className="h-6 w-6 animate-spin text-muted-foreground" /></Centered>;
 

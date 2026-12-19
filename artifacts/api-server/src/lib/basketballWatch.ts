@@ -92,7 +92,7 @@ function bonusFrom(otherTeamsFouls: number, periods: number): string | null {
   return otherTeamsFouls >= 10 ? "Double bonus" : otherTeamsFouls >= 7 ? "Bonus" : null;
 }
 
-interface FamilyPlayer {
+export interface FamilyPlayer {
   id: number;
   name: string;
   firstName: string;
@@ -245,4 +245,66 @@ export function basketballScoreboard(
     box,
     updatedAt,
   };
+}
+
+/**
+ * What families call a player on the season page. Show names off (the
+ * default): their number, or "A player". On: first names, as on a game's
+ * own link. A last name never goes out either way.
+ */
+export function seasonLabels(showNames: boolean) {
+  return (players: FamilyPlayer[]) => {
+    if (showNames) return familyLabels(players);
+    const numbers = new Map(players.map((p) => [String(p.id), p.number != null ? `#${p.number}` : "A player"]));
+    return (id: string) => numbers.get(id) ?? "A player";
+  };
+}
+
+/** A game this long past its start time is still the "next" game until it's played. */
+const STARTS_LATE_MS = 3 * 60 * 60 * 1000;
+/** How long a court display still counts as live after its last change: a gym that lost its connection. */
+export const LIVE_FOR_MS = 6 * 60 * 60 * 1000;
+/** How long a game that just ended stays up before the next one takes over. */
+const FINAL_FOR_MS = 2 * 60 * 60 * 1000;
+/** Only a game from today counts as just ended: not an old one whose stats a coach fixed. */
+const SAME_DAY_MS = 12 * 60 * 60 * 1000;
+
+export interface SeasonGame {
+  id: number;
+  gameDate: Date;
+  status: string;
+}
+
+/** A game's court display, as far as the season page cares. */
+export interface SeasonCourt {
+  gameId: number;
+  phase: unknown;
+  updatedAt: Date;
+}
+
+/**
+ * Which game the season page shows: the one live now (the most recently
+ * changed, if a coach left two running); then one that ended in the last
+ * couple of hours, so the final doesn't vanish at the buzzer; then the next
+ * one; then the most recent. Cancelled games only when there's nothing else.
+ */
+export function pickSeasonGame<G extends SeasonGame>(games: G[], courts: SeasonCourt[], now: Date): G | null {
+  const t = now.getTime();
+  const byId = new Map(games.map((g) => [g.id, g]));
+  const recent = [...courts].sort((a, b) => b.updatedAt.getTime() - a.updatedAt.getTime());
+  const open = (g: G | undefined) => !!g && g.status !== "cancelled" && g.status !== "completed";
+  const live = recent.find((c) => t - c.updatedAt.getTime() <= LIVE_FOR_MS && (c.phase === "live" || c.phase === "halftime") && open(byId.get(c.gameId)));
+  if (live) return byId.get(live.gameId)!;
+  const ended = recent.find((c) => {
+    const g = byId.get(c.gameId);
+    if (!g || g.status === "cancelled" || t - g.gameDate.getTime() > SAME_DAY_MS) return false;
+    return t - c.updatedAt.getTime() <= FINAL_FOR_MS && (c.phase === "final" || g.status === "completed");
+  });
+  if (ended) return byId.get(ended.gameId)!;
+  const soon = games
+    .filter((g) => open(g) && g.gameDate.getTime() >= t - STARTS_LATE_MS)
+    .sort((a, b) => a.gameDate.getTime() - b.gameDate.getTime())[0];
+  if (soon) return soon;
+  const latest = (of: G[]) => of.filter((g) => g.gameDate.getTime() <= t).sort((a, b) => b.gameDate.getTime() - a.gameDate.getTime())[0];
+  return latest(games.filter((g) => g.status !== "cancelled")) ?? latest(games) ?? null;
 }

@@ -11,6 +11,7 @@ const allowedTests = new Set([
   "basketball-watch.test.ts",
   "basketball-hand-minutes.test.ts",
   "watch-route.test.ts",
+  "season-watch.test.ts",
   "idempotency.test.ts",
   "passwords.test.ts",
   "pool-play-cap.test.ts",

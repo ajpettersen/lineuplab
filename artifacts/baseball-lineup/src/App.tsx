@@ -834,6 +834,8 @@ function AuthProviderWithRoutes() {
               <Route path="/join/:token" component={Join} />
               {/* Public scoreboard families open; no sign-in by design. */}
               <Route path="/watch/:token" component={Watch} />
+              {/* A basketball team's season link: every game, one link. */}
+              <Route path="/watch/team/:token" component={Watch} />
               <Route component={ProtectedApp} />
             </Switch>
             </Suspense>
