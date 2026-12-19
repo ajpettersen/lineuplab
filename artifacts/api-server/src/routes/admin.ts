@@ -18,6 +18,15 @@ import {
 import { requireMasterAdmin } from "../middlewares/requireMasterAdmin";
 import { isMasterAdmin } from "../lib/permissions";
 import { AI_DAILY_TEAM_BUDGET } from "../lib/ai-usage";
+import {
+  AI_ALERT_REQUESTS,
+  AI_ALERT_SPEND_USD,
+  AI_DAILY_SERVER_BUDGET,
+  AI_DAILY_USER_BUDGET,
+  estimateUsd,
+  type TokenTotals,
+} from "../lib/ai-usage-rules";
+import { alertStatus, sendTestAlert, tokenTotalsSince } from "../lib/ai-usage-watch";
 import { getAccount, getAccountByEmail, getAccountsLite, normalizeEmail, type AccountLite } from "../lib/accounts";
 import { createPasswordSetupToken } from "../lib/passwordSetup";
 
@@ -725,11 +734,55 @@ router.get("/admin/ai-usage", async (_req, res): Promise<void> => {
     return b.last30d - a.last30d;
   });
 
+  // What it cost: tokens OpenAI billed (master admins included, unlike the
+  // request counts above) and an estimate at list price. Null until
+  // lib/db/sql/ai-usage-alerts.sql is applied.
+  const spendOf = (tokens: TokenTotals | null) =>
+    tokens ? { ...tokens, usd: Math.round(estimateUsd(tokens) * 100) / 100 } : null;
+  const [tokens24h, tokens7d, tokens30d, alerts] = await Promise.all([
+    tokenTotalsSince(since24h),
+    tokenTotalsSince(since7d),
+    tokenTotalsSince(since30d),
+    alertStatus(),
+  ]);
+
   res.json({
     budgetPerDay: AI_DAILY_TEAM_BUDGET,
     totals: { last24h: total24h, last7d: total7d, last30d: total30d },
     perTeam,
+    server: {
+      userBudgetPerDay: AI_DAILY_USER_BUDGET,
+      serverBudgetPerDay: AI_DAILY_SERVER_BUDGET,
+      alertRequests: AI_ALERT_REQUESTS,
+      alertSpendUsd: AI_ALERT_SPEND_USD,
+      spend: { last24h: spendOf(tokens24h), last7d: spendOf(tokens7d), last30d: spendOf(tokens30d) },
+      alertEmailReady: alerts.emailReady,
+      lastAlertAt: alerts.lastAlertAt,
+    },
   });
+});
+
+/**
+ * POST /api/admin/ai-usage/test-alert — sends the owner a test copy of the
+ * "AI usage is high" email, so it's known to arrive before it's needed.
+ * At most 5 an hour (in memory): each one is a real email.
+ */
+const testAlertTimes: number[] = [];
+router.post("/admin/ai-usage/test-alert", async (req, res): Promise<void> => {
+  const now = Date.now();
+  while (testAlertTimes.length > 0 && now - testAlertTimes[0]! > 60 * 60 * 1000) testAlertTimes.shift();
+  if (testAlertTimes.length >= 5) {
+    res.status(429).json({ error: "That's a lot of test alerts. Try again in an hour." });
+    return;
+  }
+  testAlertTimes.push(now);
+  try {
+    const { result, recipients } = await sendTestAlert();
+    res.json({ result, recipients });
+  } catch (err) {
+    req.log.error({ errName: (err as Error)?.name }, "Test usage alert failed");
+    res.status(500).json({ error: "Couldn't send the test alert." });
+  }
 });
 
 /**

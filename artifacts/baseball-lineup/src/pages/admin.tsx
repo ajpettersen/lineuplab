@@ -41,6 +41,7 @@ import {
 } from "@/hooks/use-admin";
 import { formatDistanceToNow } from "date-fns";
 import { AdminPasswordLink } from "@/components/admin-password-link";
+import { AdminAiCost } from "@/components/admin-ai-cost";
 
 const BASE = import.meta.env.BASE_URL.replace(/\/$/, "");
 
@@ -618,6 +619,10 @@ export default function Admin() {
                   </div>
                 </div>
               </div>
+
+              {aiUsageQuery.data.server && (
+                <AdminAiCost server={aiUsageQuery.data.server} />
+              )}
 
               {aiUsageQuery.data.perTeam.length === 0 ? (
                 <div className="text-sm text-muted-foreground">

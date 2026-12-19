@@ -1,6 +1,7 @@
 import OpenAI from "openai";
 import { openai } from "@workspace/integrations-openai-ai-server";
 import { logger } from "./logger";
+import { tokensFromUsage, type TokenTotals } from "./ai-usage-rules";
 
 /**
  * Single source of truth for the chat model. Swapping models (e.g. when
@@ -53,11 +54,36 @@ function unsupportedParam(err: unknown): string | null {
   return null;
 }
 
+export type AiUsageSample = { model: string } & Omit<TokenTotals, "calls">;
+
+/**
+ * Who gets told what each answer cost. Set once at server start
+ * (`startAiUsageWatch`), so this file needs no database and the tests that
+ * import it don't either. With no listener, nothing is recorded.
+ */
+let usageListener: ((sample: AiUsageSample) => void) | null = null;
+export function onAiUsage(listener: ((sample: AiUsageSample) => void) | null): void {
+  usageListener = listener;
+}
+
+/** Hands an answer's token counts to the listener. Never throws. */
+function reportUsage(completion: OpenAI.Chat.Completions.ChatCompletion): void {
+  if (!usageListener) return;
+  try {
+    const tokens = tokensFromUsage(completion.usage);
+    if (tokens) usageListener({ model: completion.model || AI_MODEL, ...tokens });
+  } catch {
+    // Counting must never break the answer a coach is waiting for.
+  }
+}
+
 /**
  * Drop-in replacement for `openai.chat.completions.create` that:
  *   1. defaults `model` to {@link AI_MODEL} so callers don't hardcode it, and
  *   2. gracefully retries without any single tuning parameter a future
- *      model rejects (see {@link DROPPABLE_PARAMS}).
+ *      model rejects (see {@link DROPPABLE_PARAMS}), and
+ *   3. reports the tokens OpenAI billed to the usage listener, so every
+ *      AI call in the app is counted in one place.
  *
  * Any error that isn't a droppable-parameter rejection is rethrown
  * unchanged, so each caller's existing error handling still applies.
@@ -72,7 +98,9 @@ export async function createChatCompletion(
   // never loop forever.
   for (let i = 0; i <= DROPPABLE_PARAMS.size; i++) {
     try {
-      return await openai.chat.completions.create(attempt, options);
+      const completion = await openai.chat.completions.create(attempt, options);
+      reportUsage(completion);
+      return completion;
     } catch (err) {
       const param = unsupportedParam(err);
       if (
@@ -94,5 +122,7 @@ export async function createChatCompletion(
 
   // Retry budget exhausted (every droppable knob peeled). Make one final
   // attempt so the genuine error — if any — surfaces to the caller.
-  return openai.chat.completions.create(attempt, options);
+  const completion = await openai.chat.completions.create(attempt, options);
+  reportUsage(completion);
+  return completion;
 }
