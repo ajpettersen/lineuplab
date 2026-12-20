@@ -131,10 +131,31 @@ export interface AdminAiUsageTeam {
   featureCounts: Record<string, number>;
 }
 
+export interface AdminAiSpend {
+  calls: number;
+  inputTokens: number;
+  cachedInputTokens: number;
+  outputTokens: number;
+  usd: number;
+}
+
+export interface AdminAiServerUsage {
+  userBudgetPerDay: number;
+  serverBudgetPerDay: number;
+  alertRequests: number;
+  alertSpendUsd: number;
+  /** Null until the token table exists in the database. */
+  spend: { last24h: AdminAiSpend | null; last7d: AdminAiSpend | null; last30d: AdminAiSpend | null };
+  alertEmailReady: boolean;
+  lastAlertAt: string | null;
+}
+
 export interface AdminAiUsage {
   budgetPerDay: number;
   totals: { last24h: number; last7d: number; last30d: number };
   perTeam: AdminAiUsageTeam[];
+  /** Missing from servers older than the usage alert. */
+  server?: AdminAiServerUsage;
 }
 
 export function useAdminAiUsage(enabled: boolean) {

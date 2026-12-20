@@ -3,6 +3,7 @@ import { logger } from "./lib/logger";
 import { checkSchemaDrift } from "./lib/schema-check";
 import { startBoxScoreReminderScheduler } from "./lib/box-score-reminder-scheduler";
 import { startIcalSyncScheduler } from "./lib/ical-sync";
+import { startAiUsageWatch } from "./lib/ai-usage-watch";
 
 const rawPort = process.env["PORT"];
 
@@ -36,4 +37,7 @@ app.listen(port, (err) => {
   // auto-sync. Safe to start unconditionally — no-ops when no team
   // is opted in.
   startIcalSyncScheduler();
+  // Count what the AI costs and email the owner when it's high. Safe
+  // without the two tables or a mail key: it logs and carries on.
+  startAiUsageWatch();
 });

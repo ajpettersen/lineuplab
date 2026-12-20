@@ -23,6 +23,8 @@
     "test:invite-landing": "node ./test/run-test.mjs invite-landing.test.ts",
     "test:invite-preview": "node ./test/run-test.mjs invite-preview.test.ts",
     "test:sign-in-team": "node ./test/run-test.mjs sign-in-team.test.ts",
+    "test:ai-usage-rules": "node ./test/run-test.mjs ai-usage-rules.test.ts",
+    "test:ai-usage-watch": "NODE_ENV=production AI_DAILY_TEAM_BUDGET=5 AI_DAILY_USER_BUDGET=8 AI_DAILY_SERVER_BUDGET=12 AI_ALERT_REQUESTS=10 AI_ALERT_SPEND_USD=1 AI_INTEGRATIONS_OPENAI_BASE_URL=http://127.0.0.1:5899/v1 AI_INTEGRATIONS_OPENAI_API_KEY=test node ./test/run-test.mjs ai-usage-watch.test.ts",
     "auth": "node ./scripts/run-auth-cli.mjs"
   },
   "dependencies": {
