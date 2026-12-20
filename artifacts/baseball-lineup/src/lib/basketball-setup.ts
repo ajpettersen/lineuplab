@@ -1,5 +1,5 @@
-import type { BasketballPlayer, BasketballRole, BasketballSettings, CourtSpot, HomePosition, RotationInput } from "@/lib/basketball-rotation";
-import type { TimeoutRule } from "@/lib/basketball-live";
+import type { BasketballPlayer, BasketballRole, BasketballSettings, BonusRule, CourtSpot, HomePosition, RotationInput } from "@/lib/basketball-rotation";
+import { bonusRule, type TimeoutRule } from "@/lib/basketball-live";
 import { createStampBook } from "@/lib/lineup-stamp";
 import { fivesOrder, homeSpots, savedFives, savedStarterSpots, type Fives } from "@/lib/basketball-fives";
 import { DEFAULT_FAIRNESS, type FairnessRule } from "@/lib/basketball-fairness";
@@ -34,6 +34,8 @@ export interface TeamRules {
   minShareGapSec?: number;
   keepGroupBalance?: boolean;
   format?: { periods: 2 | 4; periodMinutes: number };
+  /** Team fouls for the bonus (missing = 7 / 10 a half, 5 a quarter). */
+  bonus?: BonusRule;
   neverTogether?: string[][];
   atLeastOne?: { label: string; ids: string[] }[];
   /** Timeouts each team usually gets (missing = not set). */
@@ -145,6 +147,8 @@ export function normalizeSetup(raw: BasketballSetup): BasketballSetup {
       groupLayout: raw.settings?.groupLayout ?? "guards-front",
       // Halves or quarters (Settings → Rotation); the length is halfMinutes either way.
       periods: raw.rules?.format?.periods === 4 ? 4 : 2,
+      // Only when the team saved its own, so a game started before this doesn't look changed.
+      ...(raw.rules?.bonus ? { bonus: bonusRule(raw.rules.bonus) } : {}),
     },
     players: Array.isArray(raw.players) ? raw.players : [],
     gameDay: { absentIds: Array.isArray(day.absentIds) ? day.absentIds : [], order: orderOf(day) },

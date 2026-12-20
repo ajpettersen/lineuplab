@@ -79,7 +79,10 @@
     "test:basketball-unsent": "node ./test/basketball-unsent.test.ts",
     "test:keep-unsent-game": "node ./test/keep-unsent-game.test.ts",
     "test:kept-game-told": "node ./test/kept-game-told.test.ts",
-    "test:reset-copy-not-asked": "node ./test/reset-copy-not-asked.test.ts"
+    "test:reset-copy-not-asked": "node ./test/reset-copy-not-asked.test.ts",
+    "test:basketball-bonus": "node ./test/basketball-bonus.test.ts",
+    "test:fit-pages": "node ./test/fit-pages.test.ts",
+    "test:basketball-court-stats": "node ./test/basketball-court-stats.test.ts"
   },
   "devDependencies": {
     "@dnd-kit/core": "^6.3.1",

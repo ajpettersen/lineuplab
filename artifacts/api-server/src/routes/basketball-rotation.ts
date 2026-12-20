@@ -186,6 +186,12 @@ const RulesPatchZ = z.object({
   minShareGapSec: z.number().int().min(0).max(2400).nullable().optional(),
   keepGroupBalance: z.boolean().nullable().optional(),
   format: z.object({ periods: z.union([z.literal(2), z.literal(4)]), periodMinutes: z.number().min(1).max(30) }).nullable().optional(),
+  // Team fouls for the bonus: one-and-one and double bonus a half, and the bonus a quarter.
+  bonus: z
+    .object({ oneAndOne: z.number().int().min(1).max(30), double: z.number().int().min(2).max(30), quarter: z.number().int().min(1).max(30) })
+    .refine((b) => b.double > b.oneAndOne, { message: "Double bonus has to be more fouls than the one-and-one" })
+    .nullable()
+    .optional(),
   neverTogether: z.array(z.array(z.string().regex(/^\d+$/)).min(2).max(5)).max(20).nullable().optional(),
   atLeastOne: z
     .array(z.object({ label: z.string().trim().min(1).max(40), ids: z.array(z.string().regex(/^\d+$/)).min(1).max(15) }))

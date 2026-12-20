@@ -34,6 +34,7 @@ import {
   type BasketballPlayer,
   type BasketballRole,
   type BasketballSettings,
+  type BonusRule,
   type PositionGroup,
   type RotationInput,
 } from "./basketball-rotation.ts";
@@ -189,6 +190,20 @@ export const FOUL_OUT = 5;
 export const BONUS_AT = 7;
 export const DOUBLE_BONUS_AT = 10;
 export const QUARTER_BONUS_AT = 5;
+export const DEFAULT_BONUS: BonusRule = { oneAndOne: BONUS_AT, double: DOUBLE_BONUS_AT, quarter: QUARTER_BONUS_AT };
+export const MAX_BONUS_AT = 30;
+
+/**
+ * The team's bonus numbers with anything missing or odd replaced by the
+ * default, so a game saved before the setting (or a hand-edited one) still works.
+ */
+export function bonusRule(raw: Partial<BonusRule> | null | undefined): BonusRule {
+  const ok = (n: unknown, min: number): n is number => typeof n === "number" && Number.isInteger(n) && n >= min && n <= MAX_BONUS_AT;
+  const oneAndOne = ok(raw?.oneAndOne, 1) ? raw!.oneAndOne : BONUS_AT;
+  const double = ok(raw?.double, oneAndOne + 1) ? raw!.double : Math.max(oneAndOne + 1, DOUBLE_BONUS_AT);
+  const quarter = ok(raw?.quarter, 1) ? raw!.quarter : QUARTER_BONUS_AT;
+  return { oneAndOne, double, quarter };
+}
 
 /**
  * Add (or with -1, take back) a personal foul; it counts as a team foul this
@@ -225,9 +240,15 @@ export function addOppFoul(s: LiveState, delta: 1 | -1 = 1): LiveState {
 }
 
 /** "Bonus" / "Double bonus" for whoever is shooting free throws off these fouls, or null. */
-export function bonusLabel(teamFouls: number, periods = 2): string | null {
-  if (periods === 4) return teamFouls >= QUARTER_BONUS_AT ? "Bonus" : null;
-  return teamFouls >= DOUBLE_BONUS_AT ? "Double bonus" : teamFouls >= BONUS_AT ? "Bonus" : null;
+export function bonusLabel(teamFouls: number, periods = 2, rule?: Partial<BonusRule> | null): string | null {
+  const r = bonusRule(rule);
+  if (periods === 4) return teamFouls >= r.quarter ? "Bonus" : null;
+  return teamFouls >= r.double ? "Double bonus" : teamFouls >= r.oneAndOne ? "Bonus" : null;
+}
+
+/** Whether `team` is shooting the bonus now: from the other team's fouls this period, by this game's numbers. */
+export function bonusOf(s: LiveState, team: "us" | "them"): string | null {
+  return bonusLabel(teamFoulsOf(s, team === "us" ? "them" : "us"), periodsOf(s.settings), s.settings.bonus);
 }
 
 /** Periods in this game: 2 halves or 4 quarters, plus any overtimes. */

@@ -34,6 +34,12 @@ const LiveZ = z.object({
   halfMinutes: z.number().positive().catch(20),
   periods: z.literal(4).or(z.literal(2)).catch(2),
   overtimes: z.array(z.number().positive()).catch([]),
+  /** The team's bonus numbers when it saved its own (court display: settings.bonus). */
+  bonus: z
+    .object({ oneAndOne: z.number().int().min(1), double: z.number().int().min(2), quarter: z.number().int().min(1) })
+    .refine((b) => b.double > b.oneAndOne)
+    .nullable()
+    .catch(null),
 });
 
 /** Points by period, from the whole scoring log. Only our players who have scored are in it. */
@@ -86,10 +92,12 @@ function breakLabel(period: number, periods: number): string {
   return period === periods / 2 ? "Halftime" : `End of ${periodLabel(period, periods)}`;
 }
 
-/** Same numbers as the court display: 7 and 10 a half, 5 a quarter. */
-function bonusFrom(otherTeamsFouls: number, periods: number): string | null {
-  if (periods === 4) return otherTeamsFouls >= 5 ? "Bonus" : null;
-  return otherTeamsFouls >= 10 ? "Double bonus" : otherTeamsFouls >= 7 ? "Bonus" : null;
+type BonusRule = { oneAndOne: number; double: number; quarter: number };
+/** Same numbers as the court display: the team's own, else 7 and 10 a half, 5 a quarter. */
+export function bonusFrom(otherTeamsFouls: number, periods: number, rule: BonusRule | null = null): string | null {
+  const r = rule ?? { oneAndOne: 7, double: 10, quarter: 5 };
+  if (periods === 4) return otherTeamsFouls >= r.quarter ? "Bonus" : null;
+  return otherTeamsFouls >= r.double ? "Double bonus" : otherTeamsFouls >= r.oneAndOne ? "Bonus" : null;
 }
 
 export interface FamilyPlayer {
@@ -239,7 +247,7 @@ export function basketballScoreboard(
     clock: { seconds: Math.round(seconds * 10) / 10, running: live.runningSince !== null && seconds > 0 },
     timeout: live.runningSince === null ? live.timeoutBy : null,
     fouls,
-    bonus: { us: bonusFrom(fouls.them, periods), them: bonusFrom(fouls.us, periods) },
+    bonus: { us: bonusFrom(fouls.them, periods, live.bonus), them: bonusFrom(fouls.us, periods, live.bonus) },
     recent,
     scorers,
     box,

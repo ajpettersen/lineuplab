@@ -20,4 +20,6 @@ export const PAD = "(min-width: 700px) and (min-height: 580px)";
 export const SIDE = "(orientation: landscape) and (max-height: 579.98px) and (pointer: coarse)";
 
 /** The same test as the `phone:` variant in index.css (a touch screen too small for `pad`, either way up). */
+/** A phone (or any short window) on its side: the one-row scoreboard. Never at the same time as PAD. */
+export const FLAT = "(orientation: landscape) and (max-height: 579.98px)";
 export const PHONE = "(pointer: coarse) and ((max-width: 699.98px) or (max-height: 579.98px))";

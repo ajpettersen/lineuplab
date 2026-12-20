@@ -92,6 +92,7 @@ async function basketballGame(game: BoardGame, settings: TeamNames, labels: (pla
       halfMinutes: sql<unknown>`${basketballLiveGamesTable.state} #> '{settings,halfMinutes}'`,
       periods: sql<unknown>`${basketballLiveGamesTable.state} #> '{settings,periods}'`,
       overtimes: sql<unknown>`${basketballLiveGamesTable.state} #> '{settings,overtimes}'`,
+      bonus: sql<unknown>`${basketballLiveGamesTable.state} #> '{settings,bonus}'`,
     })
     .from(basketballLiveGamesTable)
     .where(and(eq(basketballLiveGamesTable.gameId, game.id), eq(basketballLiveGamesTable.userId, game.userId)));
