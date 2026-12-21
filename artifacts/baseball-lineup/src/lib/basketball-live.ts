@@ -31,6 +31,8 @@ import {
   stickySpots,
   spotsAhead,
   SPOT_TURNS,
+  subsBySpot,
+  turnOrder,
   subSplit,
   tradeSpots,
   type CourtSpot,
@@ -179,7 +181,8 @@ export interface LiveState extends Lineup {
    */
   stints?: Record<string, { on: boolean; since: number }>;
   /**
-   * The coach's fives at 1–4 a time (or changed to that during the game):
+   * The coach's fives at 1–4 a time (or changed to that during the game), or
+   * at five a time with fewer than 10 here at tip-off (subsBySpot):
    * whoever comes in takes the spot of whoever they're in for, and `spotsSet`
    * always holds where the five on court stand. False = the fives at five at a
    * time, until that's changed. Missing = started before this existed (or not
@@ -544,7 +547,7 @@ export function startState(input: RotationInput): LiveState {
     outIds: [],
     flexIds: input.flexIds?.length ? [...input.flexIds] : null,
     ...(!script && (input.homes ?? input.starterSpots) ? { homes: { ...(input.homes ?? input.starterSpots) } } : {}),
-    ...(!script && input.homes ? { bySpot: (input.settings.subSize ?? 2) < 5 } : {}),
+    ...(!script && input.homes ? { bySpot: subsBySpot(input.settings.subSize, queues[0].length) } : {}),
     phase: "pregame",
     half: 1,
     clockSec: input.settings.halfMinutes * 60,
@@ -857,9 +860,9 @@ function usesSpots(s: LiveState): boolean {
   return !!s.bySpot && !!s.homes && !s.script && s.groups.length === 1;
 }
 
-/** …and a few at a time, so the rest of the game is laid out ahead (Turns)? */
+/** …and not five for five, so the rest of the game is laid out ahead (Turns)? */
 function usesTurns(s: LiveState): boolean {
-  return usesSpots(s) && (s.settings.subSize ?? 2) < 5 && s.queues[0].length > 5;
+  return usesSpots(s) && subsBySpot(s.settings.subSize, s.queues[0].length) && s.queues[0].length > 5;
 }
 
 /** Minutes of each shift before the closing flex. */
@@ -897,14 +900,18 @@ function plannedFive(p: LiveState): string[] {
 }
 
 /**
- * The game with the rest of it laid out, for the coach's fives 1–4 at a time.
+ * The game with the rest of it laid out, for the coach's fives spot by spot (subsBySpot).
  * Kept as it is while it still fits; after a change (a trade, someone out or
  * back, other settings) it's laid out again from the five that are on and the
  * minutes so far. Someone well behind (a late arrival) or ahead counts as one
  * shift behind or ahead: they aren't kept on for the rest of the game to catch up.
  * The coach's own subs for the rest of a shift change nothing here.
  */
-function withTurns(s: LiveState): LiveState {
+function withTurns(given: LiveState): LiveState {
+  // Someone out before tip-off, and the bench is no longer a five: spot by spot, as Set Lineup would have it.
+  const s: LiveState = given.phase === "pregame" && given.bySpot === false && given.homes && !given.script && subsBySpot(given.settings.subSize, given.queues[0].length)
+    ? { ...given, bySpot: true, queues: [turnOrder(given.queues[0].map((_, j, q) => q[(given.starts[0] + j) % q.length]), given.homes)], starts: [0] }
+    : given;
   if (!usesTurns(s)) return s.turns ? { ...s, turns: null } : s;
   const p = asPlanned(s);
   if (turnsNow(p)) return s;
@@ -1744,6 +1751,17 @@ function spotsAsIs(s: LiveState, previous: Map<string, CourtSpot> | null = null)
 }
 
 /**
+ * Run a forecast's clock on to `at` seconds into the game, in `period`, crediting the five on court as the real
+ * clock does (a plan laid out again later, after the coach's own five, goes by everyone's minutes).
+ */
+function forecastTo(x: LiveState, period: number, at: number): LiveState {
+  const gone = Math.max(0, at - elapsedGameSec(x));
+  const playedSec = { ...x.playedSec };
+  if (gone > 0 && usesTurns(x)) for (const id of onCourtIds(x)) if (!x.outIds.includes(id)) playedSec[id] = (playedSec[id] ?? 0) + gone;
+  return { ...x, playedSec, phase: "live", half: period, clockSec: minutesBefore(x.settings, period + 1) * 60 - at, undo: [] };
+}
+
+/**
  * Everyone's time at the end if the game goes as planned from here: subs on
  * time (a waiting one now), the next-sub pick and the closing five included.
  * `openSec` is flex time with nobody picked yet, which isn't in anyone's total.
@@ -1761,11 +1779,11 @@ export function projectMinutes(s: LiveState): { sec: Record<string, number>; ope
   let x: LiveState = { ...s, runningSince: null, undo: [] };
   for (let i = Math.max(0, from); i < slots.length; i++) {
     const at = Math.max(elapsed, startOf(i));
-    x = { ...x, phase: "live", half: slots[i].period, clockSec: minutesBefore(s.settings, slots[i].period + 1) * 60 - at, undo: [] };
+    x = forecastTo(x, slots[i].period, at);
     for (let made = -1; x.subsMade < i && made !== x.subsMade; ) {
       made = x.subsMade;
       x = caughtUp(x);
-      if (x.subsMade < i) x = makeSub(x, 0);
+      if (x.subsMade < i) x = trackStints(makeSub(x, 0));
     }
     const left = startOf(i) + slots[i].minutes * 60 - at;
     if (slots[i].flex && !flexDone(x)) openSec += left;
@@ -1873,11 +1891,11 @@ export function upcomingPlan(s: LiveState): { shifts: string[][]; firstShift: nu
   for (let i = first; i < slots.length; i++) {
     if (slots[i].flex) continue;
     const at = Math.max(elapsed, startOf(i));
-    x = { ...x, phase: "live", half: slots[i].period, clockSec: minutesBefore(s.settings, slots[i].period + 1) * 60 - at, undo: [] };
+    x = forecastTo(x, slots[i].period, at);
     for (let made = -1; x.subsMade < i && made !== x.subsMade; ) {
       made = x.subsMade;
       x = caughtUp(x);
-      if (x.subsMade < i) x = makeSub(x, 0);
+      if (x.subsMade < i) x = trackStints(makeSub(x, 0));
     }
     shifts.push(fiveBySpot(x));
   }
@@ -1941,7 +1959,7 @@ export function upcomingSubs(s: LiveState): UpcomingSub[] {
     const c = caughtUp(y);
     if (!subDue(c)) return c;
     steps.push(nextSubPairs(c));
-    return makeSub(c, 0);
+    return trackStints(makeSub(c, 0));
   };
   let x: LiveState = { ...s, runningSince: null, undo: [] };
   // Owed from before now (the clock passed a sub time): waiting, one row each.
@@ -1955,7 +1973,7 @@ export function upcomingSubs(s: LiveState): UpcomingSub[] {
   for (let i = first; i < slots.length; i++) {
     if (slots[i].period > periods) break;
     const at = Math.max(elapsed, startOf(i));
-    x = { ...x, phase: "live", half: slots[i].period, clockSec: minutesBefore(s.settings, slots[i].period + 1) * 60 - at, undo: [] };
+    x = forecastTo(x, slots[i].period, at);
     if (slots[i].flex) {
       if (!flexDone(x)) out.push({ shift: i, five: flexFive(x), pairs: flexFive(x).length ? nextSubPairs(x) : [], flex: true });
       break;

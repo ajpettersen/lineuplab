@@ -164,14 +164,14 @@ const pick = <T,>(xs: readonly T[]) => xs[Math.floor(rnd() * xs.length)];
 // basketball-floor); who is in each five is the same (the "…RebalanceGames" fingerprints, pinned to main).
 // "Before" is the hand-move branch d8411f2 with this file's game().
 const RECORDED: Record<string, string> = {
-  "fivesSheets": "3b2793d64e35594f",
-  "fivesGames": "1bb5dc5fa4410bf3",
-  "fivesGamesPlanSpots": "b38b285183046a6b", // before the court spots fix: cd6bc3266f44bc89
-  "fivesRebalanceGames": "e1457e8fe99e7768",
-  "tradedSheets": "29a22eba79e2c4e1",
-  "tradedGames": "c9754fc72e80d33c",
-  "tradedGamesPlanSpots": "23d4d38eaad445cb", // before the court spots fix: 3d9d684a5cdc8118
-  "tradedRebalanceGames": "253dbacff4c4e2fd",
+  "fivesSheets": "6bdd8ddd4ca09772",
+  "fivesGames": "3a7dc3b40463eab1",
+  "fivesGamesPlanSpots": "0b3ebc8c54fa2ea0", // before the court spots fix: cd6bc3266f44bc89
+  "fivesRebalanceGames": "775130a31e49fb2d",
+  "tradedSheets": "c33588cc219b3d8c",
+  "tradedGames": "5e15e2b2a7012f76",
+  "tradedGamesPlanSpots": "7a820ef921a18776", // before the court spots fix: 3d9d684a5cdc8118
+  "tradedRebalanceGames": "c190ce8b9c1ed4eb",
   "starterSheets": "1f112612eb1d6221",
   // 4-on-court fix: a bench <-> court trade with 3 or 4 on court now trades the two (on main it changed nobody). Every game that differs first differs at such a trade. Before: 0df10a293408fc00.
   "starterGames": "80ddc4d6c5add919",
@@ -308,18 +308,22 @@ const results: Record<string, unknown[]> = {
 for (let i = 0; i < 250; i++) {
   const r = roster();
   const steps = Array.from({ length: 30 }, () => Math.floor(rnd() * 1000));
+  // Five at a time with 6 to 9 here goes spot by spot now (AJ, 2026-12-21): those are left out, 10 or more pinned.
+  const fivesPinned = r.players.length >= 10;
   const untouched = withFives(r, 0);
-  results.fivesSheets.push(sheet(untouched));
-  results.fivesGames.push(game(untouched, steps, STEADY));
-  assert.equal(planSpots.length, 0, "no plan is followed without a Rebalance");
-  results.fivesRebalanceGames.push(game(untouched, steps, REBALANCED));
-  results.fivesGamesPlanSpots.push(planSpots.splice(0));
   const traded = withFives(r, 1 + Math.floor(rnd() * 3));
-  results.tradedSheets.push(sheet(traded));
-  results.tradedGames.push(game(traded, steps, STEADY));
-  assert.equal(planSpots.length, 0, "no plan is followed without a Rebalance");
-  results.tradedRebalanceGames.push(game(traded, steps, REBALANCED));
-  results.tradedGamesPlanSpots.push(planSpots.splice(0));
+  if (fivesPinned) {
+    results.fivesSheets.push(sheet(untouched));
+    results.fivesGames.push(game(untouched, steps, STEADY));
+    assert.equal(planSpots.length, 0, "no plan is followed without a Rebalance");
+    results.fivesRebalanceGames.push(game(untouched, steps, REBALANCED));
+    results.fivesGamesPlanSpots.push(planSpots.splice(0));
+    results.tradedSheets.push(sheet(traded));
+    results.tradedGames.push(game(traded, steps, STEADY));
+    assert.equal(planSpots.length, 0, "no plan is followed without a Rebalance");
+    results.tradedRebalanceGames.push(game(traded, steps, REBALANCED));
+    results.tradedGamesPlanSpots.push(planSpots.splice(0));
+  }
   const starters = withStarterSpots(r);
   if (starters) {
     results.starterSheets.push(sheet(starters));

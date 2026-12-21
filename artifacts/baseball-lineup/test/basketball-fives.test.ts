@@ -59,10 +59,11 @@ const shifts = spotsByShift(plan, roster(10));
 assert.equal(shifts.size, 8);
 for (const [k, spots] of shifts) assert.deepEqual([1, 2, 3, 4, 5].map((x) => spots.get(x as 1)), k % 2 ? ten.second : ten.first);
 
-// Nine here: the second five keeps its spots and the first-five player who stays on takes the open one.
+// Nine here, five at a time: spot by spot (AJ, 2026-12-21). Each of the bench four goes in at their own spot, and
+// the player at the spot nobody on the bench has (h, moved up for c) stays on.
 const nine = spotsByShift(buildRotation(input(out, 9, { players: roster(10), absentIds: ["c"] })), roster(10));
 assert.deepEqual([1, 2, 4, 5].map((x) => nine.get(1)!.get(x as 1)), ["f", "g", "i", "j"]);
-assert.equal(nine.get(1)!.get(3), "e"); // the window slides by the four who sat
+assert.equal(nine.get(1)!.get(3), "h");
 
 // On the court display: same fives, same spots.
 let s = startClock(startState(input(ten, 10)), 0);

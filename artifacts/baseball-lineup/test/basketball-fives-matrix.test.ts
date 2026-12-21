@@ -5,7 +5,7 @@
 import assert from "node:assert/strict";
 import { fivesOrder, homeSpots, type Fives } from "../src/lib/basketball-fives.ts";
 import { buildRotation, spotsByShift, type BasketballPlayer, type BasketballSettings, type CourtSpot, type RotationInput } from "../src/lib/basketball-rotation.ts";
-import { courtSpots, makeSub, nudgeClock, settle, startClock, startState, trackStints, type LiveState } from "../src/lib/basketball-live.ts";
+import { courtSpots, makeSub, nudgeClock, settle, startClock, startState, takeOut, trackStints, type LiveState } from "../src/lib/basketball-live.ts";
 
 const A = ["A1", "A2", "A3", "A4", "A5"];
 const B = ["B1", "B2", "B3", "B4", "B5"];
@@ -53,24 +53,35 @@ for (const n of [7, 8, 9, 10, 11, 12, 15])
       for (const five of shifts) assert.equal(new Set(five.filter(Boolean)).size, 5, `${label}: five different players on five spots`);
       // Each shift's five on the sheet are the five the plan puts on.
       shifts.forEach((five, i) => assert.deepEqual([...five].sort(), rows[i].groups.flatMap((g) => g.ids).sort(), `${label}, shift ${i}`));
-      // Minutes even: 1–4 at a time, everyone within one shift of each other. Five at a time is as it always was.
+      // Spot by spot at 1–4 at a time, and at five at a time with fewer than 10 here: everyone within one shift of
+      // each other. With 10 or more, five at a time is as it always was (basketball-fives-same).
+      const turns = size < 5 || n < 10;
+      if (size === 5 && n < 10) {
+        // Five at a time used to be one line taking turns, five along each shift: never less even than that.
+        const line = fivesOrder(f);
+        const was = Object.fromEntries(line.map((id) => [id, 0]));
+        rows.forEach((_, i) => { for (let j = 0; j < 5; j++) was[line[(i * (n - 5) + j) % n]] += settings.shiftMinutes; });
+        const before = Math.max(...Object.values(was)) - Math.min(...Object.values(was));
+        const now = plan.minutes.map((m) => m.minutes);
+        assert.ok(Math.max(...now) - Math.min(...now) <= before + 0.01, `${label}: less even than five at a time was (${before})`);
+      }
       const spread = (r: ReturnType<typeof buildRotation>) => { const m = r.minutes.map((x) => x.minutes); return Math.max(...m) - Math.min(...m); };
       const mins = plan.minutes.map((m) => m.minutes);
       const today = spread(buildRotation({ players, settings, order: fivesOrder(f) }));
       report.push(`${label}: ${Math.min(...mins)}–${Math.max(...mins)} min (groups today ${today})`);
       const least = LEAST[`${size}/${shifts.length}/${n}`] ?? 1;
-      assert.ok(spread(plan) <= (size < 5 ? settings.shiftMinutes * least : Math.max(settings.shiftMinutes * 2, today)) + 0.01, `${label}: minutes ${Math.min(...mins)}–${Math.max(...mins)} (groups today: ${today})`);
-      if (size < 5 && !(size === 1 && WORSE.has(`${shifts.length}/${n}`))) assert.ok(spread(plan) <= today + 0.01, `${label}: less even than today's groups (${spread(plan)} against ${today})`);
+      assert.ok(spread(plan) <= (turns ? settings.shiftMinutes * least : Math.max(settings.shiftMinutes * 2, today)) + 0.01, `${label}: minutes ${Math.min(...mins)}–${Math.max(...mins)} (groups today: ${today})`);
+      if (turns && !(size === 1 && WORSE.has(`${shifts.length}/${n}`))) assert.ok(spread(plan) <= today + 0.01, `${label}: less even than today's groups (${spread(plan)} against ${today})`);
       // With the last shift the coach's pick, and the five with the least time picked: still within a shift.
-      if (settings.flexShifts && size < 5) {
+      if (settings.flexShifts && turns) {
         const all = [...mins].sort((x, y) => x - y).map((m, i) => (i < 5 ? m + settings.shiftMinutes : m));
         assert.ok(Math.max(...all) - Math.min(...all) <= settings.shiftMinutes * least + 0.01, `${label}: with the last shift ${Math.min(...all)}–${Math.max(...all)}`);
       }
       // (15 here, 1 at a time in 10 shifts or fewer: at most 9 of the 10 on the bench can ever go in.)
       if (shifts.length - 1 >= (n - 5) / Math.min(size, n - 5)) assert.ok(mins.every((m) => m > 0), `${label}: everyone plays`);
-      // 1–4 at a time, exactly that many change each sub (with 8 here, at most 3 are off).
+      // Spot by spot, exactly that many change each sub (with 8 here, at most 3 are off).
       // …now and then one fewer, and the bench player at a spot goes in there, never anywhere else.
-      if (size < 5) shifts.forEach((five, i) => {
+      if (turns) shifts.forEach((five, i) => {
         if (i === 0) return;
         const changed = five.filter((id, k) => id !== shifts[i - 1][k]).length;
         const most = Math.min(size, n - 5);
@@ -101,22 +112,41 @@ for (const n of [7, 8, 9, 10, 11, 12, 15])
       assert.equal(paired.warnings.some((w) => w.startsWith("Pairing")), together, `${label}: pairing warned exactly when broken`);
     }
 // Every possible bench with 6 to 9 here, and the usual ones above that: first time in, each bench player is at
-// their own spot. (Five at a time is as it always was: with fewer than 10 the groups slide, so not there.)
+// their own spot. At five at a time with 6 to 9 here too, on the sheet and in the live game.
 for (const n of [6, 7, 8, 9, 10, 12])
   for (let mask = 0; mask < 32; mask++) {
     const own = [0, 1, 2, 3, 4].filter((k) => mask & (1 << k));
     if (own.length !== Math.min(5, n - 5)) continue;
     const f: Fives = { first: A, second: B.map((id, k) => (own.includes(k) ? id : null)), extras: fivesOf(n).extras };
     const players = playersOf(f);
-    for (const size of [1, 2, 3, 4])
+    for (const size of [1, 2, 3, 4, 5])
       for (const over of SETUPS) {
         const settings: BasketballSettings = { halfMinutes: 20, shiftMinutes: 2.5, guardSpots: 2, frontSpots: 3, flexShifts: 0, subSize: size, groupLayout: "guards-front", ...over };
         const seen = new Set<string | undefined>(A);
-        const plan = buildRotation({ players, settings, order: fivesOrder(f), homes: homeSpots(f) });
-        [...spotsByShift(plan, players).values()].map(listed).forEach((five, i) => five.forEach((id, k) => {
+        const input: RotationInput = { players, settings, order: fivesOrder(f), homes: homeSpots(f) };
+        const shifts = [...spotsByShift(buildRotation(input), players).values()].map(listed);
+        if (size === 5) {
+          let s = startState(input);
+          shifts.forEach((five, i) => { if (i) s = makeSub(s, 0); assert.deepEqual(bySpot(s), five, `${n} here, bench at ${own.map((x) => x + 1)}, live shift ${i}`); });
+        }
+        shifts.forEach((five, i) => five.forEach((id, k) => {
           if (!seen.has(id) && id?.[0] === "B") assert.equal(Number(id[1]), k + 1, `${n} here, bench at ${own.map((x) => x + 1)}, ${size} at a time, ${JSON.stringify(over)}, shift ${i}: ${id} first goes in at ${k + 1}`);
           seen.add(id);
         }));
       }
   }
+// 10 set up at five at a time, then someone is out before tip-off: spot by spot from the start. After tip-off the game keeps its plan.
+{
+  const f = fivesOf(10);
+  const settings: BasketballSettings = { halfMinutes: 20, shiftMinutes: 2.5, guardSpots: 2, frontSpots: 3, flexShifts: 0, subSize: 5, groupLayout: "guards-front" };
+  const start = startState({ players: playersOf(f), settings, order: fivesOrder(f), homes: homeSpots(f) });
+  let s = takeOut(start, 0, "B3");
+  const seen = new Set<string | undefined>();
+  for (let i = 0; i < 16; i++) {
+    bySpot(s).forEach((id, k) => { if (!seen.has(id)) assert.equal(Number(id![1]), k + 1, `B3 out before tip-off, shift ${i}: ${id} first in at ${k + 1}`); seen.add(id); });
+    s = makeSub(s, 0);
+  }
+  assert.equal(seen.size, 9);
+  assert.equal(takeOut(trackStints(startClock(start, 0)), 0, "B3").bySpot, false);
+}
 console.log(`basketball-fives-matrix: ok\n${report.join("\n")}`);

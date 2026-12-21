@@ -81,6 +81,7 @@ import {
   withLayoutRoles,
   type CourtSpot,
   type RotationRow,
+  subsBySpot,
 } from "@/lib/basketball-rotation";
 import {
   BASKETBALL_SETUP_KEY,
@@ -238,9 +239,9 @@ function SetLineupDialog({
     return fivesSet ? settleFives(fivesSet, present.map((p) => p.id)) : fivesFromOrder(players, setup.settings, order, absentList, spotsPicked);
     // eslint-disable-next-line react-hooks/exhaustive-deps -- `present` is players minus absentList
   }, [byFives, fivesSet, players, setup, order, absentList, spotsPicked]);
-  // Five at a time trades the fives, whoever is behind: no notes or rule fixes there.
+  // Five at a time with 10 or more here trades the fives, whoever is behind: no notes or rule fixes there.
   // Season priority: who's behind gets the starts and the extra time (with "why" notes).
-  const fivesTurn = fives && subSize < 5 ? fives : null;
+  const fivesTurn = fives && subsBySpot(subSize, present.length) ? fives : null;
   const priority = useSeasonPriority(players, prioritySettings, order, absentList, fivesTurn);
   const preview = useMemo(
     () =>
@@ -411,7 +412,9 @@ function SetLineupDialog({
               ))}
             </div>
             <p className="mt-1.5 text-xs text-muted-foreground">
-              {subSize === 5
+              {subSize === 5 && fives && present.length > 5 && present.length < 10
+                ? "Everyone on the bench goes in together, and the first time in, each goes in for the starter at their spot. Now and then one fewer goes in, to keep everyone's minutes close."
+                : subSize === 5
                 ? "Five in, five out: the bench five comes in together."
                 : subSize > 0
                   ? `${subSize} at a time: the bench player at a spot goes in for the starter at that spot. Which spot subs next can change, so everyone's minutes stay close.`

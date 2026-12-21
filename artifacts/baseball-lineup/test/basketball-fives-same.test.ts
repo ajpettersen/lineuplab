@@ -1,7 +1,8 @@
-// Five at a time must not change by accident. Every plan and a long scripted
-// game for 5–14 players (absences, shift lengths, flex, quarters, layouts),
-// boiled down to one fingerprint. It was taken from main at 953cdf9, before
-// the fives also ran 1–4 at a time. Only update it when five at a time is
+// Five at a time must not change by accident with 10 or more here, nor in a game
+// that was already under way with fewer (6 to 9 here now go spot by spot, see
+// basketball-fives-matrix). Every plan and a long scripted game for 5–14 players
+// (absences, shift lengths, flex, quarters, layouts), boiled down to one
+// fingerprint, the same as main at 953cdf9 gives. Only update it when that is
 // meant to change: the test prints the new one.
 import assert from "node:assert/strict";
 import { createHash } from "node:crypto";
@@ -10,7 +11,7 @@ import * as live from "../src/lib/basketball-live.ts";
 import { DEFAULT_REBALANCE_RULES } from "../src/lib/basketball-rebalance.ts";
 import { buildRotation, spotsByShift, type BasketballPlayer, type BasketballSettings, type CourtSpot, type RotationInput } from "../src/lib/basketball-rotation.ts";
 
-const EXPECTED = "912beabe8be170167e371e79c4e11001dc8db3c16c92fdb768901223e2a3f6c5";
+const EXPECTED = "b5f251d3d2ef436429a018693c5ebafa30ab3b0269b332516df9ad87ca17b33e";
 
 let seed = 11;
 const random = () => (seed = (seed * 1103515245 + 12345) & 0x7fffffff) / 0x7fffffff;
@@ -41,10 +42,13 @@ for (let roster = 5; roster <= 14; roster++)
             if (fives.second.filter((id) => !id).length < 2) add(savedFives([fives.first as string[], second], 5, fivesOrder(fives), here));
             const input: RotationInput = { players, settings, order: fivesOrder(fives), homes: homeSpots(fives), absentIds, flexIds: upTo(2) ? here.slice(0, 5) : null, pairing: { neverTogether: [[here[0], here[1]]], atLeastOne: [] } };
             const plan = buildRotation(input);
-            add([fives, plan, [...spotsByShift(plan, players)].map(([k, v]) => [k, [...v]])]);
+            if (here.length >= 10) add([fives, plan, [...spotsByShift(plan, players)].map(([k, v]) => [k, [...v]])]);
             plans++;
 
-            let s = live.trackStints(live.startClock(live.startState(input), 0));
+            // With fewer than 10, a game saved before: the fives as one queue, nothing laid out ahead.
+            const start = live.startState(input);
+            const saved = here.length >= 10 ? start : { ...start, queues: [fivesOrder(fives).filter((id) => here.includes(id))], bySpot: undefined, turns: undefined };
+            let s = live.trackStints(live.startClock(saved, 0));
             let previous: Map<string, CourtSpot> | null = null;
             for (let i = 0; i < 24; i++) {
               const a = here[upTo(here.length)];

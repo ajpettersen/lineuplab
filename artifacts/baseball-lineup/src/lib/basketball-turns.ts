@@ -1,4 +1,4 @@
-// Which spots sub at each shift with the coach's fives, 1–4 at a time.
+// Which spots sub at each shift with the coach's fives, 1–4 at a time (and five at a time with fewer than 10 here).
 //
 // Whoever goes in takes the spot of who they're in for, and the bench player at
 // a spot goes in for the starter there. What can change is WHICH spots sub next:

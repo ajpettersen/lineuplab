@@ -471,7 +471,15 @@ const nameList = (ps: { name: string }[]) =>
  */
 export const SPOT_TURNS: CourtSpot[] = [1, 4, 2, 5, 3];
 
-/** The coach's fives as one queue for 1–4 at a time: the starters by turn, then the second five by turn, then the extras. */
+/**
+ * Do the coach's fives sub spot by spot, laid out ahead (spotsAhead)? Always at 1–4 at a time, and at five at a
+ * time with fewer than 10 here, when the bench can't go in as a five. With 10 or more the two fives trade places.
+ */
+export function subsBySpot(subSize: number | undefined, here: number): boolean {
+  return Math.floor(subSize ?? 2) < MAX_SUB_SIZE || here < 10;
+}
+
+/** The coach's fives as one queue when they sub spot by spot: the starters by turn, then the second five by turn, then the extras. */
 export function turnOrder(order: string[], homes: Record<string, CourtSpot>): string[] {
   const turn = (id: string) => (homes[id] ? SPOT_TURNS.indexOf(homes[id]) : SPOT_TURNS.length);
   const byTurn = (ids: string[]) => [...ids].sort((a, b) => turn(a) - turn(b));
@@ -571,7 +579,7 @@ export function startingQueues(input: RotationInput): {
   if (input.homes) {
     if (present.length < 5) warnings.push(`Only ${present.length} players here for 5 spots, so the team plays short-handed.`);
     let queue = ordered(present, order);
-    if (Math.floor(input.settings.subSize ?? 2) < MAX_SUB_SIZE) {
+    if (subsBySpot(input.settings.subSize, queue.length)) {
       const byId = new Map(queue.map(p => [p.id, p]));
       queue = turnOrder(queue.map(p => p.id), input.homes).map(id => byId.get(id)!);
     }
@@ -709,11 +717,11 @@ export function buildRotation(input: RotationInput): RotationResult {
     starts.push(starts[shift - 1].map((s, i) => s + split[i]));
   }
 
-  // The coach's fives, 1–4 at a time: whoever comes in takes the spot of whoever they're in for, and which
+  // The coach's fives, spot by spot (subsBySpot): whoever comes in takes the spot of whoever they're in for, and which
   // spots sub next goes by everyone's minutes.
   let ahead: string[][] | null = null;
   const queue = queues[0];
-  if (!custom && input.homes && subSize >= MIN_SUB_SIZE && subSize < MAX_SUB_SIZE && queue.length > 5) {
+  if (!custom && input.homes && subSize >= MIN_SUB_SIZE && subSize <= MAX_SUB_SIZE && subsBySpot(subSize, queue.length) && queue.length > 5) {
     const placed = stickySpots([{ ids: queue.slice(0, 5).map(p => p.id), spots: CUSTOM_GROUP.spots }], present, null, input.homes);
     const on = [...placed].sort((a, b) => (a.spot ?? 9) - (b.spot ?? 9)).map(x => x.id);
     ahead = spotsAhead({
