@@ -40,30 +40,7 @@ import { SAVE_REFUSED_EVENT } from "@/lib/save-refused";
 import { teamContextQueryKey as TEAM_KEY } from "@/hooks/use-team-context";
 import { CANT_SAVE_NOTE, CANT_SAVE_RECHECK_MS, CHECKING_NOTE, CHECKING_NOTE_AFTER_MS, ROLE_ASK_MS, ROLE_ASK_STUCK_MS, SIGNED_OUT_NOTE, accessUnknown, signedOutHere, statusOf, cantSaveHere, shouldAskAgain } from "@/lib/court-cant-save";
 import { getGetGameQueryKey, useGetGame } from "@workspace/api-client-react";
-import {
-  ArrowLeft,
-  Bell,
-  BellOff,
-  Check,
-  Hand,
-  Moon,
-  Sun,
-  Tablet,
-  ArrowLeftRight,
-  CalendarDays,
-  ClipboardList,
-  Scale,
-  Timer,
-  ChevronsRight,
-  GripVertical,
-  Pause,
-  Play,
-  RotateCcw,
-  Undo2,
-  UserMinus,
-  UserPlus,
-  Trophy,
-} from "lucide-react";
+import { ArrowLeft, Bell, BellOff, Check, Hand, Moon, Sun, Tablet, ArrowLeftRight, CalendarDays, ClipboardList, Scale, Timer, ChevronsRight, GripVertical, Pause, Play, RotateCcw, Undo2, UserMinus, UserPlus, Trophy, ChevronLeft, ChevronRight, ChevronsLeft, X } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { useConfirm } from "@/lib/confirm";
 import { useToast } from "@/hooks/use-toast";
@@ -76,6 +53,7 @@ import { CourtStats } from "@/components/basketball/court-stats";
 import type { GameLog } from "@/lib/basketball-lineups";
 import { FitPages, type PageItem } from "@/components/basketball/fit-pages";
 import { FLAT, PAD, PHONE, useMedia } from "@/hooks/use-media";
+import { NAME_PX, PAGER_PX, phoneLists } from "@/lib/court-lists";
 import type { BasketballPlayer } from "@/lib/basketball-rotation";
 import { useCourtDark } from "@/lib/use-court-dark";
 import { ManualSubDialog } from "@/components/basketball/manual-sub-dialog";
@@ -255,6 +233,16 @@ function saveState(gameId: number, state: LiveState | null) {
   }
 }
 
+/** A name's width, bold at the phone lists' size, in the page's own font (lib/court-lists). */
+let measureCanvas: CanvasRenderingContext2D | null = null;
+function nameWidth(name: string): number {
+  if (typeof document === "undefined") return name.length * NAME_PX * 0.62;
+  measureCanvas ??= document.createElement("canvas").getContext("2d");
+  if (!measureCanvas) return name.length * NAME_PX * 0.62;
+  measureCanvas.font = `700 ${NAME_PX}px ${getComputedStyle(document.body).fontFamily}`;
+  return measureCanvas.measureText(name).width;
+}
+
 /** A short two-tone chime, no audio files needed. */
 function chime(ctx: AudioContext | null, urgent: boolean) {
   if (!ctx) return;
@@ -397,6 +385,51 @@ function HalfCourt({
  * Phones: one player in the game, as a row instead of a spot on a drawn court (AJ: "just a clickable who is in
  * the game"). Tap or drag it the same as the court's tokens.
  */
+/**
+ * A team's name on a phone on its side: whole, on at most two lines, never broken inside a word. It steps
+ * down a size or two to manage that; only a name that still can't (one very long word) breaks a word.
+ */
+function FitName({ text, sizes, className }: { text: string; sizes: number[]; className: string }) {
+  const [el, setEl] = useState<HTMLSpanElement | null>(null);
+  const [px, setPx] = useState(sizes[0]);
+  useLayoutEffect(() => {
+    if (!el) return;
+    const ctx = document.createElement("canvas").getContext("2d");
+    const pick = () => {
+      const w = el.parentElement ? el.getBoundingClientRect().width : 0;
+      if (!ctx || !w) return;
+      const cs = getComputedStyle(el);
+      const words = text.toUpperCase().split(/\s+/).filter(Boolean);
+      const fits = (size: number) => {
+        ctx.font = `${cs.fontWeight} ${size}px ${cs.fontFamily}`;
+        const width = (t: string) => ctx.measureText(t).width * 1.04;
+        if (words.some((x) => width(x) > w)) return false;
+        let lines = 1;
+        let line = "";
+        for (const word of words) {
+          const next = line ? `${line} ${word}` : word;
+          if (width(next) <= w) line = next;
+          else {
+            lines += 1;
+            line = word;
+          }
+        }
+        return lines <= 2;
+      };
+      setPx(sizes.find(fits) ?? sizes[sizes.length - 1]);
+    };
+    pick();
+    const ro = new ResizeObserver(pick);
+    ro.observe(el);
+    return () => ro.disconnect();
+  }, [el, text, sizes.join(",")]);
+  return (
+    <span ref={setEl} className={className} style={{ fontSize: px }}>
+      {text}
+    </span>
+  );
+}
+
 function InGameRow({
   id,
   spot,
@@ -405,12 +438,15 @@ function InGameRow({
   fouls,
   minutes,
   onTap,
-  mini = false,
+  labels = true,
+  goingOut = false,
 }: {
+  /** Comes off at the next sub (the sub line may only give counts on a phone on its side). */
+  goingOut?: boolean;
   id: string;
   spot: CourtSpot | null;
-  /** Two to a line: number and name only. */
-  mini?: boolean;
+  /** "PG", "SG"… under the number, when the row is wide enough. */
+  labels?: boolean;
   name: string;
   selected: boolean;
   fouls: number;
@@ -420,8 +456,9 @@ function InGameRow({
   const { ref, attributes, listeners, tap, isDragging, isOver } = usePlayerDnd(id);
   return (
     <li
-      className={`flex min-h-0 overflow-hidden rounded-md border-2 ${isDragging ? "opacity-30" : ""} ${
-        selected ? "border-amber-600 bg-amber-300 text-black" : isOver ? "border-amber-400 bg-amber-50 dark:bg-amber-900/30" : "border-primary/60 bg-primary/10"
+      // The outline is a ring drawn inside, so the button fills the whole row (every pixel of it is the target).
+      className={`flex min-h-0 overflow-hidden rounded-md ring-2 ring-inset ${isDragging ? "opacity-30" : ""} ${
+        selected ? "bg-amber-300 text-black ring-amber-600" : isOver ? "bg-amber-50 ring-amber-400 dark:bg-amber-900/30" : "bg-primary/10 ring-primary/60"
       }`}
     >
       <button
@@ -430,23 +467,29 @@ function InGameRow({
         {...attributes}
         {...listeners}
         onClick={() => tap(onTap)}
-        aria-label={`${spot ? `${spot} ${SPOT_LABEL[spot]}: ` : ""}${name}, in the game${fouls ? `, ${fouls} foul${fouls === 1 ? "" : "s"}` : ""}. Drag onto a bench player to sub, or tap.`}
-        className={`flex h-full min-w-0 flex-1 touch-none select-none items-center text-left ${mini ? "gap-1 px-1 leading-none" : "min-h-8 gap-2 px-2"}`}
+        aria-label={`${spot ? `${spot} ${SPOT_LABEL[spot]}: ` : ""}${name}, in the game${goingOut ? ", next out" : ""}${fouls ? `, ${fouls} foul${fouls === 1 ? "" : "s"}` : ""}. Drag onto a bench player to sub, or tap.`}
+        className="flex h-full min-w-0 flex-1 touch-none select-none items-center gap-1.5 px-1.5 text-left"
       >
-        <span className={`flex shrink-0 ${mini ? "w-4" : "w-7"} flex-col items-center leading-none ${selected ? "" : "text-primary"}`}>
-          <span className={`font-display font-bold ${mini ? "text-sm" : "text-base"}`}>{spot ?? "–"}</span>
-          {spot && !mini && <span className="text-[0.6rem] font-semibold">{SPOT_LABEL[spot]}</span>}
+        <span className={`flex shrink-0 ${labels ? "w-7" : "w-4"} flex-col items-center leading-none ${selected ? "" : "text-primary"}`}>
+          <span className="font-display text-base font-bold">{spot ?? "–"}</span>
+          {spot && labels && <span className="text-[0.6rem] font-semibold">{SPOT_LABEL[spot]}</span>}
         </span>
-        <span className={`min-w-0 flex-1 truncate font-bold ${mini ? "text-sm" : "text-base"}`}>{name}</span>
-        {fouls > 0 && (
-          <span
-            className={`shrink-0 rounded px-1 text-xs font-bold ${fouls >= FOUL_OUT - 1 ? "bg-red-600 text-white" : fouls >= 3 ? "bg-amber-400 text-black" : "bg-muted text-foreground"}`}
-            aria-hidden="true"
-          >
-            {fouls}F
+        {/* The whole name, never cut: the column is as wide as its longest name (lib/court-lists). */}
+        <span className="flex min-w-0 flex-1 flex-col leading-tight">
+          <span className="break-words text-[15px] font-bold">{name}</span>
+          <span className={`flex items-center gap-1.5 font-mono text-[11px] tabular-nums ${selected ? "" : "text-muted-foreground"}`}>
+            {minutes}
+            {goingOut && <ChevronsLeft className="h-3.5 w-3.5 shrink-0 text-amber-600 dark:text-amber-400" aria-hidden="true" />}
+            {fouls > 0 && (
+              <span
+                className={`rounded px-1 font-sans text-[10px] font-bold leading-4 ${fouls >= FOUL_OUT - 1 ? "bg-red-600 text-white" : fouls >= 3 ? "bg-amber-400 text-black" : "bg-muted text-foreground"}`}
+                aria-hidden="true"
+              >
+                {fouls}F
+              </span>
+            )}
           </span>
-        )}
-        {!mini && <span className={`shrink-0 font-mono text-xs tabular-nums ${selected ? "" : "text-muted-foreground"}`}>{minutes}</span>}
+        </span>
       </button>
     </li>
   );
@@ -479,7 +522,7 @@ function BenchRow({
   const { ref, attributes, listeners, tap, isDragging, isOver } = usePlayerDnd(id);
   return (
     <li
-      className={`flex min-h-0 items-center gap-2 overflow-hidden rounded-md border px-2 ${compact ? "h-full py-0.5" : "py-0.5"} ${isDragging ? "opacity-30" : ""} ${
+      className={`flex min-h-0 items-center gap-2 overflow-hidden rounded-md border ${compact ? "h-full px-2" : "px-2 py-0.5"} ${isDragging ? "opacity-30" : ""} ${
         selected ? "border-amber-500 bg-amber-100 dark:bg-amber-900/40" : isOver ? "border-amber-400 bg-amber-50 dark:bg-amber-900/30" : comingIn ? "border-primary/50 bg-primary/5" : ""
       }`}
     >
@@ -490,25 +533,31 @@ function BenchRow({
         {...listeners}
         onClick={() => tap(onTap)}
         aria-label={`${name} on the bench${comingIn ? ", next in" : ""}. Drag onto a player on the court to sub, or tap.`}
-        className={`flex min-w-0 flex-1 touch-none select-none items-center gap-2 text-left ${compact ? (minutes ? "h-full min-h-8" : "h-full leading-none") : "h-full min-h-9"}`}
+        className={`flex min-w-0 flex-1 touch-none select-none items-center gap-1 text-left ${compact ? "h-full" : "h-full min-h-9 gap-2"}`}
       >
         {!compact && <GripVertical className="h-4 w-4 shrink-0 text-muted-foreground" aria-hidden="true" />}
         {!compact && <span className="w-5 text-xs font-bold text-muted-foreground">{role}</span>}
-        <span className={`flex-1 truncate font-semibold ${compact ? (minutes ? "text-base" : "text-sm") : "text-lg"}`}>{name}</span>
-        {compact && minutes && !comingIn && (
-          <span
-            className={`rounded px-1 font-mono text-xs tabular-nums ${
-              status === "owed" ? "bg-amber-100 text-amber-900 dark:bg-amber-900/50 dark:text-amber-100" : status === "over" ? "text-sky-700 dark:text-sky-300" : "text-muted-foreground"
-            }`}
-          >
-            {minutes}
+        {compact ? (
+          // Phones: the whole name over the minutes; the column is as wide as its longest name (lib/court-lists).
+          <span className="flex min-w-0 flex-1 flex-col items-start leading-tight">
+            <span className="break-words text-[15px] font-bold">{name}</span>
+            {minutes && (
+              <span
+                className={`rounded px-0.5 font-mono text-[11px] tabular-nums ${
+                  status === "owed" ? "bg-amber-100 text-amber-900 dark:bg-amber-900/50 dark:text-amber-100" : status === "over" ? "text-sky-700 dark:text-sky-300" : "text-muted-foreground"
+                }`}
+              >
+                {minutes}
+              </span>
+            )}
           </span>
+        ) : (
+          <span className="flex-1 truncate text-lg font-semibold">{name}</span>
         )}
         {comingIn && !compact && <span className="whitespace-nowrap text-xs font-bold uppercase text-primary">Next in</span>}
         {!compact && minutes && <span className="font-mono text-sm tabular-nums">{minutes}</span>}
         {!compact && pace && <PaceChip pace={pace} />}
-        {/* Two-to-a-line chips (no minutes) have no room for it; their border says who's next. */}
-        {comingIn && compact && minutes && <ChevronsRight className="h-4 w-4 shrink-0 text-primary" aria-label="Next in" />}
+        {comingIn && compact && <ChevronsRight className="h-4 w-4 shrink-0 text-primary" aria-label="Next in" />}
       </button>
     </li>
   );
@@ -534,6 +583,32 @@ function OutZone({ active, hint, bar }: { active: boolean; hint: React.ReactNode
       {active ? <><UserMinus className="h-5 w-5" /> Drop here to take out of the game</> : bar ? (
         <div className="fixed inset-x-0 bottom-[calc(3.5rem+env(safe-area-inset-bottom))] phone:bottom-[calc(3.5rem+env(safe-area-inset-bottom)+var(--court-alerts-h,0px))] z-20 flex h-14 items-center gap-2 border-t bg-background px-2 pad:static pad:h-full pad:w-full pad:border-0 pad:bg-transparent pad:px-0">{bar}</div>
       ) : hint}
+    </div>
+  );
+}
+
+/**
+ * Phones: while a player is dragged, a "take out of the game" drop zone over the scoreboard; while a player in
+ * the game is tapped, their buttons in the same place. It covers the scoreboard for that moment only and never
+ * takes room from the lists, so nothing under the finger moves when a drag or a tap starts.
+ */
+function PhoneOutZone({ active, bar }: { active: boolean; bar: React.ReactNode }) {
+  const { setNodeRef, isOver } = useDroppable({ id: "out", disabled: !active });
+  if (!active && !bar) return null;
+  return (
+    <div className="fixed inset-x-0 top-0 z-30 border-b bg-background px-2 pb-2 shadow-md" style={{ paddingTop: "calc(env(safe-area-inset-top) + 0.5rem)" }}>
+      {active ? (
+        <div
+          ref={setNodeRef}
+          className={`flex h-14 items-center justify-center gap-2 rounded-md border-2 border-dashed text-sm font-bold ${
+            isOver ? "border-destructive bg-destructive/10 text-destructive" : "border-muted-foreground/40 text-muted-foreground"
+          }`}
+        >
+          <UserMinus className="h-5 w-5" /> Drop here to take out of the game
+        </div>
+      ) : (
+        <div className="flex h-14 items-center gap-2">{bar}</div>
+      )}
     </div>
   );
 }
@@ -671,6 +746,8 @@ export default function BasketballCourtDisplay({ framed = false }: { /** Already
   // Phones: the Court page's box, to choose one or two bench columns.
   const [courtMain, setCourtMain] = useState<HTMLElement | null>(null);
   const [courtBox, setCourtBox] = useState({ w: 0, h: 0 });
+  // Phones: which page of the bench is showing (lib/court-lists pages it rather than shrinking it).
+  const [benchPage, setBenchPage] = useState(0);
   useLayoutEffect(() => {
     if (!courtMain || pad) return;
     const ro = new ResizeObserver(() => {
@@ -1084,6 +1161,21 @@ export default function BasketballCourtDisplay({ framed = false }: { /** Already
         <span className="ml-2 text-sm opacity-80">(in: {joinNames(sortNames(upcoming.in))})</span>
       </>
     );
+  // A phone on its side has room for one line here: the names when they fit, else how many go in and out
+  // (the Court tab's lists mark who: » coming in, « going out).
+  const subWords = () =>
+    paired
+      ? pairs.map((p) => `${nameOf(p.in)} in for ${nameOf(p.out)}`).join(" · ")
+      : upcoming.in.length >= 5
+        ? `All five change. In: ${joinNames(sortNames(upcoming.in))}`
+        : `Stays on: ${joinNames(sortNames(onCourtIds(view!).filter((id) => !upcoming.out.includes(id))))} · Out: ${joinNames(sortNames(upcoming.out))} (in: ${joinNames(sortNames(upcoming.in))})`;
+  const subLine = (lead: string) => {
+    if (pad || typeof window === "undefined") return subWhat();
+    // Sideways: one line beside the buttons. Upright: two lines beside "Sub now" and Undo.
+    const room = flat ? window.innerWidth - 230 - (view?.offPlan && !due ? (window.innerWidth >= 760 ? 150 : 90) : 0) : 2 * (window.innerWidth - 24 - (due ? 190 : 150)) - 40;
+    if (nameWidth(`${lead} ${subWords()}`) * (14 / NAME_PX) <= room) return subWhat();
+    return <span className="font-semibold">{upcoming.in.length} in, {upcoming.out.length} out</span>;
+  };
   const toNext = view ? secondsToNextSub(view) : null;
   const shift = view ? currentShift(view) : 0;
   const flex = view ? view.phase === "live" && isFlexShift(view, shift) : false;
@@ -1251,17 +1343,42 @@ export default function BasketballCourtDisplay({ framed = false }: { /** Already
     .map((id, i) => ({ id, i }))
     .sort((a, b) => owed(b.id) - owed(a.id) || a.i - b.i)
     .map((x) => x.id);
-  // Phones: fit both lists without scrolling. Rows want 2rem plus a gap; the hint line under them goes until a
-  // player is tapped when there isn't room for it, then each list goes to two columns of shorter chips.
-  const ROW_PX = 38;
-  const listRoom = (withHint: boolean) => courtBox.h - 16 - 22 - (withHint ? 46 : 0);
-  const longest = Math.max(onIds.size, benchIds.length);
-  const hintFits = !courtBox.h || listRoom(true) >= longest * ROW_PX;
-  // Up to three to a line (a phone on its side has the width), as few as fit.
-  const listCols = !courtBox.h ? 1 : [1, 2, 3].find((c) => listRoom(false) >= Math.ceil(longest / c) * ROW_PX || c === 3)!;
-  const twoCols = listCols > 1;
-  const benchCols = Math.max(listCols, benchIds.length > 5 && courtBox.w / 2 >= 300 ? 2 : 1);
-  const showHint = hintFits || !!selected || dragging !== null;
+  // Phones: both lists fit without scrolling, at finger size, names whole; the bench pages (lib/court-lists).
+  // Nothing here depends on a tap or a drag, so a row never moves or resizes under a finger.
+  // Phones: whoever comes in next first, so they're on the bench's first page.
+  const phoneBench = pad ? benchIds : [...benchIds.filter((id) => upcoming.in.includes(id)), ...benchIds.filter((id) => !upcoming.in.includes(id))];
+  const lists = phoneLists({
+    w: courtBox.w - 16,
+    h: courtBox.h - 16,
+    inNames: [...onIds].map(nameOf),
+    benchNames: phoneBench.map(nameOf),
+    measure: nameWidth,
+  });
+  const benchPageNow = Math.min(benchPage, lists.pages - 1);
+  const benchShown = lists.pages > 1 ? phoneBench.slice(benchPageNow * lists.perPage, (benchPageNow + 1) * lists.perPage) : phoneBench;
+  // Back / Next for the bench's pages: each button at least 40 px each way.
+  const benchPager = () => (
+    <>
+      <button
+        type="button"
+        className="flex min-h-10 min-w-10 flex-1 items-center justify-center rounded-md border hover:bg-muted disabled:opacity-40"
+        onClick={() => setBenchPage(Math.max(0, benchPageNow - 1))}
+        disabled={benchPageNow === 0}
+        aria-label={`Bench: previous page (showing page ${benchPageNow + 1} of ${lists.pages})`}
+      >
+        <ChevronLeft className="h-5 w-5" />
+      </button>
+      <button
+        type="button"
+        className="flex min-h-10 min-w-10 flex-1 items-center justify-center rounded-md border hover:bg-muted disabled:opacity-40"
+        onClick={() => setBenchPage(Math.min(lists.pages - 1, benchPageNow + 1))}
+        disabled={benchPageNow >= lists.pages - 1}
+        aria-label={`Bench: next page (showing page ${benchPageNow + 1} of ${lists.pages})`}
+      >
+        <ChevronRight className="h-5 w-5" />
+      </button>
+    </>
+  );
   // Under a plan (custom or rebalanced) there's one group; show their own role instead.
   const layoutGroups = groupsFor(view.settings);
   const groupFor = (id: string) => {
@@ -1472,7 +1589,18 @@ export default function BasketballCourtDisplay({ framed = false }: { /** Already
       <div className={`flex min-w-0 flex-col items-center gap-1 pad:gap-2 pad:landscape:gap-3 pad:landscape:justify-end ${flip ? "pad:landscape:flex-row-reverse" : "pad:landscape:flex-row"}`}>
         {/* Name, buttons and timeouts share one center line; the −1 and − hang beside it. */}
         <div className="contents min-w-0 flex-col items-center gap-2 pad:landscape:flex pad:landscape:w-[13.5rem] low:gap-1">
-          <div className={`order-1 max-w-full truncate text-center font-display text-sm font-bold uppercase tracking-wide pad:text-xl ${team === "us" ? "text-[var(--board-highlight,#fcd34d)]" : "text-white/80"}`}>{label}</div>
+          {pad ? (
+            <div className={`order-1 max-w-full truncate text-center font-display text-sm font-bold uppercase tracking-wide pad:text-xl ${team === "us" ? "text-[var(--board-highlight,#fcd34d)]" : "text-white/80"}`}>{label}</div>
+          ) : (
+            // Phones: the whole name, on two lines at most, a size or two smaller if it has to be.
+            <div className="order-1 flex w-full min-w-0 justify-center">
+              <FitName
+                text={label}
+                sizes={[14, 13, 12, 11, 10]}
+                className={`min-w-0 max-w-full break-words text-center font-display font-bold uppercase leading-none ${team === "us" ? "text-[var(--board-highlight,#fcd34d)]" : "text-white/80"}`}
+              />
+            </div>
+          )}
           <div className="relative order-3 hidden gap-1 pad:flex">
             {[1, 2, 3].map((n) => (
               <Button key={n} variant="outline" className={`h-12 w-10 px-0 text-lg font-bold landscape:w-12 low:h-10 ${onBoard}`} onClick={() => score(team, n)} aria-label={`${label} plus ${n}`}>+{n}</Button>
@@ -1605,12 +1733,17 @@ export default function BasketballCourtDisplay({ framed = false }: { /** Already
     return (
       <div className={`flex min-w-0 flex-col gap-1 ${flip ? "items-start" : "items-end"}`}>
         <div className={`flex w-full min-w-0 items-center gap-2 ${flip ? "" : "flex-row-reverse"}`}>
-          <span className={`min-w-[2ch] shrink truncate font-display text-sm font-bold uppercase tracking-wide ${team === "us" ? "text-[var(--board-highlight,#fcd34d)]" : "text-white/80"}`}>{label}</span>
+          {/* The whole name, never cut: it wraps (and is smaller on narrow phones) instead. */}
+          <FitName
+            text={label}
+            sizes={typeof window !== "undefined" && window.innerWidth >= 760 ? [14, 13, 12, 11, 10] : [12, 11, 10, 9]}
+            className={`min-w-0 flex-1 break-words font-display font-bold uppercase leading-none ${flip ? "text-left" : "text-right"} ${team === "us" ? "text-[var(--board-highlight,#fcd34d)]" : "text-white/80"}`}
+          />
           <span
             className="flex shrink-0 items-center gap-1 whitespace-nowrap text-sm text-white/80"
             aria-label={`${label}: ${fouls} team foul${fouls === 1 ? "" : "s"} this ${per}${bonus ? `. ${label} are in the ${bonus.toLowerCase()}` : ""}`}
           >
-            Fouls <span className="font-bold tabular-nums text-white">{fouls}</span>
+            <span className="hidden min-[760px]:inline">Fouls</span><span className="min-[760px]:hidden">F</span> <span className="font-bold tabular-nums text-white">{fouls}</span>
             {bonus && (
               <span className={`rounded px-1 text-[0.65rem] font-bold uppercase leading-4 tracking-wide text-black ${bonus === "Double bonus" ? "bg-[var(--board-highlight,#fcd34d)]" : "bg-white"}`} data-testid={`bonus-${team}`}>
                 {bonus}
@@ -1633,8 +1766,8 @@ export default function BasketballCourtDisplay({ framed = false }: { /** Already
               </Button>
             </>
           )}
-          {/* Narrow phones on their side have no room for it; Timeout is still a tap away. */}
-          <span className={`hidden w-16 shrink-0 min-[760px]:block ${flip ? "ml-auto" : "mr-auto"}`}>
+          {/* Narrow phones on their side have no room for it (the team's name comes first); Timeout is still a tap away. */}
+          <span className={`hidden w-16 shrink-0 min-[900px]:block`}>
             <TimeoutBar state={view} team={team} rule={timeoutRule} label={label} onClick={() => setTimeoutOpen("edit")} />
           </span>
         </div>
@@ -1677,7 +1810,7 @@ export default function BasketballCourtDisplay({ framed = false }: { /** Already
       >
         <span className="font-display text-3xl font-bold leading-none tabular-nums">{pts}</span>
         <span className={`flex min-w-0 flex-col leading-tight ${team === "them" ? "items-end" : "items-start"}`}>
-          <span className={`max-w-full truncate font-display text-xs font-bold uppercase ${team === "us" ? "text-[var(--board-highlight,#fcd34d)]" : "text-white/80"}`}>{label}</span>
+          <span className={`max-w-full break-words font-display text-xs font-bold uppercase leading-none ${team === "them" ? "text-right" : ""} ${team === "us" ? "text-[var(--board-highlight,#fcd34d)]" : "text-white/80"}`}>{label}</span>
           <span className="whitespace-nowrap text-xs text-white/80">
             F <span className="font-bold text-white">{fouls}</span>
             {bonus && <span className={`ml-1 rounded px-0.5 text-[0.6rem] font-bold uppercase text-black ${bonus === "Double bonus" ? "bg-[var(--board-highlight,#fcd34d)]" : "bg-white"}`}>{bonus === "Double bonus" ? "2x" : "Bonus"}</span>}
@@ -2208,7 +2341,7 @@ export default function BasketballCourtDisplay({ framed = false }: { /** Already
           order), above the tabs. A short computer window (a mouse) has them above it. */}
       {!pad && (
         <div ref={setAlertsSlot} className="shrink-0 phone:order-1">
-          <CourtAlerts place="slot" alerts={courtAlerts} pillsHost={pillsHost} />
+          <CourtAlerts place="slot" quiet={flat} alerts={courtAlerts} pillsHost={pillsHost} />
         </div>
       )}
       {/* Everything that scrolls on a phone. On an iPad these two boxes don't exist for layout (display: contents):
@@ -2415,7 +2548,7 @@ export default function BasketballCourtDisplay({ framed = false }: { /** Already
             {due ? (
               <>
                 <span className={`mr-1.5 font-display font-bold uppercase pad:text-2xl ${pad ? "text-xl" : "text-base"}`}>{flexNext ? "Closing five now" : "Sub now"}</span>
-                {subWhat()}
+                {subLine("SUB NOW")}
               </>
 ) : otNext || inOvertime ? (
               <span className="font-semibold">Overtime. You choose the subs.</span>
@@ -2433,7 +2566,7 @@ export default function BasketballCourtDisplay({ framed = false }: { /** Already
                 <span className="font-semibold">{flexNext ? "Closing five" : mine ? "Your sub" : "Next sub"} at {fmt(view.clockSec - toNext)}</span>
                 <span className="text-muted-foreground"> (in {fmt(toNext)})</span>
                 <span className="mx-2">·</span>
-                {subWhat()}
+                {subLine(`Next sub at 00:00 (in 0:00) ·`)}
               </>
             ) : mine && toNext !== null ? (
               <span className="font-semibold">You're keeping these five on at {fmt(view.clockSec - toNext)}.</span>
@@ -2470,7 +2603,18 @@ export default function BasketballCourtDisplay({ framed = false }: { /** Already
                 {flexPicked ? <Check className="h-4 w-4" /> : null} {due ? "Change" : "Closing five"}
               </Button>
             )}
-            <Button variant="outline" onClick={() => act(undoLast)} disabled={view.undo.length === 0} aria-label="Undo" className="gap-1 px-3"><Undo2 className="h-4 w-4" /> <span className="hidden sm:inline">Undo</span></Button>
+            {/* A phone on its side: "the lineup changed from the plan" has no row of its own; its two answers sit here. */}
+            {flat && view.offPlan && !due && !inOvertime && !otNext && (
+              <>
+                <Button variant="outline" onClick={() => setRebalanceOpen(true)} aria-label="The lineup changed from the plan. Rebalance rest of game" className="gap-1 border-sky-600 px-2.5 text-sky-900 dark:text-sky-100">
+                  <Scale className="h-4 w-4" /> <span className="max-[759px]:sr-only">Rebalance</span>
+                </Button>
+                <Button variant="ghost" onClick={() => setState({ ...(state ?? view), offPlan: false })} aria-label="Keep the plan" className="px-2">
+                  <X className="h-4 w-4" />
+                </Button>
+              </>
+            )}
+            <Button variant="outline" onClick={() => act(undoLast)} disabled={view.undo.length === 0} aria-label="Undo" className="gap-1 px-3"><Undo2 className="h-4 w-4" /> <span className={flat ? "sr-only" : "hidden sm:inline"}>Undo</span></Button>
           </div>
         </div>
       )}
@@ -2493,7 +2637,15 @@ export default function BasketballCourtDisplay({ framed = false }: { /** Already
       })()}
 
       {/* After subs the plan didn't call for: offer to even out the rest of the game. */}
-      {view.offPlan && view.phase !== "final" && !inOvertime && !otNext && (
+      {view.offPlan && view.phase !== "final" && !inOvertime && !otNext && !flat && !pad && (
+        // Phones upright: one short line, so the lists keep their room.
+        <div className={`flex h-11 shrink-0 items-center gap-2 border-b bg-sky-50 px-3 text-sky-950 dark:bg-sky-950/40 dark:text-sky-100 ${belowCourt}`}>
+          <span className="min-w-0 flex-1 text-sm font-semibold leading-tight">Changed from the plan</span>
+          <Button size="sm" onClick={() => setRebalanceOpen(true)} className="h-9 gap-1 px-2.5"><Scale className="h-4 w-4" /> Rebalance</Button>
+          <Button size="sm" variant="ghost" onClick={() => setState({ ...(state ?? view), offPlan: false })} aria-label="Keep the plan" className="h-9 w-9 px-0"><X className="h-4 w-4" /></Button>
+        </div>
+      )}
+      {view.offPlan && view.phase !== "final" && !inOvertime && !otNext && pad && (
         <div className={`flex shrink-0 flex-wrap items-center justify-between gap-x-3 gap-y-1 border-b bg-sky-50 px-3 py-1.5 text-sky-950 pad:px-5 dark:bg-sky-950/40 dark:text-sky-100 ${belowCourt}`}>
           <span className="font-semibold">The lineup changed from the plan.</span>
           <div className="flex gap-2">
@@ -2671,37 +2823,48 @@ export default function BasketballCourtDisplay({ framed = false }: { /** Already
         ) : null}
 
         {/* Phones: who's in the game and the bench, side by side, as tappable rows (no drawn court). */}
-        <div className={pad ? "contents" : "grid min-h-0 flex-1 grid-cols-2 gap-2"}>
+        <div
+          className={pad ? "contents" : "grid min-h-0 flex-1 overflow-hidden"}
+          style={pad ? undefined : lists.stacked ? { gridTemplateColumns: "minmax(0, 1fr)", rowGap: 8, alignContent: "start" } : { gridTemplateColumns: `${lists.inPx}px minmax(0, 1fr)`, columnGap: 8, alignContent: "start" }}
+        >
           {!pad && (
             <section className="flex min-h-0 flex-col gap-1" aria-label="On court">
-              <h2 className="shrink-0 text-xs font-bold uppercase tracking-wider text-muted-foreground">In the game</h2>
-              <ul className="grid min-h-0 flex-1 gap-1.5" style={{ gridTemplateColumns: twoCols ? `repeat(${listCols}, minmax(0, 1fr))` : undefined, gridAutoRows: "minmax(0, 3.25rem)" }}>
+              {lists.headings && <h2 className="h-4 shrink-0 text-xs font-bold uppercase leading-4 tracking-wider text-muted-foreground">In the game</h2>}
+              <ul
+                className="grid gap-1.5"
+                style={{ gridTemplateColumns: `repeat(${lists.inCols}, minmax(0, 1fr))`, gridAutoRows: `${lists.rowPx}px` }}
+              >
                 {spots
                   .slice()
                   .sort((x, y) => (x.spot ?? 9) - (y.spot ?? 9))
                   .map(({ spot, id }) => (
-                    <InGameRow key={id} id={id} spot={spot} name={nameOf(id)} mini={twoCols} selected={selected === id} fouls={foulsOf(view, id)} minutes={fmt(view.playedSec[id] ?? 0)} onTap={tapPlayer} />
+                    <InGameRow key={id} id={id} spot={spot} name={nameOf(id)} labels={lists.spotLabels} goingOut={upcoming.out.includes(id)} selected={selected === id} fouls={foulsOf(view, id)} minutes={fmt(view.playedSec[id] ?? 0)} onTap={tapPlayer} />
                   ))}
               </ul>
             </section>
           )}
 
-          {/* Bench, most owed first. Phones: small chips, as many rows as the space has. */}
+          {/* Bench, most owed first. Phones: a page of rows, Back / Next in the last cell when there's more. */}
           <section className={`flex min-h-0 flex-col gap-1.5 ${pad ? "" : "gap-1"}`} aria-label="Bench">
             {pad && spots.some((s) => s.spot === null) && (
               <p className="text-center text-sm">Also on court: {joinNames(spots.filter((s) => s.spot === null).map((s) => nameOf(s.id)))}</p>
             )}
-            <h2 className={pad ? "hidden font-display text-xl font-bold uppercase pad:landscape:block low:landscape:hidden" : "shrink-0 text-xs font-bold uppercase tracking-wider text-muted-foreground"}>Bench</h2>
+            {(pad || lists.headings) && (
+              <h2 className={pad ? "hidden font-display text-xl font-bold uppercase pad:landscape:block low:landscape:hidden" : "h-4 shrink-0 text-xs font-bold uppercase leading-4 tracking-wider text-muted-foreground"}>
+                Bench{!pad && lists.pages > 1 && <span className="ml-1 font-normal normal-case tracking-normal">{benchPageNow + 1} of {lists.pages}</span>}
+              </h2>
+            )}
             {benchIds.length === 0 ? (
               <p className="text-sm text-muted-foreground">Nobody on the bench.</p>
             ) : (
+              <div className={pad ? "contents" : "flex min-h-0 gap-1.5"}>
               <ul
                 className={pad
-                  ? `grid gap-1.5 pad:grid-cols-2 pad:auto-rows-[3.25rem] pad:landscape:min-h-0 pad:landscape:flex-1 pad:landscape:auto-rows-[minmax(0,4.5rem)] ${benchIds.length > 7 ? "pad:landscape:grid-cols-2" : "pad:landscape:grid-cols-1"}`
-                  : "grid min-h-0 flex-1 gap-1.5"}
-                style={pad ? undefined : { gridTemplateColumns: `repeat(${benchCols}, minmax(0, 1fr))`, gridAutoRows: "minmax(0, 3.25rem)" }}
+                  ? `grid w-full gap-1.5 pad:grid-cols-2 pad:auto-rows-[3.25rem] pad:landscape:min-h-0 pad:landscape:flex-1 pad:landscape:auto-rows-[minmax(0,4.5rem)] ${benchIds.length > 7 ? "pad:landscape:grid-cols-2" : "pad:landscape:grid-cols-1"}`
+                  : "grid min-w-0 flex-1 content-start gap-1.5"}
+                style={pad ? undefined : { gridTemplateColumns: `repeat(${lists.benchCols}, minmax(0, 1fr))`, gridAutoRows: `${lists.rowPx}px` }}
               >
-                {benchIds.map((id) => (
+                {(pad ? benchIds : benchShown).map((id) => (
                   <BenchRow
                     key={id}
                     id={id}
@@ -2711,17 +2874,27 @@ export default function BasketballCourtDisplay({ framed = false }: { /** Already
                     selected={selected === id}
                     onTap={tapPlayer}
                     compact={!pad}
-                    minutes={twoCols ? undefined : fmt(view.playedSec[id] ?? 0)}
+                    minutes={fmt(view.playedSec[id] ?? 0)}
                     status={pace.get(id)?.status}
                     pace={benchIds.length > 7 ? undefined : pace.get(id)}
                   />
                 ))}
+                {!pad && lists.pager === "cell" && <li className="flex min-h-0 gap-1.5">{benchPager()}</li>}
               </ul>
+              {!pad && lists.pager === "strip" && (
+                <div className="flex shrink-0 flex-col gap-1.5" style={{ width: PAGER_PX, height: lists.benchRows * lists.rowPx + (lists.benchRows - 1) * 6 }}>{benchPager()}</div>
+              )}
+              </div>
             )}
             {pad && outZone()}
           </section>
         </div>
-        {!pad && showHint && outZone()}
+        {/* Phones: the drop-to-take-out zone and the tapped player's buttons sit over the scoreboard, never in
+            the lists' space, so starting a drag or a tap moves nothing. Score and foul notes stay at the bottom. */}
+        {!pad && <PhoneOutZone active={dragging !== null} bar={selected && onIds.has(selected) ? courtBar() : null} />}
+        {!pad && !(selected && onIds.has(selected)) && dragging === null && courtBar() && (
+          <div className="fixed inset-x-0 bottom-[calc(3.5rem+env(safe-area-inset-bottom)+var(--court-alerts-h,0px))] z-20 flex h-14 items-center gap-2 border-t bg-background px-2">{courtBar()}</div>
+        )}
       </main>
       <DragOverlay dropAnimation={null} modifiers={[underFinger]}>
         {dragging && (

@@ -46,8 +46,10 @@ const p = (id: string, x: Partial<PlayerPlusMinus>): PlayerPlusMinus => ({ id, p
 assert.equal(signed(3), "+3");
 assert.equal(signed(-2), "−2");
 assert.equal(signed(0), "0");
-assert.equal(minutesText(720), "12");
-assert.equal(minutesText(750), "12.5");
-assert.equal(minutesText(745), "12.4");
+assert.equal(minutesText(720), "12:00");
+assert.equal(minutesText(750), "12:30");
+assert.equal(minutesText(12), "0:12", "a short stint isn't 0.2");
+assert.equal(minutesText(599.6), "10:00");
+assert.equal(minutesText(-3), "0:00");
 
 console.log("basketball-court-stats: ok");

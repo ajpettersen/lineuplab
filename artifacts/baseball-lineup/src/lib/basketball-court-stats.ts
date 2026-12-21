@@ -50,8 +50,8 @@ export function signed(n: number): string {
   return n > 0 ? `+${n}` : n < 0 ? `−${Math.abs(n)}` : "0";
 }
 
-/** Minutes as "12.5" (one decimal, none when whole). */
+/** Time on court as minutes and seconds, "12:30" or "0:12" (rounded to the second). */
 export function minutesText(sec: number): string {
-  const m = Math.round((sec / 60) * 10) / 10;
-  return Number.isInteger(m) ? String(m) : m.toFixed(1);
+  const total = Math.max(0, Math.round(sec));
+  return `${Math.floor(total / 60)}:${String(total % 60).padStart(2, "0")}`;
 }

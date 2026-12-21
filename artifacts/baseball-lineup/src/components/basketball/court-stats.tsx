@@ -86,7 +86,7 @@ export function CourtStats({ live, nameOf }: { live: GameLog | null; nameOf: (id
         <span className="w-5 shrink-0 text-xs text-muted-foreground tabular-nums">{i + 1}</span>
         <span className="min-w-0 flex-1 leading-tight">{f.ids.map(nameOf).sort().join(", ")}</span>
         <span className={`w-10 shrink-0 text-right font-bold tabular-nums ${tone(f.plusMinus)}`}>{signed(f.plusMinus)}</span>
-        <span className="w-12 shrink-0 text-right font-mono text-xs tabular-nums text-muted-foreground">{minutesText(f.seconds)}m</span>
+        <span className="w-12 shrink-0 text-right font-mono text-xs tabular-nums text-muted-foreground">{minutesText(f.seconds)}</span>
       </div>
     ),
   }));
