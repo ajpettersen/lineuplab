@@ -92,6 +92,7 @@ import {
   gameRotationInput,
   gameStarterSpots,
   hasOwnPlan,
+  withSubSize,
   rotationPlayers,
   saveGameLineup,
   LineupChanged,
@@ -168,6 +169,7 @@ function flexSettings(choice: FlexChoice, setup: BasketballSetup): { flexShifts:
 interface GameStatsRow { playerId: number; name: string; number: number | null; started: boolean; seconds: number; points?: number }
 
 /** A game's lineup saved as these two fives. */
+const fivesRuleWarning = (w: string) => w.startsWith("Pairing") || w.startsWith("Home spots");
 const withFives = (f: Fives) => ({ order: fivesOrder(f).map(Number), customShifts: fivesToShifts(f).map((shift) => shift.map(Number)) });
 
 /** Set Lineup / Edit Available: who's here, subs at a time, who starts. */
@@ -225,9 +227,11 @@ function SetLineupDialog({
     [setup, subSize, shiftMinutes, validShift, flex],
   );
   const priority = useSeasonPriority(players, prioritySettings, order, absentList);
-  // Five at a time: the coach sets the two fives. Until they change something,
-  // they follow the starting order; whoever is out leaves and comes back on their own.
-  const byFives = subSize === 5 && !keepPlan && present.length >= 5;
+  // The coach sets the two fives, at any subs at a time (that only decides how they rotate: five
+  // at a time they trade places, 1–4 at a time the bench player at a spot goes in for the starter
+  // at that spot). Until they change something, they follow the starting order; whoever is out
+  // leaves and comes back on their own.
+  const byFives = !keepPlan && present.length >= 5;
   // 1–4 at a time: where each starter plays (theirs until the coach changes one).
   const [spotsPicked, setSpotsPicked] = useState<Record<string, CourtSpot> | null>(() => gameStarterSpots(initial));
   const [fivesSet, setFives] = useState<Fives | null>(savedFives);
@@ -268,9 +272,7 @@ function SetLineupDialog({
     else setSpotsPicked(null);
   };
   const pickSubSize = (n: number) => {
-    // Leaving the fives: the same players still start where the groups allow it.
-    if (fives && n !== 5) setOrder([...fivesOrder(fives), ...order.filter((id) => !fivesOrder(fives).includes(id))]);
-    if (fives && n !== 5) setSpotsPicked(null);
+    // The fives stay as they are.
     setSubSize(n);
   };
 
@@ -410,7 +412,7 @@ function SetLineupDialog({
               {subSize === 5
                 ? "Five in, five out: the bench five comes in together."
                 : subSize > 0
-                  ? `Split evenly across ${groupsFor(setup.settings).map((g) => g.label.toLowerCase()).join(" / ")}; any extra rotates between groups. Players only swap within their group.`
+                  ? `${subSize} at a time: the bench player at a spot goes in for the starter at that spot, a few spots each sub, so minutes stay even.`
                   : "Choose how many players change each sub."}
               {setup.defaultSubSize !== null ? ` Your default is ${setup.defaultSubSize} (Settings → Rotation).` : ""}
             </p>
@@ -459,12 +461,14 @@ function SetLineupDialog({
                   ? "Tap a player, then another, and they trade places. Or hold and drag one onto the other. The menu on a bench player is the spot they come in at."
                   : "Tap a player, then another, and they trade places. Or hold and drag one onto the other. A bench player comes in for someone in the same group."}
             </p>
-            {fives && preview && preview.warnings.some((w) => w.startsWith("Pairing")) && (
+            {/* Rules the fives can't keep at this subs at a time: pairings, and players' home spots (guards at 1–2, bigs at 4–5). */}
+            {fives && preview && preview.warnings.some(fivesRuleWarning) && (
               <ul className="mt-2 list-disc rounded-md border border-amber-300 bg-amber-50 py-2 pl-7 pr-3 text-sm text-amber-900">
-                {preview.warnings.filter((w) => w.startsWith("Pairing")).map((w) => <li key={w}>{w}</li>)}
+                {preview.warnings.filter(fivesRuleWarning).map((w) => <li key={w}>{w}</li>)}
               </ul>
             )}
-            {fives && present.length < 10 && (
+            {/* Only when fewer are on the bench than the subs at a time picked (5 at a time with 8 here). */}
+            {fives && present.length < 10 && (present.length === 5 || present.length - 5 < subSize) && (
               <p className="mt-2 text-xs text-muted-foreground">
                 {present.length === 5 ? "Only 5 here, so nobody subs." : `Only ${present.length} here, so ${present.length - 5} go in at a time and the rest stay on. Who stays changes each sub, so everyone plays about the same.`}
               </p>
@@ -1028,15 +1032,8 @@ export default function BasketballGame() {
                           disabled={quickSave.isPending || started}
                           onClick={() => {
                             if (n === lineup.subSize) return;
-                            const here = setup.players.length - lineup.absentIds.length;
-                            quickSave.mutate({
-                              subSize: n,
-                              ...(n === 5 && here >= 5
-                                ? withFives(fivesFromOrder(rotationPlayers(setup), setup.settings, lineup.order.map(String), lineup.absentIds.map(String), gameStarterSpots(lineup)))
-                                : gameStarterSpots(lineup) && n !== 5
-                                  ? {}
-                                  : { customShifts: null }),
-                            });
+                            // The two fives stay as they are; subs at a time only changes how they rotate.
+                            quickSave.mutate(withSubSize(setup, lineup, n));
                           }}
                           className={`h-9 w-9 rounded-md border-2 text-sm font-bold ${lineup.subSize === n ? "border-primary bg-primary text-primary-foreground" : "border-border bg-background hover:bg-muted"} ${started ? "cursor-not-allowed opacity-60" : ""}`}
                         >
