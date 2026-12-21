@@ -400,7 +400,7 @@ function FitName({ text, sizes, className, lines = 2, shorten = true }: { text: 
     const ctx = document.createElement("canvas").getContext("2d");
     const pick = () => {
       const width = el.getBoundingClientRect().width;
-      if (!ctx || !width) return;
+      if (!ctx) return;
       const cs = getComputedStyle(el);
       const upper = cs.textTransform === "uppercase";
       const measure = (t: string, px: number) => {
@@ -414,7 +414,15 @@ function FitName({ text, sizes, className, lines = 2, shorten = true }: { text: 
     pick();
     const ro = new ResizeObserver(pick);
     ro.observe(el);
-    return () => ro.disconnect();
+    // Measured again once the display font is in: a first open measures with the stand-in font, which is wider.
+    let gone = false;
+    void document.fonts?.ready.then(() => { if (!gone) pick(); });
+    document.fonts?.addEventListener("loadingdone", pick);
+    return () => {
+      gone = true;
+      ro.disconnect();
+      document.fonts?.removeEventListener("loadingdone", pick);
+    };
   }, [el, text, sizes.join(","), lines, shorten]);
   return (
     <span ref={setEl} className={className} style={{ fontSize: fit.px }} title={fit.short ? text : undefined}>
@@ -1676,18 +1684,18 @@ export default function BasketballCourtDisplay({ framed = false }: { /** Already
       const tag = (
         // Always there (empty when not in the bonus), so nothing moves when it comes on.
         <span
-          className={`flex h-4 items-center rounded px-1 text-[0.65rem] font-bold uppercase leading-none tracking-wide ${
+          className={`flex h-4 items-center whitespace-nowrap rounded px-1 text-[0.65rem] font-bold uppercase leading-none tracking-wide ${
             bonus ? (bonus === "Double bonus" ? "bg-[var(--board-highlight,#fcd34d)] text-black" : "bg-white text-black") : ""
           }`}
           data-testid={`bonus-${team}`}
         >
-          {bonus === "Double bonus" ? "Double bonus" : bonus ?? ""}
+          {bonus === "Double bonus" ? <>2x<span className="hidden min-[360px]:inline">&nbsp;bonus</span></> : bonus ?? ""}
         </span>
       );
       const count = (
         <span className="flex min-w-0 flex-col items-center" aria-label={`${teamNames[team]}: ${fouls} team foul${fouls === 1 ? "" : "s"} this ${per}${bonus ? `. ${teamNames[team]} are in the ${bonus.toLowerCase()}` : ""}`}>
           {tag}
-          <span className="whitespace-nowrap text-sm leading-tight text-white/80">Fouls <span className="font-bold tabular-nums text-white">{fouls}</span></span>
+          <span className="whitespace-nowrap text-sm leading-tight text-white/80"><span className="min-[360px]:hidden">F</span><span className="hidden min-[360px]:inline">Fouls</span> <span className="font-bold tabular-nums text-white">{fouls}</span></span>
         </span>
       );
       if (team === "us") return <div className="flex min-w-0 items-center justify-center">{count}</div>;
@@ -1732,6 +1740,14 @@ export default function BasketballCourtDisplay({ framed = false }: { /** Already
     const bonus = bonusOf(view, team);
     const per = periodCount === 4 ? "quarter" : "half";
     const flip = team === "them";
+    const bonusTag = (
+      <span
+        className={`flex h-3.5 items-center justify-center rounded px-1 text-[0.6rem] font-bold uppercase leading-none tracking-wide ${bonus ? `text-black ${bonus === "Double bonus" ? "bg-[var(--board-highlight,#fcd34d)]" : "bg-white"}` : ""}`}
+        data-testid={`bonus-${team}`}
+      >
+        {bonus === "Double bonus" ? (wideFlat ? "2x bonus" : "2x") : bonus ?? ""}
+      </span>
+    );
     const scoreButtons = (
       <div className="flex gap-1">
         {[1, 2, 3].map((n) => (
@@ -1750,28 +1766,24 @@ export default function BasketballCourtDisplay({ framed = false }: { /** Already
     return (
       <div className={`flex min-w-0 flex-col gap-1 ${flip ? "items-start" : "items-end"}`}>
         <div className={`flex w-full min-w-0 items-center gap-2 ${flip ? "" : "flex-row-reverse"}`}>
-          {/* The whole name, never cut: it wraps (and is smaller on narrow phones) instead. */}
-          <FitName
-            text={label}
-            sizes={wideFlat ? [14, 13, 12] : [13, 12]}
-            className={`min-w-0 flex-1 break-words font-display font-bold uppercase leading-none ${flip ? "text-left" : "text-right"} ${team === "us" ? "text-[var(--board-highlight,#fcd34d)]" : "text-white/80"}`}
-          />
-          {/* Narrow: the other team's count is on its "+" button, so their name has the room. */}
-          {(wideFlat || team === "us" || bonus) && (
+          {/* The name has a box of its own two lines tall and never narrower than a word: whatever the fouls and the
+              bonus say, it can't push the row taller. */}
+          <div className="flex h-8 min-w-16 flex-1 items-center overflow-hidden">
+            <FitName
+              text={label}
+              sizes={wideFlat ? [14, 13, 12] : [13, 12]}
+              className={`w-full min-w-0 break-words font-display font-bold uppercase leading-none ${flip ? "text-left" : "text-right"} ${team === "us" ? "text-[var(--board-highlight,#fcd34d)]" : "text-white/80"}`}
+            />
+          </div>
+          {/* The bonus sits over the fouls, in a place kept for it, so the name's room is the same with and without it.
+              Narrow: the other team's count and bonus are on its "+" button. */}
+          {(wideFlat || team === "us") && (
             <span
-              className="flex shrink-0 items-center gap-1 whitespace-nowrap text-sm text-white/80"
+              className={`flex h-8 shrink-0 flex-col items-center justify-center whitespace-nowrap text-sm leading-4 text-white/80 ${wideFlat ? "w-14" : "w-9"}`}
               aria-label={`${label}: ${fouls} team foul${fouls === 1 ? "" : "s"} this ${per}${bonus ? `. ${label} are in the ${bonus.toLowerCase()}` : ""}`}
             >
-              {(wideFlat || team === "us") && (
-                <>
-                  <span className="hidden min-[760px]:inline">Fouls</span><span className="min-[760px]:hidden">F</span> <span className="font-bold tabular-nums text-white">{fouls}</span>
-                </>
-              )}
-              {bonus && (
-                <span className={`rounded px-1 text-[0.65rem] font-bold uppercase leading-4 tracking-wide text-black ${bonus === "Double bonus" ? "bg-[var(--board-highlight,#fcd34d)]" : "bg-white"}`} data-testid={`bonus-${team}`}>
-                  {wideFlat ? bonus : bonus === "Double bonus" ? "2x" : "Bonus"}
-                </span>
-              )}
+              {bonusTag}
+              <span>{wideFlat ? "Fouls" : "F"} <span className="font-bold tabular-nums text-white">{fouls}</span></span>
             </span>
           )}
           {team === "them" && (
@@ -1785,8 +1797,8 @@ export default function BasketballCourtDisplay({ framed = false }: { /** Already
               >
                 <span className="flex h-6 w-6 items-center justify-center rounded border border-white/40 bg-white/10 text-xs font-bold text-white">−1</span>
               </button>
-              <Button variant="outline" className={`h-8 shrink-0 px-2 text-sm font-bold tabular-nums ${onBoard}`} aria-label={`Foul on ${label}${wideFlat ? "" : ` (${fouls} this ${per})`}`} onClick={() => setState(addOppFoul(state ?? view, 1))}>
-                {wideFlat ? "+ Foul" : `${fouls}F +`}
+              <Button variant="outline" className={`h-8 shrink-0 text-sm font-bold tabular-nums ${wideFlat ? "px-2" : "w-14 flex-col gap-0 px-0 leading-4"} ${onBoard}`} aria-label={`Foul on ${label}${wideFlat ? "" : ` (${fouls} this ${per}${bonus ? `, ${label} are in the ${bonus.toLowerCase()}` : ""})`}`} onClick={() => setState(addOppFoul(state ?? view, 1))}>
+                {wideFlat ? "+ Foul" : <>{bonus && bonusTag}<span>{fouls}F +</span></>}
               </Button>
             </>
           )}

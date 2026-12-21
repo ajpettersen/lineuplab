@@ -27,13 +27,20 @@ export function linesFor(words: string[], width: number, px: number, measure: (t
   return lines;
 }
 
+/** Words a shortened name shouldn't end on: "Skippers 5th", "City of", "Eagles 10". */
+const DANGLING = /^(\d+(st|nd|rd|th)?|u\d+|\d+u|of|the|at|and|for|in|on|&|\+|-|–|\/|vs\.?)$/i;
+
 export function fitName(o: { text: string; width: number; sizes: number[]; lines?: number; measure: (text: string, px: number) => number }): FitNameResult {
   const max = o.lines ?? 2;
   const words = o.text.trim().split(/\s+/).filter(Boolean);
   const smallest = o.sizes[o.sizes.length - 1];
-  if (!words.length || !(o.width > 0)) return { px: o.sizes[0], shown: o.text, short: false };
+  if (!words.length) return { px: smallest, shown: o.text, short: false };
+  // No room at all (or not laid out yet): the least there is to show, so the name never pushes what's around it.
+  if (!(o.width > 0)) return { px: smallest, shown: words[0], short: words.length > 1 };
   for (let keep = words.length; keep >= 1; keep--) {
     const some = words.slice(0, keep);
+    // Shortened, but not to something that looks cut off. Two words stay either way.
+    if (keep < words.length && keep > 2 && DANGLING.test(some[keep - 1])) continue;
     for (const px of o.sizes) {
       if (linesFor(some, o.width, px, o.measure) <= max) return { px, shown: some.join(" "), short: keep < words.length };
     }
