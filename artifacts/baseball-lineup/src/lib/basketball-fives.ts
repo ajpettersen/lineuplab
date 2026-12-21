@@ -9,7 +9,8 @@
 //     with 9 or 11+ the groups slide along by a player so everyone plays about
 //     the same;
 //   - 1–4 at a time: the second five comes in a few spots at a time, each for
-//     the starter at their own spot (turnOrder in basketball-rotation.ts).
+//     the starter at their own spot; which spots go next keeps everyone's
+//     minutes close (basketball-turns.ts).
 // Tested in test/basketball-fives.test.ts.
 
 import { buildRotation, groupsFor, spotsByShift, withLayoutRoles, type BasketballPlayer, type BasketballSettings, type CourtSpot } from "./basketball-rotation.ts";

@@ -412,7 +412,7 @@ function SetLineupDialog({
               {subSize === 5
                 ? "Five in, five out: the bench five comes in together."
                 : subSize > 0
-                  ? `${subSize} at a time: the bench player at a spot goes in for the starter at that spot, a few spots each sub, so minutes stay even.`
+                  ? `${subSize} at a time: the bench player at a spot goes in for the starter at that spot. Which spot subs next can change, so everyone's minutes stay close.`
                   : "Choose how many players change each sub."}
               {setup.defaultSubSize !== null ? ` Your default is ${setup.defaultSubSize} (Settings → Rotation).` : ""}
             </p>

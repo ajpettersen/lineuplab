@@ -29,7 +29,8 @@ import {
   shiftSlots,
   startingQueues,
   stickySpots,
-  spotTurns,
+  spotsAhead,
+  SPOT_TURNS,
   subSplit,
   tradeSpots,
   type CourtSpot,
@@ -86,6 +87,24 @@ interface Lineup {
    * on, and the plan carries on as if they hadn't happened.
    */
   planned?: PlannedLineup | null;
+  /** The coach's fives 1–4 at a time: the rest of the game as laid out. On an Undo step, only when that change laid it out again. */
+  turns?: Turns | null;
+}
+
+/**
+ * The five at spots 1–5 for shift `first` and each one after it (the closing
+ * flex left out), for the coach's fives 1–4 at a time. Which spots sub next
+ * goes by everyone's minutes over the whole game (spotsAhead), so it's laid out
+ * once and kept with the game: every device, a reload and the sheet show the
+ * same subs. `key` is what it was made for; when that, or who's on, is no
+ * longer so, the rest of the game is laid out again (withTurns).
+ */
+export interface Turns {
+  first: number;
+  fives: string[][];
+  key: string;
+  /** Everyone it was made for. */
+  ids: string[];
 }
 
 /** The plan for one shift (`shift` = subsMade), kept while the coach's own five are on. */
@@ -513,7 +532,7 @@ export function startState(input: RotationInput): LiveState {
     groups = [CUSTOM_GROUP];
     queues = [[...starters, ...here.filter((id) => !starters.includes(id))]];
   }
-  return {
+  return withTurns({
     version: 2,
     settings: { ...input.settings },
     groups,
@@ -533,7 +552,7 @@ export function startState(input: RotationInput): LiveState {
     playedSec: Object.fromEntries(players.map((p) => [p.id, 0])),
     from: JSON.stringify(input),
     undo: [],
-  };
+  });
 }
 
 /** How many of each group are on court (fewer if the group is short). */
@@ -838,6 +857,99 @@ function usesSpots(s: LiveState): boolean {
   return !!s.bySpot && !!s.homes && !s.script && s.groups.length === 1;
 }
 
+/** …and a few at a time, so the rest of the game is laid out ahead (Turns)? */
+function usesTurns(s: LiveState): boolean {
+  return usesSpots(s) && (s.settings.subSize ?? 2) < 5 && s.queues[0].length > 5;
+}
+
+/** Minutes of each shift before the closing flex. */
+const plannedLengths = (s: LiveState) => shiftSlots(s.settings).filter((x) => !x.flex).map((x) => x.minutes);
+
+function turnsKey(p: LiveState): string {
+  return JSON.stringify([p.settings.subSize ?? 2, plannedLengths(p), [...p.queues[0]].sort().map((id) => [id, p.homes![id] ?? 0])]);
+}
+
+/** The layout this game (as planned) is following, or null when it no longer fits. */
+function turnsNow(p: LiveState): Turns | null {
+  const t = p.turns;
+  if (!t || !Array.isArray(t.fives) || t.fives.length === 0 || t.key !== turnsKey(p)) return null;
+  const five = t.fives[Math.min(p.subsMade - t.first, t.fives.length - 1)];
+  const on = onCourtIds(p);
+  return five && five.length === on.length && five.every((id) => on.includes(id)) ? t : null;
+}
+
+/** The five that are on as planned, spot 1 first. After the coach's own subs this shift the floor shows theirs, so the plan's spots come from the layout. */
+function plannedFive(p: LiveState): string[] {
+  const on = onCourtIds(p);
+  const last = p.turns?.fives[p.subsMade - p.turns.first];
+  const floor = floorNow(p) ?? spotsNow(p);
+  const spots: (string | null)[] = [1, 2, 3, 4, 5].map((k) => {
+    const id = floor ? on.find((x) => floor[x] === k) : last?.[k - 1];
+    return id && on.includes(id) ? id : null;
+  });
+  const left = on.filter((id) => !spots.includes(id));
+  for (const own of [true, false]) spots.forEach((id, k) => {
+    if (id !== null) return;
+    const j = own ? left.findIndex((x) => p.homes![x] === k + 1) : 0;
+    if (j >= 0 && left[j]) spots[k] = left.splice(j, 1)[0];
+  });
+  return spots.filter((id): id is string => id !== null);
+}
+
+/**
+ * The game with the rest of it laid out, for the coach's fives 1–4 at a time.
+ * Kept as it is while it still fits; after a change (a trade, someone out or
+ * back, other settings) it's laid out again from the five that are on and the
+ * minutes so far. Someone well behind (a late arrival) or ahead counts as one
+ * shift behind or ahead: they aren't kept on for the rest of the game to catch up.
+ * The coach's own subs for the rest of a shift change nothing here.
+ */
+function withTurns(s: LiveState): LiveState {
+  if (!usesTurns(s)) return s.turns ? { ...s, turns: null } : s;
+  const p = asPlanned(s);
+  if (turnsNow(p)) return s;
+  const on = plannedFive(p);
+  const lengths = plannedLengths(p);
+  if (on.length < 5) return s.turns ? { ...s, turns: null } : s;
+  const line = bench(p);
+  const base = { on, homes: p.homes!, starters: p.starterIds ?? on, players: p.players, settings: p.settings };
+  if (p.phase === "pregame" || p.subsMade >= lengths.length) {
+    const queue = p.queues[0];
+    const next = queue.map((_, j) => queue[(p.starts[0] + 5 + j) % queue.length]).slice(0, line.length);
+    return { ...s, turns: { first: p.subsMade, key: turnsKey(p), ids: p.queues[0], fives: p.phase === "pregame" ? spotsAhead({ ...base, bench: next, lengths }) : [on] } };
+  }
+  const shift = Math.max(...lengths);
+  const slot = shiftSlots(p.settings)[p.subsMade];
+  const end = minutesBefore(p.settings, slot.period) + slot.startMin + slot.minutes;
+  // What's left of this shift; nothing when its next sub is already waiting.
+  const left = Math.max(0, Math.min(slot.minutes, end - elapsedGameSec(p) / 60));
+  const ids = [...on, ...line];
+  const sec = ids.map((id) => p.playedSec[id] ?? 0);
+  const mean = sec.reduce((a, b) => a + b, 0) / ids.length / 60;
+  const played = Object.fromEntries(ids.map((id, i) => [id, Math.round(Math.max(-shift, Math.min(shift, sec[i] / 60 - mean)) * 10) / 10 + shift]));
+  const since = (id: string) => p.stints?.[id]?.since ?? 0;
+  const next = [...line].sort((a, b) => since(a) - since(b) || played[a] - played[b]);
+  // Someone back or just arrived is in at the next sub (putBack).
+  const nextIn = p.turns?.ids ? line.filter((id) => !p.turns!.ids.includes(id)) : [];
+  // Whoever just went on (or off) isn't the next to change again.
+  const startMin = minutesBefore(p.settings, slot.period) + slot.startMin;
+  const ago = Object.fromEntries(ids.map((id) => [id, Math.max(0, Math.round((startMin - since(id) / 60) / shift))]));
+  return {
+    ...s,
+    turns: {
+      first: p.subsMade,
+      key: turnsKey(p), ids: p.queues[0],
+      fives: spotsAhead({ ...base, bench: next, lengths: [Math.round(left * 10) / 10, ...lengths.slice(p.subsMade + 1)], played, ago, nextIn }),
+    },
+  };
+}
+
+/** The five the layout puts on at the next sub, spot 1 first (past its end, nobody changes). */
+function turnsNext(p: LiveState): string[] {
+  const t = turnsNow(p) ?? withTurns({ ...p, planned: null }).turns;
+  return t?.fives[Math.min(p.subsMade + 1 - t.first, t.fives.length - 1)] ?? onCourtIds(p);
+}
+
 /** Where everyone on court stands. */
 function spotMap(s: LiveState): Record<string, CourtSpot> {
   return Object.fromEntries(courtSpots(s).flatMap((x) => (x.spot ? [[x.id, x.spot]] : [])));
@@ -947,6 +1059,12 @@ function alsoOnPlan(x: LiveState, change: (y: LiveState) => LiveState): LiveStat
 
 /** The plan once its next sub is made (as Sub made does, without the coach's pick). */
 function planAdvanced(p: LiveState): Pick<Lineup, "queues" | "starts"> {
+  if (usesTurns(p)) {
+    // The five, then the bench: whoever has sat longest first.
+    const five = turnsNext(p);
+    const queue = p.queues[0].map((_, j) => p.queues[0][(p.starts[0] + j) % p.queues[0].length]);
+    return { queues: [[...five, ...queue.slice(5).filter((id) => !five.includes(id)), ...queue.slice(0, 5).filter((id) => !five.includes(id))]], starts: [0] };
+  }
   return p.script ? { queues: [scriptedNext(p)], starts: [0] } : { queues: p.queues, starts: advanced(p) };
 }
 
@@ -1026,10 +1144,10 @@ export function setFlexIds(s: LiveState, ids: string[]): LiveState {
 export function canSetFlexMinutes(s: LiveState): boolean {
   return s.phase !== "final" && s.half < periodsOf(s.settings);
 }
-export function setFlexMinutes(s: LiveState, minutes: number | null): LiveState {
+export function setFlexMinutes(s: LiveState, minutes: number | null, flexShifts = s.settings.flexShifts): LiveState {
   if (!canSetFlexMinutes(s)) return s;
   const ok = minutes !== null && minutes > 0 && minutes < s.settings.halfMinutes;
-  return { ...s, settings: { ...s.settings, flexMinutes: ok ? minutes : null } };
+  return withTurns({ ...s, settings: { ...s.settings, flexMinutes: ok ? minutes : null, flexShifts } });
 }
 
 /** Put the flex group in now; any planned subs left are done with. */
@@ -1100,8 +1218,6 @@ function advanced(s: LiveState): number[] {
     s.subsMade + 1,
     s.settings.subSize ?? 2,
     s.queues.map((q, i) => ({ queue: q.length, spots: spots[i] })),
-    // The coach's fives spot by spot slide once a lap, as on the sheet (subSplit).
-    usesSpots(s) && (s.settings.subSize ?? 2) < 5,
   );
   return s.starts.map((start, i) => start + split[i]);
 }
@@ -1128,6 +1244,18 @@ export function nextSubPairs(given: LiveState): { in: string; out: string }[] {
 /** The plan's next sub as pairs, before looking at where anyone stands. */
 function planPairs(s: LiveState): Pair[] {
   const plan = asPlanned(s);
+  if (usesTurns(plan)) {
+    // Each one goes in at the spot the layout gives them, for whoever is there.
+    const five = turnsNext(plan);
+    const at = spotMap(s);
+    const outs = Object.keys(at).filter((id) => !five.includes(id));
+    const pairs = five.flatMap((id, k) => {
+      const out = at[id] ? undefined : outs.find((x) => at[x] === k + 1);
+      return out ? [{ in: id, out }] : [];
+    });
+    const [left, ins] = [outs.filter((id) => !pairs.some((p) => p.out === id)), five.filter((id) => !at[id] && !pairs.some((p) => p.in === id))];
+    return [...pairs, ...tradeSpots(left, ins, (id) => at[id], s.homes!, s.players, s.settings)];
+  }
   if (plan !== s) return pairsForFive(s, plannedNextFive(plan));
   if (s.script) {
     // Who comes in takes the spot of whoever was there, when they're coming off.
@@ -1169,24 +1297,23 @@ function planPairs(s: LiveState): Pair[] {
 
 /** The five the plan puts on at its next sub. */
 function plannedNextFive(p: LiveState): string[] {
-  return p.script ? scriptedNext(p).slice(0, 5) : onCourtIds({ ...p, starts: advanced(p) });
+  return p.script ? scriptedNext(p).slice(0, 5) : usesTurns(p) ? turnsNext(p) : onCourtIds({ ...p, starts: advanced(p) });
 }
 
 /** Change how many players sub at a time for the rest of the game. */
 export function setSubSize(s: LiveState, subSize: number): LiveState {
   const next = { ...s, settings: { ...s.settings, subSize: Math.max(1, Math.min(5, Math.floor(subSize))) } };
+  if (s.bySpot !== false || !s.homes || s.script || next.settings.subSize === 5) return withTurns(next);
   // From the fives trading places to a few at a time: from here on, spot by spot.
-  if (s.bySpot !== false || !s.homes || s.script || next.settings.subSize === 5) return next;
   const on = onCourtIds(s);
   const queue = s.queues[0];
   const line = on.length < queue.length ? queue.map((_, j) => queue[(s.starts[0] + on.length + j) % queue.length]).slice(0, queue.length - on.length) : [];
   const at = spotMap(s);
-  const turns = spotTurns([...on, ...line], at, s.homes!, s.players, next.settings);
   // Whoever has been on (or sat) longest still goes first; the ones level with them go by spot.
-  const turn = (spot: CourtSpot | undefined) => (spot ? turns.indexOf(spot) : turns.length);
+  const turn = (spot: CourtSpot | undefined) => (spot ? SPOT_TURNS.indexOf(spot) : SPOT_TURNS.length);
   const since = (id: string) => s.stints?.[id]?.since ?? 0;
   const sorted = (ids: string[], spotOf: Record<string, CourtSpot>) => [...ids].sort((a, b) => since(a) - since(b) || turn(spotOf[a]) - turn(spotOf[b]));
-  return { ...next, bySpot: true, queues: [[...sorted(on, at), ...sorted(line, s.homes!)]], starts: [0], spotsSet: at };
+  return withTurns({ ...next, bySpot: true, queues: [[...sorted(on, at), ...sorted(line, s.homes!)]], starts: [0], spotsSet: at });
 }
 
 /** Who the next planned sub brings in and takes out. */
@@ -1255,7 +1382,9 @@ function withUndo(s: LiveState, now: number, change: (s: LiveState) => LiveState
   const next = change(settled);
   let pairs = inFor ? inFor(settled) : [];
   if (pairs.length === 0 && usesSpots(settled) && usesSpots(next) && next.floor === settled.floor) pairs = spotPairs(settled, next);
-  return { ...carryFloor(settled, next, pairs), undo: [...settled.undo, lineup(settled)].slice(-30) };
+  const after = withTurns(carryFloor(settled, next, pairs));
+  const before = { ...lineup(settled), ...(after.turns !== settled.turns ? { turns: settled.turns ?? null } : {}) };
+  return { ...after, undo: [...settled.undo, before].slice(-30) };
 }
 
 /** A change the plan didn't call for, so Rebalance is offered. */
@@ -1282,7 +1411,7 @@ export function makeSub(s: LiveState, now: number): LiveState {
   return withUndo(s, now, (x) => {
     const p = asPlanned(skipAhead(x));
     return { ...p, ...planAdvanced(p), subsMade: p.subsMade + 1, planned: null };
-  }, (x) => (spotsNow(x) ? planPairs(skipAhead(x)) : []));
+  }, (x) => (spotsNow(x) || usesTurns(x) ? planPairs(skipAhead(x)) : []));
 }
 
 /** Skip a due sub without changing anyone (e.g. it's flex time or the coach wants to wait). */
@@ -1469,7 +1598,7 @@ export function undoLast(s: LiveState, now: number): LiveState {
   // Undo can go back to a lineup saved with no floor: a change made before tip-off (nothing is saved until
   // Start), or one made before floors were saved. In a started game the floor is then saved as it is drawn
   // from scratch, so the open page and a device opening the page now draw the same five at the same spots.
-  return back.phase !== "pregame" && !back.script && !floorNow(back) ? { ...back, floor: asFloor(spotsAsIs(back)) } : back;
+  return withTurns(back.phase !== "pregame" && !back.script && !floorNow(back) ? { ...back, floor: asFloor(spotsAsIs(back)) } : back);
 }
 
 /** The spots the coach traded to, while those five are the ones on court. */
@@ -1532,14 +1661,14 @@ function carryFloor(before: LiveState, after: LiveState, pairs: Pair[] = []): Li
     const spot = was[p.out];
     if (spot && ids.includes(p.in) && !ids.includes(p.out) && !previous.has(p.in) && ![...previous.values()].includes(spot)) previous.set(p.in, spot);
   }
-  // Everyone is accounted for (the coach said who goes in for whom): exactly those spots, nobody else moves.
-  const told = pairs.length > 0 && ids.length > 0 && ids.every((id) => previous.has(id)) && new Set(previous.values()).size === ids.length;
+  // Everyone is accounted for (the coach said who goes in for whom, or the coach's fives and nobody new): exactly those spots, nobody else moves.
+  const told = (pairs.length > 0 || usesSpots(after)) && ids.length > 0 && ids.every((id) => previous.has(id)) && new Set(previous.values()).size === ids.length;
   const floor = told
     ? Object.fromEntries(previous)
     : asFloor(stickySpots(after.groups.map((g, i) => ({ ids: on[i] ?? [], spots: g.spots })), after.players, previous, after.homes ?? null));
   const sameFive = ids.length === Object.keys(was).length && ids.every((id) => was[id]);
   // The coach's traded spots were for the five who were on: the floor carries them on from here.
-  return { ...after, floor, ...(sameFive ? {} : { spotsSet: null }) };
+  return { ...after, floor, ...(sameFive && !(told && usesSpots(after)) ? {} : { spotsSet: null }) };
 }
 
 /**
@@ -1874,6 +2003,7 @@ export function withLineupFrom(s: LiveState, other: LiveState, now: number): Liv
     offPlan: other.offPlan ?? false,
     // A coach's own five for the rest of a shift keeps its plan (see coachFive).
     planned: other.planned ?? null,
+    turns: other.turns ?? null,
   }));
 }
 

@@ -31,15 +31,18 @@ const planOf = (f: Fives, over: Partial<BasketballSettings> = {}) => {
 {
   const { r, shifts } = planOf(ten);
   assert.deepEqual(r.warnings, []);
+  // 1, 4, 2, 5, 3 around, until another spot keeps everyone's minutes closer (basketball-turns.ts).
   assert.deepEqual(shifts.slice(0, 6), [
     ["A1", "A2", "A3", "A4", "A5"],
     ["B1", "A2", "A3", "B4", "A5"],
     ["B1", "B2", "A3", "B4", "B5"],
     ["A1", "B2", "B3", "B4", "B5"],
     ["A1", "A2", "B3", "A4", "B5"],
-    // Once a lap one fewer changes (lapSlide), so the same spots don't always get the extra turn.
-    ["A1", "A2", "B3", "A4", "A5"],
+    ["B1", "A2", "B3", "A4", "A5"],
   ]);
+  // 15 shifts before the flex: everyone plays 7 or 8 of them, and nobody sits more than three in a row.
+  assert.ok(r.minutes.every((m) => m.minutes === 17.5 || m.minutes === 20), JSON.stringify(r.minutes.map((m) => m.minutes)));
+  assert.equal(Math.max(...r.minutes.map((m) => m.longestSit)), 7.5);
 }
 for (const size of [1, 2, 3, 4]) {
   const { shifts } = planOf(ten, { subSize: size });
@@ -48,8 +51,7 @@ for (const size of [1, 2, 3, 4]) {
     five.forEach((id, k) => assert.equal(id![1], String(k + 1), `${size} at a time: everyone at their own spot`));
     if (i === 0) return;
     const changed = five.flatMap((id, k) => (id === shifts[i - 1][k] ? [] : [k + 1]));
-    // `size` each sub; one fewer once a lap when 10 and `size` share a factor (2 and 4 at a time).
-    assert.ok(changed.length === size || (size % 2 === 0 && changed.length === size - 1 && i % (10 / 2) === 0), `${size} at a time, shift ${i}: ${changed.length} changed`);
+    assert.equal(changed.length, size, `${size} at a time, shift ${i}: ${changed.length} changed`);
     if (size <= 2) assert.ok(!(changed.includes(1) && changed.includes(2)) && !(changed.includes(4) && changed.includes(5)));
   });
 }
@@ -77,7 +79,7 @@ for (let n = 5; n <= 13; n++) for (const size of [1, 2, 3, 4, 5]) for (const ove
     s = reload(makeSub(s, 0));
     assert.deepEqual(bySpot(s), shifts[i], `${label}, shift ${i}`);
     // "X in for Y" is exactly the spot X takes.
-    // As many as the sheet changes: `size`, or one fewer once a lap (lapSlide).
+    // As many as the sheet changes: `size`, or now and then one fewer when that keeps minutes closer.
     assert.equal(pairs.length, shifts[i].filter((id, k) => id !== shifts[i - 1][k]).length, label);
     assert.ok(pairs.length === Math.min(size, n - 5) || pairs.length === Math.min(size, n - 5) - 1, label);
     for (const p of pairs) assert.equal(bySpot(s).indexOf(p.in), before.indexOf(p.out), label);
@@ -90,8 +92,7 @@ for (const n of [8, 9, 11, 12, 13]) {
   const { shifts } = planOf(f, { flexShifts: 0 });
   const guard = new Map(playersOf(f).map((p) => [p.id, p.role === "guard"]));
   const off = shifts.flatMap((five) => five.map((id, k) => guard.get(id!) !== k < 2)).filter(Boolean).length;
-  // 12 here (2 and 12 share a factor) slides once a lap for even minutes, which costs a little: 20 of 80.
-  assert.ok(off / (shifts.length * 5) <= 0.25, `${n} here: ${off} of ${shifts.length * 5}`);
+  assert.ok(off / (shifts.length * 5) <= 0.2, `${n} here: ${off} of ${shifts.length * 5}`);
 }
 
 // Other layouts, and a Guards / Front split that isn't 2 + 3.
@@ -126,8 +127,7 @@ for (const subs of [0, 1]) {
     const before = bySpot(s);
     s = reload(sub(s));
     const changed = bySpot(s).flatMap((id, k) => (id === before[k] ? [] : [k + 1]));
-    // Two, or one once a lap (lapSlide: 10 here and 2 at a time share a factor).
-    assert.ok(changed.length === 2 || (changed.length === 1 && (s.subsMade % 5 === 0)), `${changed.length} changed at sub ${s.subsMade}`);
+    assert.equal(changed.length, 2, `at sub ${s.subsMade}`);
     assert.ok(!(changed.includes(1) && changed.includes(2)));
     bySpot(s).forEach((id, k) => assert.equal(id![1], String(k + 1)));
   }

@@ -1,3 +1,5 @@
+import { useEffect } from "react";
+import { useStandaloneShortfall } from "@/lib/standalone-viewport";
 import { BarChart3, BookOpen, ListOrdered, MoreHorizontal, Users } from "lucide-react";
 
 export type CourtPage = "court" | "players" | "subs" | "plays" | "stats" | "more";
@@ -25,10 +27,21 @@ const PAGES: { page: CourtPage; label: string; icon: React.ReactNode }[] = [
  */
 export function CourtNav({ page, onPage, stats = true }: { page: CourtPage; onPage: (page: CourtPage) => void; stats?: boolean }) {
   const pages = PAGES.filter((p) => stats || p.page !== "stats");
+  // An iOS home-screen app whose page stops short of the screen (lib/standalone-viewport) already ends above
+  // the home indicator: padding for it there only lifts the tabs further off the edge.
+  const short = useStandaloneShortfall() > 0;
+  // Bars that sit just above the tabs (lib/court-lists, the sub and scorer bars) follow the same padding.
+  useEffect(() => {
+    document.documentElement.style.setProperty("--court-nav-pad", short ? "0px" : "env(safe-area-inset-bottom)");
+    return () => {
+      document.documentElement.style.removeProperty("--court-nav-pad");
+    };
+  }, [short]);
   return (
     <nav
       className="relative z-40 order-2 grid shrink-0 border-t bg-background"
-      style={{ paddingBottom: "env(safe-area-inset-bottom)", gridTemplateColumns: `repeat(${pages.length}, minmax(0, 1fr))` }}
+      data-short-page={short ? "" : undefined}
+      style={{ paddingBottom: "var(--court-nav-pad, env(safe-area-inset-bottom))", gridTemplateColumns: `repeat(${pages.length}, minmax(0, 1fr))` }}
       aria-label="Court display"
     >
       {pages.map((p) => {

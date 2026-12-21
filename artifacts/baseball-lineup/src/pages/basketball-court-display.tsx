@@ -53,7 +53,8 @@ import { CourtStats } from "@/components/basketball/court-stats";
 import type { GameLog } from "@/lib/basketball-lineups";
 import { FitPages, type PageItem } from "@/components/basketball/fit-pages";
 import { FLAT, PAD, PHONE, useMedia } from "@/hooks/use-media";
-import { NAME_PX, PAGER_PX, phoneLists } from "@/lib/court-lists";
+import { NAME_PX, PAGER_PX, PAGER_ROW_PX, phoneLists } from "@/lib/court-lists";
+import { fitName, type FitNameResult } from "@/lib/fit-name";
 import type { BasketballPlayer } from "@/lib/basketball-rotation";
 import { useCourtDark } from "@/lib/use-court-dark";
 import { ManualSubDialog } from "@/components/basketball/manual-sub-dialog";
@@ -386,46 +387,45 @@ function HalfCourt({
  * the game"). Tap or drag it the same as the court's tokens.
  */
 /**
- * A team's name on a phone on its side: whole, on at most two lines, never broken inside a word. It steps
- * down a size or two to manage that; only a name that still can't (one very long word) breaks a word.
+ * A name in a small box on a phone: whole words on at most `lines` lines, never "…" (lib/fit-name). It steps
+ * down through `sizes`; a team's name (`shorten`) then drops words from the end, with the whole name as a
+ * tooltip and for screen readers. The element's width must come from the layout (flex-1 or w-full), not
+ * from its text.
  */
-function FitName({ text, sizes, className }: { text: string; sizes: number[]; className: string }) {
+function FitName({ text, sizes, className, lines = 2, shorten = true }: { text: string; sizes: number[]; className: string; lines?: number; shorten?: boolean }) {
   const [el, setEl] = useState<HTMLSpanElement | null>(null);
-  const [px, setPx] = useState(sizes[0]);
+  const [fit, setFit] = useState<FitNameResult>({ px: sizes[0], shown: text, short: false });
   useLayoutEffect(() => {
     if (!el) return;
     const ctx = document.createElement("canvas").getContext("2d");
     const pick = () => {
-      const w = el.parentElement ? el.getBoundingClientRect().width : 0;
-      if (!ctx || !w) return;
+      const width = el.getBoundingClientRect().width;
+      if (!ctx || !width) return;
       const cs = getComputedStyle(el);
-      const words = text.toUpperCase().split(/\s+/).filter(Boolean);
-      const fits = (size: number) => {
-        ctx.font = `${cs.fontWeight} ${size}px ${cs.fontFamily}`;
-        const width = (t: string) => ctx.measureText(t).width * 1.04;
-        if (words.some((x) => width(x) > w)) return false;
-        let lines = 1;
-        let line = "";
-        for (const word of words) {
-          const next = line ? `${line} ${word}` : word;
-          if (width(next) <= w) line = next;
-          else {
-            lines += 1;
-            line = word;
-          }
-        }
-        return lines <= 2;
+      const upper = cs.textTransform === "uppercase";
+      const measure = (t: string, px: number) => {
+        ctx.font = `${cs.fontWeight} ${px}px ${cs.fontFamily}`;
+        return ctx.measureText(upper ? t.toUpperCase() : t).width * 1.04;
       };
-      setPx(sizes.find(fits) ?? sizes[sizes.length - 1]);
+      const r = fitName({ text, width, sizes, lines, measure });
+      const next = shorten || !r.short ? r : { px: sizes[sizes.length - 1], shown: text, short: false };
+      setFit((f) => (f.px === next.px && f.shown === next.shown ? f : next));
     };
     pick();
     const ro = new ResizeObserver(pick);
     ro.observe(el);
     return () => ro.disconnect();
-  }, [el, text, sizes.join(",")]);
+  }, [el, text, sizes.join(","), lines, shorten]);
   return (
-    <span ref={setEl} className={className} style={{ fontSize: px }}>
-      {text}
+    <span ref={setEl} className={className} style={{ fontSize: fit.px }} title={fit.short ? text : undefined}>
+      {fit.short ? (
+        <>
+          <span aria-hidden="true">{fit.shown}</span>
+          <span className="sr-only">{text}</span>
+        </>
+      ) : (
+        fit.shown
+      )}
     </span>
   );
 }
@@ -522,8 +522,15 @@ function BenchRow({
   const { ref, attributes, listeners, tap, isDragging, isOver } = usePlayerDnd(id);
   return (
     <li
-      className={`flex min-h-0 items-center gap-2 overflow-hidden rounded-md border ${compact ? "h-full px-2" : "px-2 py-0.5"} ${isDragging ? "opacity-30" : ""} ${
-        selected ? "border-amber-500 bg-amber-100 dark:bg-amber-900/40" : isOver ? "border-amber-400 bg-amber-50 dark:bg-amber-900/30" : comingIn ? "border-primary/50 bg-primary/5" : ""
+      // Phones: the outline is drawn inside (a ring), so the button is the row's full height.
+      className={`flex min-h-0 items-center gap-2 overflow-hidden rounded-md ${compact ? "h-full px-2 ring-1 ring-inset" : "border px-2 py-0.5"} ${isDragging ? "opacity-30" : ""} ${
+        selected
+          ? "border-amber-500 bg-amber-100 ring-amber-500 dark:bg-amber-900/40"
+          : isOver
+            ? "border-amber-400 bg-amber-50 ring-amber-400 dark:bg-amber-900/30"
+            : comingIn
+              ? "border-primary/50 bg-primary/5 ring-primary/50"
+              : "ring-border"
       }`}
     >
       <button
@@ -541,15 +548,19 @@ function BenchRow({
           // Phones: the whole name over the minutes; the column is as wide as its longest name (lib/court-lists).
           <span className="flex min-w-0 flex-1 flex-col items-start leading-tight">
             <span className="break-words text-[15px] font-bold">{name}</span>
-            {minutes && (
-              <span
-                className={`rounded px-0.5 font-mono text-[11px] tabular-nums ${
-                  status === "owed" ? "bg-amber-100 text-amber-900 dark:bg-amber-900/50 dark:text-amber-100" : status === "over" ? "text-sky-700 dark:text-sky-300" : "text-muted-foreground"
-                }`}
-              >
-                {minutes}
-              </span>
-            )}
+            {/* Minutes, then » for whoever comes in next (on this line, so the name keeps the row's width). */}
+            <span className="flex items-center gap-1">
+              {minutes && (
+                <span
+                  className={`rounded px-0.5 font-mono text-[11px] tabular-nums ${
+                    status === "owed" ? "bg-amber-100 text-amber-900 dark:bg-amber-900/50 dark:text-amber-100" : status === "over" ? "text-sky-700 dark:text-sky-300" : "text-muted-foreground"
+                  }`}
+                >
+                  {minutes}
+                </span>
+              )}
+              {comingIn && <ChevronsRight className="h-3.5 w-3.5 shrink-0 text-primary" aria-label="Next in" />}
+            </span>
           </span>
         ) : (
           <span className="flex-1 truncate text-lg font-semibold">{name}</span>
@@ -557,7 +568,6 @@ function BenchRow({
         {comingIn && !compact && <span className="whitespace-nowrap text-xs font-bold uppercase text-primary">Next in</span>}
         {!compact && minutes && <span className="font-mono text-sm tabular-nums">{minutes}</span>}
         {!compact && pace && <PaceChip pace={pace} />}
-        {comingIn && compact && <ChevronsRight className="h-4 w-4 shrink-0 text-primary" aria-label="Next in" />}
       </button>
     </li>
   );
@@ -581,7 +591,7 @@ function OutZone({ active, hint, bar }: { active: boolean; hint: React.ReactNode
       }`}
     >
       {active ? <><UserMinus className="h-5 w-5" /> Drop here to take out of the game</> : bar ? (
-        <div className="fixed inset-x-0 bottom-[calc(3.5rem+env(safe-area-inset-bottom))] phone:bottom-[calc(3.5rem+env(safe-area-inset-bottom)+var(--court-alerts-h,0px))] z-20 flex h-14 items-center gap-2 border-t bg-background px-2 pad:static pad:h-full pad:w-full pad:border-0 pad:bg-transparent pad:px-0">{bar}</div>
+        <div className="fixed inset-x-0 bottom-[calc(3.5rem+var(--court-nav-pad,env(safe-area-inset-bottom)))] phone:bottom-[calc(3.5rem+var(--court-nav-pad,env(safe-area-inset-bottom))+var(--court-alerts-h,0px))] z-20 flex h-14 items-center gap-2 border-t bg-background px-2 pad:static pad:h-full pad:w-full pad:border-0 pad:bg-transparent pad:px-0">{bar}</div>
       ) : hint}
     </div>
   );
@@ -740,6 +750,8 @@ export default function BasketballCourtDisplay({ framed = false }: { /** Already
   const pad = useMedia(PAD);
   // A phone on its side: the scoreboard is one short row, so the court keeps most of the screen.
   const flat = useMedia(FLAT) && !pad;
+  // Phones on their side at least this wide have room for the words "Fouls" and "+ Foul" beside a team's name.
+  const wideFlat = useMedia("(min-width: 760px)");
   // An upright phone with a short screen (360x640 and the like): a tighter scoreboard, so the lists keep their room.
   const shortScreen = useMedia("(max-height: 700px)");
   const tight = shortScreen && !pad && !flat;
@@ -1172,7 +1184,12 @@ export default function BasketballCourtDisplay({ framed = false }: { /** Already
   const subLine = (lead: string) => {
     if (pad || typeof window === "undefined") return subWhat();
     // Sideways: one line beside the buttons. Upright: two lines beside "Sub now" and Undo.
-    const room = flat ? window.innerWidth - 230 - (view?.offPlan && !due ? (window.innerWidth >= 760 ? 150 : 90) : 0) : 2 * (window.innerWidth - 24 - (due ? 190 : 150)) - 40;
+    // Upright with "changed from the plan": the words get a line of their own, the buttons the next.
+    const room = flat
+      ? window.innerWidth - 230 - (view?.offPlan && !due ? (window.innerWidth >= 760 ? 150 : 90) : 0)
+      : view?.offPlan && !due
+        ? window.innerWidth - 34
+        : 2 * (window.innerWidth - 24 - (due ? 190 : 150)) - 40;
     if (nameWidth(`${lead} ${subWords()}`) * (14 / NAME_PX) <= room) return subWhat();
     return <span className="font-semibold">{upcoming.in.length} in, {upcoming.out.length} out</span>;
   };
@@ -1596,8 +1613,8 @@ export default function BasketballCourtDisplay({ framed = false }: { /** Already
             <div className="order-1 flex w-full min-w-0 justify-center">
               <FitName
                 text={label}
-                sizes={[14, 13, 12, 11, 10]}
-                className={`min-w-0 max-w-full break-words text-center font-display font-bold uppercase leading-none ${team === "us" ? "text-[var(--board-highlight,#fcd34d)]" : "text-white/80"}`}
+                sizes={[14, 13, 12]}
+                className={`w-full min-w-0 break-words text-center font-display font-bold uppercase leading-none ${team === "us" ? "text-[var(--board-highlight,#fcd34d)]" : "text-white/80"}`}
               />
             </div>
           )}
@@ -1736,20 +1753,27 @@ export default function BasketballCourtDisplay({ framed = false }: { /** Already
           {/* The whole name, never cut: it wraps (and is smaller on narrow phones) instead. */}
           <FitName
             text={label}
-            sizes={typeof window !== "undefined" && window.innerWidth >= 760 ? [14, 13, 12, 11, 10] : [12, 11, 10, 9]}
+            sizes={wideFlat ? [14, 13, 12] : [13, 12]}
             className={`min-w-0 flex-1 break-words font-display font-bold uppercase leading-none ${flip ? "text-left" : "text-right"} ${team === "us" ? "text-[var(--board-highlight,#fcd34d)]" : "text-white/80"}`}
           />
-          <span
-            className="flex shrink-0 items-center gap-1 whitespace-nowrap text-sm text-white/80"
-            aria-label={`${label}: ${fouls} team foul${fouls === 1 ? "" : "s"} this ${per}${bonus ? `. ${label} are in the ${bonus.toLowerCase()}` : ""}`}
-          >
-            <span className="hidden min-[760px]:inline">Fouls</span><span className="min-[760px]:hidden">F</span> <span className="font-bold tabular-nums text-white">{fouls}</span>
-            {bonus && (
-              <span className={`rounded px-1 text-[0.65rem] font-bold uppercase leading-4 tracking-wide text-black ${bonus === "Double bonus" ? "bg-[var(--board-highlight,#fcd34d)]" : "bg-white"}`} data-testid={`bonus-${team}`}>
-                {bonus}
-              </span>
-            )}
-          </span>
+          {/* Narrow: the other team's count is on its "+" button, so their name has the room. */}
+          {(wideFlat || team === "us" || bonus) && (
+            <span
+              className="flex shrink-0 items-center gap-1 whitespace-nowrap text-sm text-white/80"
+              aria-label={`${label}: ${fouls} team foul${fouls === 1 ? "" : "s"} this ${per}${bonus ? `. ${label} are in the ${bonus.toLowerCase()}` : ""}`}
+            >
+              {(wideFlat || team === "us") && (
+                <>
+                  <span className="hidden min-[760px]:inline">Fouls</span><span className="min-[760px]:hidden">F</span> <span className="font-bold tabular-nums text-white">{fouls}</span>
+                </>
+              )}
+              {bonus && (
+                <span className={`rounded px-1 text-[0.65rem] font-bold uppercase leading-4 tracking-wide text-black ${bonus === "Double bonus" ? "bg-[var(--board-highlight,#fcd34d)]" : "bg-white"}`} data-testid={`bonus-${team}`}>
+                  {wideFlat ? bonus : bonus === "Double bonus" ? "2x" : "Bonus"}
+                </span>
+              )}
+            </span>
+          )}
           {team === "them" && (
             <>
               <button
@@ -1761,8 +1785,8 @@ export default function BasketballCourtDisplay({ framed = false }: { /** Already
               >
                 <span className="flex h-6 w-6 items-center justify-center rounded border border-white/40 bg-white/10 text-xs font-bold text-white">−1</span>
               </button>
-              <Button variant="outline" className={`h-8 shrink-0 px-2 text-sm font-bold ${onBoard}`} aria-label={`Foul on ${label}`} onClick={() => setState(addOppFoul(state ?? view, 1))}>
-                + Foul
+              <Button variant="outline" className={`h-8 shrink-0 px-2 text-sm font-bold tabular-nums ${onBoard}`} aria-label={`Foul on ${label}${wideFlat ? "" : ` (${fouls} this ${per})`}`} onClick={() => setState(addOppFoul(state ?? view, 1))}>
+                {wideFlat ? "+ Foul" : `${fouls}F +`}
               </Button>
             </>
           )}
@@ -1809,8 +1833,12 @@ export default function BasketballCourtDisplay({ framed = false }: { /** Already
         className={`flex min-w-0 flex-1 items-center gap-2 rounded-md px-1 hover:bg-white/10 ${team === "them" ? "flex-row-reverse" : ""}`}
       >
         <span className="font-display text-3xl font-bold leading-none tabular-nums">{pts}</span>
-        <span className={`flex min-w-0 flex-col leading-tight ${team === "them" ? "items-end" : "items-start"}`}>
-          <span className={`max-w-full break-words font-display text-xs font-bold uppercase leading-none ${team === "them" ? "text-right" : ""} ${team === "us" ? "text-[var(--board-highlight,#fcd34d)]" : "text-white/80"}`}>{label}</span>
+        <span className={`flex min-w-0 flex-1 flex-col leading-tight ${team === "them" ? "items-end" : "items-start"}`}>
+          <FitName
+            text={label}
+            sizes={[13, 12]}
+            className={`w-full break-words font-display font-bold uppercase leading-none ${team === "them" ? "text-right" : ""} ${team === "us" ? "text-[var(--board-highlight,#fcd34d)]" : "text-white/80"}`}
+          />
           <span className="whitespace-nowrap text-xs text-white/80">
             F <span className="font-bold text-white">{fouls}</span>
             {bonus && <span className={`ml-1 rounded px-0.5 text-[0.6rem] font-bold uppercase text-black ${bonus === "Double bonus" ? "bg-[var(--board-highlight,#fcd34d)]" : "bg-white"}`}>{bonus === "Double bonus" ? "2x" : "Bonus"}</span>}
@@ -1976,8 +2004,13 @@ export default function BasketballCourtDisplay({ framed = false }: { /** Already
         {/* iPad portrait: a player on the floor has too many buttons for one line, so the name goes above them. */}
         <div className={`min-w-0 flex-1 ${spot ? "pad:portrait:order-first pad:portrait:flex pad:portrait:basis-full pad:portrait:items-center pad:portrait:justify-between pad:portrait:gap-2" : ""}`}>
           <div className={`flex min-w-0 items-baseline gap-2 ${tight ? "" : "pad:text-xl low:text-base"}`}>
-            <span className={`truncate font-bold leading-tight ${out ? "text-muted-foreground" : ""}`}>{nameOf(p.id)}</span>
-            <span className={`truncate text-xs text-muted-foreground ${spot ? "hidden pad:inline" : ""}`}>{out ? "Out of the game" : `${groupFor(p.id)?.one ?? ""}${p.big ? " · Big" : ""}`}</span>
+            {pad ? (
+              <span className={`truncate font-bold leading-tight ${out ? "text-muted-foreground" : ""}`}>{nameOf(p.id)}</span>
+            ) : (
+              // Phones: the whole name, a size or two smaller if it has to be; never cut.
+              <FitName text={nameOf(p.id)} sizes={[16, 15, 14, 13]} lines={1} shorten={false} className={`min-w-0 flex-1 break-words font-bold leading-tight ${out ? "text-muted-foreground" : ""}`} />
+            )}
+            <span className={`truncate text-xs text-muted-foreground ${spot ? "hidden pad:inline" : "max-w-[45%] shrink-0"}`}>{out ? "Out of the game" : `${groupFor(p.id)?.one ?? ""}${p.big ? " · Big" : ""}`}</span>
           </div>
           <div className="flex flex-wrap items-center gap-x-2 whitespace-nowrap text-sm leading-tight pad:shrink-0 pad:flex-nowrap">
             <span className="font-mono tabular-nums">{fmt(view.playedSec[p.id] ?? 0)}</span>
@@ -2116,8 +2149,7 @@ export default function BasketballCourtDisplay({ framed = false }: { /** Already
     act((s) => {
       let x = ids ? setFlexIds(s, ids) : s;
       if (choice !== undefined && canSetFlexMinutes(x)) {
-        x = setFlexMinutes(x, typeof choice === "number" ? choice : null);
-        x = { ...x, settings: { ...x.settings, flexShifts: choice === null ? 0 : Math.max(1, x.settings.flexShifts) } };
+        x = setFlexMinutes(x, typeof choice === "number" ? choice : null, choice === null ? 0 : Math.max(1, x.settings.flexShifts));
       }
       return x;
     });
@@ -2335,6 +2367,9 @@ export default function BasketballCourtDisplay({ framed = false }: { /** Already
       : []),
   ];
 
+  // Phones: "the lineup changed from the plan" has no row of its own; Rebalance and Keep sit in the sub line.
+  const planAsk = !pad && !!view.offPlan && view.phase !== "final" && !due && !inOvertime && !otNext;
+
   return (
     <div className="fixed inset-0 flex flex-col overflow-hidden bg-background text-foreground pad:fixed pad:inset-0 pad:min-h-0 pad:overflow-hidden pad:overscroll-none">
       {/* Phones: messages about the game, outside the page's scroll box (so never over anything in it): below it (CSS
@@ -2539,11 +2574,11 @@ export default function BasketballCourtDisplay({ framed = false }: { /** Already
         <div
           role="status"
           aria-live="assertive"
-          className={`flex shrink-0 items-center justify-between gap-2 px-3 ${flat || tight ? "py-1" : "py-1.5"} pad:flex-wrap pad:py-2 pad:min-h-[4.25rem] low:min-h-0 low:py-1 pad:gap-x-4 pad:px-5 pad:landscape:flex-nowrap ${
+          className={`flex shrink-0 items-center justify-between gap-2 px-3 ${planAsk && !flat ? "flex-wrap gap-y-1" : ""} ${flat || tight ? "py-1" : "py-1.5"} pad:flex-wrap pad:py-2 pad:min-h-[4.25rem] low:min-h-0 low:py-1 pad:gap-x-4 pad:px-5 pad:landscape:flex-nowrap ${
             due ? "sub-due bg-amber-400 text-black" : headsUp || pickFlexSoon ? "bg-amber-100 text-amber-950 dark:bg-amber-900/40 dark:text-amber-100" : "bg-muted/60"
           }`}
         >
-          <div className={`relative min-w-0 flex-1 text-sm leading-snug pad:flex-initial ${tight ? "" : "min-[400px]:text-base"} pad:text-lg pad:landscape:flex-1`}>
+          <div className={`relative min-w-0 flex-1 text-sm leading-snug pad:flex-initial ${planAsk && !flat ? "basis-full" : ""} ${tight ? "" : "min-[400px]:text-base"} pad:text-lg pad:landscape:flex-1`}>
             {alertsOver && <CourtAlerts place="over" quiet={due} alerts={courtAlerts} />}
             {due ? (
               <>
@@ -2576,7 +2611,7 @@ export default function BasketballCourtDisplay({ framed = false }: { /** Already
               <span className="text-muted-foreground">No more planned subs this half.</span>
             )}
           </div>
-          <div className={`flex shrink-0 gap-1.5 pad:gap-2 pad:flex-nowrap ${pad ? "" : "[&_button]:h-9 [&_button]:px-2.5"}`}>
+          <div className={`flex shrink-0 gap-1.5 pad:gap-2 pad:flex-nowrap ${pad ? "" : "[&_button]:h-9 [&_button]:px-2.5"} ${planAsk && !flat ? "ml-auto" : ""}`}>
             {due ? (
               <>
                 <Button onClick={subMade} className="h-10 bg-black text-white hover:bg-black/80 pad:h-11 pad:px-8">Sub made</Button>
@@ -2604,10 +2639,10 @@ export default function BasketballCourtDisplay({ framed = false }: { /** Already
               </Button>
             )}
             {/* A phone on its side: "the lineup changed from the plan" has no row of its own; its two answers sit here. */}
-            {flat && view.offPlan && !due && !inOvertime && !otNext && (
+            {planAsk && (
               <>
                 <Button variant="outline" onClick={() => setRebalanceOpen(true)} aria-label="The lineup changed from the plan. Rebalance rest of game" className="gap-1 border-sky-600 px-2.5 text-sky-900 dark:text-sky-100">
-                  <Scale className="h-4 w-4" /> <span className="max-[759px]:sr-only">Rebalance</span>
+                  <Scale className="h-4 w-4" /> <span className={flat ? "max-[759px]:sr-only" : ""}>Rebalance</span>
                 </Button>
                 <Button variant="ghost" onClick={() => setState({ ...(state ?? view), offPlan: false })} aria-label="Keep the plan" className="px-2">
                   <X className="h-4 w-4" />
@@ -2637,14 +2672,6 @@ export default function BasketballCourtDisplay({ framed = false }: { /** Already
       })()}
 
       {/* After subs the plan didn't call for: offer to even out the rest of the game. */}
-      {view.offPlan && view.phase !== "final" && !inOvertime && !otNext && !flat && !pad && (
-        // Phones upright: one short line, so the lists keep their room.
-        <div className={`flex h-11 shrink-0 items-center gap-2 border-b bg-sky-50 px-3 text-sky-950 dark:bg-sky-950/40 dark:text-sky-100 ${belowCourt}`}>
-          <span className="min-w-0 flex-1 text-sm font-semibold leading-tight">Changed from the plan</span>
-          <Button size="sm" onClick={() => setRebalanceOpen(true)} className="h-9 gap-1 px-2.5"><Scale className="h-4 w-4" /> Rebalance</Button>
-          <Button size="sm" variant="ghost" onClick={() => setState({ ...(state ?? view), offPlan: false })} aria-label="Keep the plan" className="h-9 w-9 px-0"><X className="h-4 w-4" /></Button>
-        </div>
-      )}
       {view.offPlan && view.phase !== "final" && !inOvertime && !otNext && pad && (
         <div className={`flex shrink-0 flex-wrap items-center justify-between gap-x-3 gap-y-1 border-b bg-sky-50 px-3 py-1.5 text-sky-950 pad:px-5 dark:bg-sky-950/40 dark:text-sky-100 ${belowCourt}`}>
           <span className="font-semibold">The lineup changed from the plan.</span>
@@ -2825,7 +2852,7 @@ export default function BasketballCourtDisplay({ framed = false }: { /** Already
         {/* Phones: who's in the game and the bench, side by side, as tappable rows (no drawn court). */}
         <div
           className={pad ? "contents" : "grid min-h-0 flex-1 overflow-hidden"}
-          style={pad ? undefined : lists.stacked ? { gridTemplateColumns: "minmax(0, 1fr)", rowGap: 8, alignContent: "start" } : { gridTemplateColumns: `${lists.inPx}px minmax(0, 1fr)`, columnGap: 8, alignContent: "start" }}
+          style={pad ? undefined : lists.stacked ? { gridTemplateColumns: "minmax(0, 1fr)", rowGap: 6, alignContent: "start" } : { gridTemplateColumns: `${lists.inPx}px minmax(0, 1fr)`, columnGap: 8, alignContent: "start" }}
         >
           {!pad && (
             <section className="flex min-h-0 flex-col gap-1" aria-label="On court">
@@ -2881,6 +2908,9 @@ export default function BasketballCourtDisplay({ framed = false }: { /** Already
                 ))}
                 {!pad && lists.pager === "cell" && <li className="flex min-h-0 gap-1.5">{benchPager()}</li>}
               </ul>
+              {!pad && lists.pager === "row" && (
+                <div className="flex shrink-0 gap-1.5" style={{ width: PAGER_ROW_PX, height: lists.rowPx }}>{benchPager()}</div>
+              )}
               {!pad && lists.pager === "strip" && (
                 <div className="flex shrink-0 flex-col gap-1.5" style={{ width: PAGER_PX, height: lists.benchRows * lists.rowPx + (lists.benchRows - 1) * 6 }}>{benchPager()}</div>
               )}
@@ -2893,7 +2923,7 @@ export default function BasketballCourtDisplay({ framed = false }: { /** Already
             the lists' space, so starting a drag or a tap moves nothing. Score and foul notes stay at the bottom. */}
         {!pad && <PhoneOutZone active={dragging !== null} bar={selected && onIds.has(selected) ? courtBar() : null} />}
         {!pad && !(selected && onIds.has(selected)) && dragging === null && courtBar() && (
-          <div className="fixed inset-x-0 bottom-[calc(3.5rem+env(safe-area-inset-bottom)+var(--court-alerts-h,0px))] z-20 flex h-14 items-center gap-2 border-t bg-background px-2">{courtBar()}</div>
+          <div className="fixed inset-x-0 bottom-[calc(3.5rem+var(--court-nav-pad,env(safe-area-inset-bottom))+var(--court-alerts-h,0px))] z-20 flex h-14 items-center gap-2 border-t bg-background px-2">{courtBar()}</div>
         )}
       </main>
       <DragOverlay dropAnimation={null} modifiers={[underFinger]}>
@@ -2913,9 +2943,9 @@ export default function BasketballCourtDisplay({ framed = false }: { /** Already
           className={`pointer-events-none fixed inset-x-0 ${
             // Over the selected player's bar on a phone (3.5rem tall), so the bar's buttons stay readable.
             !pad && page === "court" && selected && onIds.has(selected) && dragging === null
-              ? "bottom-[calc(7.25rem+env(safe-area-inset-bottom)+var(--court-alerts-h,0px))]"
-              : "bottom-[calc(4rem+env(safe-area-inset-bottom))] phone:bottom-[calc(4rem+env(safe-area-inset-bottom)+var(--court-alerts-h,0px))]"
-          } z-30 flex justify-center pad:bottom-[calc(4.75rem+env(safe-area-inset-bottom))]`}
+              ? "bottom-[calc(7.25rem+var(--court-nav-pad,env(safe-area-inset-bottom))+var(--court-alerts-h,0px))]"
+              : "bottom-[calc(4rem+var(--court-nav-pad,env(safe-area-inset-bottom)))] phone:bottom-[calc(4rem+var(--court-nav-pad,env(safe-area-inset-bottom))+var(--court-alerts-h,0px))]"
+          } z-30 flex justify-center pad:bottom-[calc(4.75rem+var(--court-nav-pad,env(safe-area-inset-bottom)))]`}
           aria-live="polite"
         >
           <span className="max-w-[90%] truncate rounded-full bg-foreground px-3 py-1 text-sm text-background shadow-lg"><span className="font-bold">{sync.activity.name}</span>: {sync.activity.change}</span>

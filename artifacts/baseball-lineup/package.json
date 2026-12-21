@@ -86,7 +86,10 @@
     "test:fit-pages": "node ./test/fit-pages.test.ts",
     "test:basketball-court-stats": "node ./test/basketball-court-stats.test.ts",
     "test:court-lists": "node ./test/court-lists.test.ts",
-    "test:basketball-fives-matrix": "node test/basketball-fives-matrix.test.ts"
+    "test:basketball-fives-matrix": "node ./test/basketball-fives-matrix.test.ts",
+    "test:basketball-turns": "node ./test/basketball-turns.test.ts",
+    "test:fit-name": "node ./test/fit-name.test.ts",
+    "test:standalone-viewport": "node ./test/standalone-viewport.test.ts"
   },
   "devDependencies": {
     "@dnd-kit/core": "^6.3.1",
