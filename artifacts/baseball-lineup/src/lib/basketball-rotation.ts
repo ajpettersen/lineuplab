@@ -119,6 +119,21 @@ export interface BasketballSettings {
   groupLayout?: GroupLayoutId;
   /** Overtimes added during the game, in minutes each (court display only). */
   overtimes?: number[];
+  /**
+   * Team fouls that put the other team in the bonus (Settings → Rotation).
+   * Only there when the team saved its own; missing = 7 and 10 a half, 5 a quarter.
+   */
+  bonus?: BonusRule;
+}
+
+/** Team fouls a period before the other team shoots free throws on every foul. */
+export interface BonusRule {
+  /** Halves: one-and-one from this many team fouls. */
+  oneAndOne: number;
+  /** Halves: two shots from this many (more than oneAndOne). */
+  double: number;
+  /** Quarters: two shots from this many. */
+  quarter: number;
 }
 
 export const DEFAULT_BASKETBALL_SETTINGS: BasketballSettings = {

@@ -1,6 +1,6 @@
-import { BookOpen, ListOrdered, MoreHorizontal, Users } from "lucide-react";
+import { BarChart3, BookOpen, ListOrdered, MoreHorizontal, Users } from "lucide-react";
 
-export type CourtPage = "court" | "players" | "subs" | "plays" | "more";
+export type CourtPage = "court" | "players" | "subs" | "plays" | "stats" | "more";
 
 const CourtIcon = () => (
   <svg viewBox="0 0 24 24" className="h-6 w-6" fill="none" stroke="currentColor" strokeWidth="2" strokeLinejoin="round" aria-hidden="true">
@@ -11,21 +11,27 @@ const CourtIcon = () => (
 
 const PAGES: { page: CourtPage; label: string; icon: React.ReactNode }[] = [
   { page: "court", label: "Court", icon: <CourtIcon /> },
-  { page: "players", label: "Players & fouls", icon: <Users className="h-6 w-6" /> },
+  { page: "players", label: "Players", icon: <Users className="h-6 w-6" /> },
   { page: "subs", label: "Subs", icon: <ListOrdered className="h-6 w-6" /> },
   { page: "plays", label: "Plays", icon: <BookOpen className="h-6 w-6" /> },
+  { page: "stats", label: "Stats", icon: <BarChart3 className="h-6 w-6" /> },
   { page: "more", label: "More", icon: <MoreHorizontal className="h-6 w-6" /> },
 ];
 
-/** The court display's bottom bar: always there, on every page. */
-export function CourtNav({ page, onPage }: { page: CourtPage; onPage: (page: CourtPage) => void }) {
+/**
+ * The court display's bottom bar: always there, on every page, below
+ * everything else (not over it: nothing on the court display scrolls).
+ * Stats is for coaches only.
+ */
+export function CourtNav({ page, onPage, stats = true }: { page: CourtPage; onPage: (page: CourtPage) => void; stats?: boolean }) {
+  const pages = PAGES.filter((p) => stats || p.page !== "stats");
   return (
     <nav
-      className="fixed inset-x-0 bottom-0 z-40 grid shrink-0 grid-cols-5 border-t bg-background pad:static"
-      style={{ paddingBottom: "env(safe-area-inset-bottom)" }}
+      className="relative z-40 order-2 grid shrink-0 border-t bg-background"
+      style={{ paddingBottom: "env(safe-area-inset-bottom)", gridTemplateColumns: `repeat(${pages.length}, minmax(0, 1fr))` }}
       aria-label="Court display"
     >
-      {PAGES.map((p) => {
+      {pages.map((p) => {
         const on = p.page === page;
         return (
           <button
@@ -33,7 +39,7 @@ export function CourtNav({ page, onPage }: { page: CourtPage; onPage: (page: Cou
             type="button"
             aria-current={on ? "page" : undefined}
             onClick={() => onPage(p.page)}
-            className={`flex h-14 flex-col items-center justify-center gap-0.5 border-t-4 px-0.5 text-center text-xs font-bold leading-tight pad:h-16 pad:text-sm low:h-14 ${
+            className={`flex h-14 flex-col items-center justify-center gap-0.5 border-t-4 px-0.5 text-center text-xs font-bold leading-tight pad:h-16 pad:text-sm low:h-14 [@media(orientation:landscape)_and_(max-height:579.98px)]:h-11 [@media(orientation:landscape)_and_(max-height:579.98px)]:flex-row [@media(orientation:landscape)_and_(max-height:579.98px)]:gap-1.5 [@media(orientation:landscape)_and_(max-height:579.98px)]:text-sm ${
               on ? "border-primary bg-primary/10 text-primary" : "border-transparent text-muted-foreground hover:bg-muted"
             }`}
           >

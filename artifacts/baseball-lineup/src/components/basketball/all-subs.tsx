@@ -1,6 +1,7 @@
 import { useEffect, useMemo, useState } from "react";
 import { ArrowLeftRight, ListOrdered, Scale, Trophy, X } from "lucide-react";
 import { Button } from "@/components/ui/button";
+import { FitPages } from "@/components/basketball/fit-pages";
 import { MinutesAtEnd, PlanDialog, SubPill } from "@/components/basketball/live-subs";
 import {
   applyRebalance,
@@ -38,6 +39,7 @@ export function AllSubs({
   onRebalance,
   onManual,
   onFlex,
+  phone = false,
 }: {
   view: LiveState;
   targets: Map<string, { targetSec: number }>;
@@ -47,6 +49,8 @@ export function AllSubs({
   onRebalance: () => void;
   onManual: () => void;
   onFlex: (() => void) | null;
+  /** Phones: nothing scrolls. The subs page, and minutes at the end are a tap away instead of below. */
+  phone?: boolean;
 }) {
   const periods = periodsOf(view.settings);
   const pregame = view.phase === "pregame";
@@ -61,6 +65,7 @@ export function AllSubs({
   const [picked, setPicked] = useState<{ row: number; id: string } | null>(null);
   const [note, setNote] = useState<string | null>(null);
   const [planOpen, setPlanOpen] = useState(false);
+  const [show, setShow] = useState<"subs" | "minutes">("subs");
   useEffect(() => {
     if (draft && draft.key !== key) {
       setDraft(null);
@@ -113,57 +118,7 @@ export function AllSubs({
     setDraft({ key: draft?.key ?? key, shifts: next });
   };
 
-  const status = pregame
-    ? "Before tip-off: the plan from the starting five."
-    : ended
-      ? "The game has ended."
-      : inOvertime
-        ? "Overtime: you choose the subs."
-        : view.phase === "halftime"
-          ? "Halftime."
-          : `${periodName(view.half, periods)} · ${fmt(view.clockSec)}`;
-
-  return (
-    <main className="flex flex-1 flex-col gap-3 p-3 pad:min-h-0 pad:p-5 low:gap-2 low:py-2">
-      <div className="flex shrink-0 flex-wrap items-center justify-between gap-2">
-        <div className="min-w-0">
-          <h2 className="font-display text-2xl font-bold uppercase leading-tight pad:text-3xl">Rest of the game</h2>
-          <p className="text-sm text-muted-foreground">{status}</p>
-        </div>
-        {editable && (
-          <div className="flex flex-wrap gap-2">
-            <Button variant="outline" className="h-11 gap-1" onClick={() => setPlanOpen(true)}><ListOrdered className="h-4 w-4" /> Change planned subs</Button>
-            <Button variant="outline" className="h-11 gap-1" onClick={onRebalance}><Scale className="h-4 w-4" /> Rebalance</Button>
-            <Button variant="outline" className="h-11 gap-1" onClick={onManual}><ArrowLeftRight className="h-4 w-4" /> Manual sub</Button>
-            {onFlex && <Button variant="outline" className="h-11 gap-1" onClick={onFlex}><Trophy className="h-4 w-4" /> Closing five</Button>}
-          </div>
-        )}
-      </div>
-
-      {note && <p className="shrink-0 rounded-md border border-primary/40 bg-primary/5 px-3 py-2 text-sm font-semibold">{note}</p>}
-
-      <div className="grid gap-3 pad:min-h-0 pad:flex-1 pad:landscape:grid-cols-[minmax(0,1.6fr)_minmax(0,1fr)] pad:portrait:grid-rows-[minmax(0,1fr)_auto]">
-        <section aria-label="Subs to come" className="flex flex-col gap-2 pad:min-h-0">
-          <div className="flex shrink-0 flex-wrap items-center justify-between gap-2 text-xs text-muted-foreground">
-            <span>On court now: <span className="font-semibold text-foreground">{now.map(nameOf).join(", ")}</span></span>
-            {editable && rows.some((r) => r.kind === "plan") && (picked ? (
-              <span>
-                Moving <span className="font-semibold text-foreground">{nameOf(picked.id)}</span>: tap another player at that sub time
-                <button type="button" className="ml-1 inline-flex h-8 w-8 items-center justify-center align-middle hover:text-foreground" onClick={() => setPicked(null)} aria-label="Cancel swap">
-                  <X className="h-4 w-4" />
-                </button>
-              </span>
-            ) : (
-              <span>Tap a player, then another at the same sub time, to swap them.</span>
-            ))}
-          </div>
-          {rows.length === 0 ? (
-            <p className="rounded-md border px-3 py-4 text-sm text-muted-foreground">
-              {ended ? "No more subs: the game has ended." : inOvertime ? "No planned subs in overtime. Use Manual sub." : "No more planned subs."}
-            </p>
-          ) : (
-            <ol className="divide-y overflow-y-auto overscroll-contain rounded-md border pad:min-h-0">
-              {rows.map((row, n) => {
+  const renderRow = (row: Row, n: number) => {
                 const ins = row.pairs.map((x) => x.in);
                 const changed = row.kind === "plan" && draft && JSON.stringify(row.five) !== JSON.stringify(base.shifts[row.k]);
                 const pickedHere = row.kind === "plan" && picked?.row === row.k;
@@ -217,7 +172,158 @@ export function AllSubs({
                     )}
                   </li>
                 );
-              })}
+  };
+
+  const status = pregame
+    ? "Before tip-off: the plan from the starting five."
+    : ended
+      ? "The game has ended."
+      : inOvertime
+        ? "Overtime: you choose the subs."
+        : view.phase === "halftime"
+          ? "Halftime."
+          : `${periodName(view.half, periods)} · ${fmt(view.clockSec)}`;
+
+  const planDialog = planOpen && (
+    <PlanDialog
+      key={key}
+      view={view}
+      targets={targets}
+      nameOf={nameOf}
+      notice={null}
+      saving={false}
+      onClose={() => setPlanOpen(false)}
+      onSave={(p) => { onSavePlan(p, "changed the planned subs"); setPlanOpen(false); setDraft(null); }}
+    />
+  );
+  const saveRow = draft && (
+    <div className="flex shrink-0 flex-wrap items-center gap-2">
+      <Button className="h-11" onClick={() => { onSavePlan({ shifts: draft.shifts, firstShift: base.firstShift }, "changed the planned subs"); setDraft(null); setPicked(null); }}>Save swaps</Button>
+      <Button variant="outline" className="h-11" onClick={() => { setDraft(null); setPicked(null); }}>Cancel</Button>
+      <span className="text-xs text-muted-foreground">Undo on Court puts the old plan back.</span>
+    </div>
+  );
+  if (phone) {
+    // On its side: title, actions and the Subs/Minutes switch on one line.
+    const small = "flex h-11 min-w-0 flex-col items-center justify-center gap-0.5 rounded-md border px-1 text-xs font-semibold leading-none hover:bg-muted landscape:h-9 landscape:flex-row landscape:gap-1 landscape:px-2";
+    const actions = (
+      <>
+        <button type="button" className={small} onClick={() => setPlanOpen(true)}><ListOrdered className="h-4 w-4" /> Change</button>
+        <button type="button" className={small} onClick={onRebalance}><Scale className="h-4 w-4" /> Rebalance</button>
+        <button type="button" className={small} onClick={onManual}><ArrowLeftRight className="h-4 w-4" /> Manual sub</button>
+        {onFlex && <button type="button" className={small} onClick={onFlex}><Trophy className="h-4 w-4" /> Closing five</button>}
+      </>
+    );
+    const toggle = (
+      <div className="flex shrink-0 overflow-hidden rounded-md border text-sm font-bold" role="radiogroup" aria-label="Subs or minutes">
+        {(["subs", "minutes"] as const).map((v) => (
+          <button key={v} type="button" role="radio" aria-checked={show === v} onClick={() => setShow(v)} className={`h-9 px-3 ${show === v ? "bg-primary text-primary-foreground" : "hover:bg-muted"}`}>
+            {v === "subs" ? "Subs" : "Minutes"}
+          </button>
+        ))}
+      </div>
+    );
+    return (
+      <main className="flex min-h-0 flex-1 flex-col gap-2 p-2">
+        <div className="flex shrink-0 items-center justify-between gap-2">
+          <div className="min-w-0 landscape:shrink-0">
+            <h2 className="font-display text-lg font-bold uppercase leading-tight">Rest of the game</h2>
+            <p className="truncate text-xs text-muted-foreground">{status}</p>
+          </div>
+          {editable && (
+            <div className={`hidden min-w-0 flex-1 gap-1.5 landscape:grid ${onFlex ? "grid-cols-4" : "grid-cols-3"}`}>{actions}</div>
+          )}
+          {toggle}
+        </div>
+        {editable && (
+          <div className={`grid shrink-0 gap-1.5 landscape:hidden ${onFlex ? "grid-cols-4" : "grid-cols-3"}`}>
+            {actions}
+          </div>
+        )}
+        {note && <p className="shrink-0 rounded-md border border-primary/40 bg-primary/5 px-3 py-1.5 text-sm font-semibold">{note}</p>}
+        {show === "subs" ? (
+          <>
+            <p className={`shrink-0 text-xs leading-snug text-muted-foreground ${picked ? "" : "landscape:hidden"}`}>
+              {picked ? (
+                <>
+                  Moving <span className="font-semibold text-foreground">{nameOf(picked.id)}</span>: tap another player at that sub time
+                  <button type="button" className="ml-1 inline-flex h-7 w-7 items-center justify-center align-middle hover:text-foreground" onClick={() => setPicked(null)} aria-label="Cancel swap">
+                    <X className="h-4 w-4" />
+                  </button>
+                </>
+              ) : (
+                <>On court now: <span className="font-semibold text-foreground">{now.map(nameOf).join(", ")}</span></>
+              )}
+            </p>
+            {rows.length === 0 ? (
+              <p className="rounded-md border px-3 py-4 text-sm text-muted-foreground">
+                {ended ? "No more subs: the game has ended." : inOvertime ? "No planned subs in overtime. Use Manual sub." : "No more planned subs."}
+              </p>
+            ) : (
+              <FitPages
+                // On its side, shorter: rows tighter and the players' pills 2rem tall.
+                items={rows.map((row, n) => ({ key: `${row.kind}-${n}`, node: <ol className="overflow-hidden rounded-md border landscape:[&_button]:min-h-8 landscape:[&_li]:space-y-1 landscape:[&_li]:py-1">{renderRow(row, n)}</ol> }))}
+                label="subs"
+                minColWidth={320}
+                maxCols={2}
+                resetKey={key}
+              />
+            )}
+            {saveRow}
+          </>
+        ) : (
+          <section aria-label="Minutes at the end" className="min-h-0 flex-1 overflow-hidden rounded-md border p-2">
+            <MinutesAtEnd players={available} projected={projection.sec} targets={targets} nameOf={nameOf} title={draft ? "Minutes at the end with these swaps" : "Minutes at the end, as planned"} columns="grid-cols-2 landscape:grid-cols-4" />
+            {projection.openSec > 0 && (
+              <p className="mt-2 text-xs text-muted-foreground">{fmt(projection.openSec)} of flex time isn't in anyone's total until you pick the closing five.</p>
+            )}
+          </section>
+        )}
+        {planDialog}
+      </main>
+    );
+  }
+  return (
+    <main className="flex flex-1 flex-col gap-3 p-3 pad:min-h-0 pad:p-5 low:gap-2 low:py-2">
+      <div className="flex shrink-0 flex-wrap items-center justify-between gap-2">
+        <div className="min-w-0">
+          <h2 className="font-display text-2xl font-bold uppercase leading-tight pad:text-3xl">Rest of the game</h2>
+          <p className="text-sm text-muted-foreground">{status}</p>
+        </div>
+        {editable && (
+          <div className="flex flex-wrap gap-2">
+            <Button variant="outline" className="h-11 gap-1" onClick={() => setPlanOpen(true)}><ListOrdered className="h-4 w-4" /> Change planned subs</Button>
+            <Button variant="outline" className="h-11 gap-1" onClick={onRebalance}><Scale className="h-4 w-4" /> Rebalance</Button>
+            <Button variant="outline" className="h-11 gap-1" onClick={onManual}><ArrowLeftRight className="h-4 w-4" /> Manual sub</Button>
+            {onFlex && <Button variant="outline" className="h-11 gap-1" onClick={onFlex}><Trophy className="h-4 w-4" /> Closing five</Button>}
+          </div>
+        )}
+      </div>
+
+      {note && <p className="shrink-0 rounded-md border border-primary/40 bg-primary/5 px-3 py-2 text-sm font-semibold">{note}</p>}
+
+      <div className="grid gap-3 pad:min-h-0 pad:flex-1 pad:landscape:grid-cols-[minmax(0,1.6fr)_minmax(0,1fr)] pad:portrait:grid-rows-[minmax(0,1fr)_auto]">
+        <section aria-label="Subs to come" className="flex flex-col gap-2 pad:min-h-0">
+          <div className="flex shrink-0 flex-wrap items-center justify-between gap-2 text-xs text-muted-foreground">
+            <span>On court now: <span className="font-semibold text-foreground">{now.map(nameOf).join(", ")}</span></span>
+            {editable && rows.some((r) => r.kind === "plan") && (picked ? (
+              <span>
+                Moving <span className="font-semibold text-foreground">{nameOf(picked.id)}</span>: tap another player at that sub time
+                <button type="button" className="ml-1 inline-flex h-8 w-8 items-center justify-center align-middle hover:text-foreground" onClick={() => setPicked(null)} aria-label="Cancel swap">
+                  <X className="h-4 w-4" />
+                </button>
+              </span>
+            ) : (
+              <span>Tap a player, then another at the same sub time, to swap them.</span>
+            ))}
+          </div>
+          {rows.length === 0 ? (
+            <p className="rounded-md border px-3 py-4 text-sm text-muted-foreground">
+              {ended ? "No more subs: the game has ended." : inOvertime ? "No planned subs in overtime. Use Manual sub." : "No more planned subs."}
+            </p>
+          ) : (
+            <ol className="divide-y overflow-y-auto overscroll-contain rounded-md border pad:min-h-0">
+              {rows.map(renderRow)}
             </ol>
           )}
           {draft && (

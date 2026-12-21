@@ -42,6 +42,13 @@ assert.deepEqual(board().score, { us: 4, them: 3 });
 assert.deepEqual(board().fouls, { us: 7, them: 10 });
 assert.deepEqual(board().bonus, { us: "Double bonus", them: "Bonus" });
 assert.deepEqual(board({ periods: 4, teamFouls: { "1": 5 }, oppFouls: {} }).bonus, { us: null, them: "Bonus" });
+// The team's own bonus numbers (court display settings.bonus); odd or missing ones mean 7 / 10 / 5.
+assert.deepEqual(board({ bonus: { oneAndOne: 8, double: 11, quarter: 4 } }).bonus, { us: "Bonus", them: null }, "their 10 is under our double; our 7 under our one-and-one");
+assert.deepEqual(board({ bonus: { oneAndOne: 5, double: 7, quarter: 4 } }).bonus, { us: "Double bonus", them: "Double bonus" });
+assert.deepEqual(board({ periods: 4, teamFouls: { "1": 4 }, oppFouls: { "1": 3 }, bonus: { oneAndOne: 7, double: 10, quarter: 4 } }).bonus, { us: null, them: "Bonus" });
+assert.deepEqual(board({ bonus: { oneAndOne: 9, double: 9, quarter: 5 } }).bonus, { us: "Double bonus", them: "Bonus" }, "double not above the one-and-one: the defaults");
+assert.deepEqual(board({ bonus: "seven" }).bonus, { us: "Double bonus", them: "Bonus" }, "junk: the defaults");
+assert.deepEqual(board({ bonus: null }).bonus, { us: "Double bonus", them: "Bonus" });
 
 // Scoring: newest first, the running score, time left, and the minus folded in.
 assert.deepEqual(board().recent, [

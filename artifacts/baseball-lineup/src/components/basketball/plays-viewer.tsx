@@ -84,6 +84,8 @@ export function PlaysViewer({
   const [autoPlay, setAutoPlay] = useState(false);
   const [slow, setSlow] = useState(false);
   const [showAll, setShowAll] = useState(false);
+  // Phones: a play's notes lie over its drawing, a tap away.
+  const [notesOpen, setNotesOpen] = useState(false);
   // Drawing here: what's open in the editor, and a drawing that isn't saved yet
   // (it survives closing Plays, so a timeout running out doesn't lose it).
   const [editing, setEditing] = useState<PlayDraft | "new" | null>(null);
@@ -312,15 +314,15 @@ export function PlaysViewer({
   }, [open, onClose, steps, editing, anim !== null, step]); // eslint-disable-line react-hooks/exhaustive-deps
 
   if (!open) return null;
-  // iPad: a screenful of plays at a time instead of scrolling.
-  const perPage = !pad ? plays.length || 1 : landscape ? 8 : 6;
+  // A screenful of plays at a time instead of scrolling (phones: four).
+  const perPage = !pad ? 4 : landscape ? 8 : 6;
   const pages = Math.max(1, Math.ceil(plays.length / perPage));
   const at = Math.min(listPage, pages - 1);
   const shown = plays.slice(at * perPage, (at + 1) * perPage);
   return (
     <div
       // Everything but the court display's bottom bar (h-14, h-16 on iPad). Outside a game: the whole screen.
-      className={standalone ? "fixed inset-0 z-40 flex flex-col bg-background pb-[env(safe-area-inset-bottom)]" : "fixed inset-x-0 bottom-[calc(3.5rem+1px+env(safe-area-inset-bottom))] top-0 z-30 flex flex-col bg-background pad:bottom-[calc(4rem+1px+env(safe-area-inset-bottom))] low:bottom-[calc(3.5rem+1px+env(safe-area-inset-bottom))]"}
+      className={standalone ? "fixed inset-0 z-40 flex flex-col bg-background pb-[env(safe-area-inset-bottom)]" : "fixed inset-x-0 bottom-[calc(3.5rem+1px+env(safe-area-inset-bottom))] [@media(orientation:landscape)_and_(max-height:579.98px)]:bottom-[calc(2.75rem+1px+env(safe-area-inset-bottom))] top-0 z-30 flex flex-col bg-background pad:bottom-[calc(4rem+1px+env(safe-area-inset-bottom))] low:bottom-[calc(3.5rem+1px+env(safe-area-inset-bottom))]"}
       style={{ paddingTop: "env(safe-area-inset-top)" }}
       role="region"
       aria-label="Plays"
@@ -387,7 +389,7 @@ export function PlaysViewer({
           onSave={(d) => save.mutate(d)}
         />
       ) : !play ? (
-        <div className="flex min-h-0 flex-1 flex-col overflow-y-auto p-3 pad:overflow-hidden pad:p-5">
+        <div className="flex min-h-0 flex-1 flex-col overflow-hidden p-3 pad:p-5">
           {draft && (
             <button
               type="button"
@@ -403,33 +405,132 @@ export function PlaysViewer({
           ) : plays.length === 0 ? (
             <p className="text-muted-foreground">No plays yet. {canEdit ? "Tap Draw a play to make one." : "A coach can draw them here or in Settings → Plays."}</p>
           ) : (
-            <ul className="grid grid-cols-2 gap-3 pad:min-h-0 pad:flex-1 pad:landscape:grid-cols-4 pad:landscape:grid-rows-2 pad:portrait:grid-rows-3">
+            <ul className="grid min-h-0 flex-1 grid-cols-2 grid-rows-2 gap-3 landscape:grid-cols-4 landscape:grid-rows-1 pad:landscape:grid-rows-2 pad:portrait:grid-rows-3">
               {shown.map((p) => (
                 <li key={p.id} className="min-h-0">
                   <button
                     type="button"
                     onClick={() => show(p.id)}
-                    className="w-full overflow-hidden rounded-md border text-left hover:border-primary pad:flex pad:h-full pad:flex-col"
+                    className="flex h-full w-full flex-col overflow-hidden rounded-md border text-left hover:border-primary"
                   >
-                    <div className="aspect-[500/470] w-full pad:aspect-auto pad:min-h-0 pad:flex-1 pad:p-1">
+                    <div className="min-h-0 w-full flex-1 p-1">
                       <PlayDiagram data={p.data} groupLayout={p.groupLayout} />
                     </div>
-                    <div className="truncate border-t px-2 py-2 text-lg font-bold">{p.name}</div>
+                    <div className="shrink-0 truncate border-t px-2 py-1.5 text-base font-bold pad:py-2 pad:text-lg">{p.name}</div>
                   </button>
                 </li>
               ))}
             </ul>
           )}
           {pages > 1 && (
-            <div className="flex shrink-0 items-center justify-center gap-4 pt-3">
+            <div className="flex shrink-0 items-center justify-center gap-4 pt-2 pad:pt-3">
               <Button variant="outline" className="gap-1" disabled={at === 0} onClick={() => setListPage(at - 1)}><ChevronLeft className="h-5 w-5" /> Back</Button>
               <span className="font-semibold tabular-nums">{at + 1} of {pages}</span>
               <Button variant="outline" className="gap-1" disabled={at >= pages - 1} onClick={() => setListPage(at + 1)}>More plays <ChevronRight className="h-5 w-5" /></Button>
             </div>
           )}
         </div>
+      ) : !pad ? (
+        // Phones: the play and its buttons fit the screen, nothing scrolls. On its side, the buttons go beside it.
+        <div className="grid min-h-0 flex-1 grid-rows-[minmax(0,1fr)_auto] gap-2 overflow-hidden p-2 landscape:grid-cols-[minmax(0,1fr)_15rem] landscape:grid-rows-1">
+          <div className="relative flex min-h-0 items-center justify-center [container-type:size]">
+            <div className="aspect-[584/470] w-[min(100cqw,calc(100cqh*584/470))]">
+              <PlayDiagram viewBox={COURT_WITH_BENCH_VIEWBOX} data={play.data} groupLayout={play.groupLayout} names={namesBySpot} tokenScale={1.25} big {...view} positions={{ ...view.positions, ...moved }} tokenProps={dragProps}>
+                <BenchMarker side={benchSide} onPick={onBenchSide} />
+              </PlayDiagram>
+            </div>
+            {notesOpen && play.notes && (
+              <div className="absolute inset-0 overflow-hidden rounded-md border bg-background/95 p-3 text-base whitespace-pre-wrap" role="note">
+                {play.notes}
+              </div>
+            )}
+          </div>
+          <div className="flex min-h-0 flex-col justify-end gap-1.5">
+            {hasSteps && (
+              <>
+                <div className="text-xs font-semibold text-muted-foreground">
+                  {anim ? `Step ${anim.step} of ${steps}…` : step === 0 ? "Set up" : step >= steps ? "Done" : `After step ${step} of ${steps}`}
+                </div>
+                <div className="grid grid-cols-[minmax(0,2fr)_repeat(3,minmax(0,1fr))] gap-1.5">
+                  <Button className="h-11 gap-1 px-2" onClick={anim && autoPlay ? stop : playAll}>
+                    {anim && autoPlay ? <><Pause className="h-5 w-5" /> Stop</> : <><Play className="h-5 w-5" /> Play</>}
+                  </Button>
+                  <Button
+                    variant="outline"
+                    className="h-11 px-0"
+                    aria-label="Back a step"
+                    disabled={step === 0 && !anim}
+                    onClick={() => {
+                      stop();
+                      setShowAll(false);
+                      setMoved({});
+                      setStep((s2) => Math.max(0, (anim ? anim.step - 1 : s2) - (anim ? 0 : 1)));
+                    }}
+                  >
+                    <ChevronLeft className="h-5 w-5" />
+                  </Button>
+                  <Button variant="outline" className="h-11 px-0" aria-label="Next step" disabled={!!anim || step >= steps} onClick={() => playStep(step + 1)}>
+                    <ChevronRight className="h-5 w-5" />
+                  </Button>
+                  <Button
+                    variant="outline"
+                    className="h-11 px-0"
+                    aria-label="Start over"
+                    disabled={step === 0 && !anim && !showAll && Object.keys(moved).length === 0}
+                    onClick={() => {
+                      stop();
+                      setStep(0);
+                      setShowAll(false);
+                      setMoved({});
+                    }}
+                  >
+                    <RotateCcw className="h-4 w-4" />
+                  </Button>
+                </div>
+              </>
+            )}
+            <div className="flex flex-wrap gap-1.5 text-xs">
+              {hasSteps && (
+                <>
+                  <button type="button" aria-pressed={slow} className={`h-9 rounded-md border px-2 font-semibold ${slow ? "bg-primary text-primary-foreground" : ""}`} onClick={() => setSlow(!slow)}>Slow</button>
+                  <button
+                    type="button"
+                    aria-pressed={showAll}
+                    className={`h-9 rounded-md border px-2 font-semibold ${showAll ? "bg-primary text-primary-foreground" : ""}`}
+                    onClick={() => {
+                      stop();
+                      setStep(0);
+                      setShowAll((v) => !v);
+                    }}
+                  >
+                    All lines
+                  </button>
+                </>
+              )}
+              {play.notes && (
+                <button type="button" aria-pressed={notesOpen} className={`h-9 rounded-md border px-2 font-semibold ${notesOpen ? "bg-primary text-primary-foreground" : ""}`} onClick={() => setNotesOpen((v) => !v)}>Notes</button>
+              )}
+              {Object.keys(moved).length > 0 && (
+                <button type="button" className="h-9 rounded-md border px-2 font-semibold" onClick={() => setMoved({})}>Put them back</button>
+              )}
+              {canEdit && (
+                <button type="button" className="flex h-9 items-center gap-1 rounded-md border px-2 font-semibold" onClick={() => openEditor(showDraft && draft ? draft : { id: play.id, name: play.name, notes: play.notes, groupLayout: play.groupLayout, data: play.data })}>
+                  <Pencil className="h-3.5 w-3.5" /> {showDraft ? "Keep drawing" : "Draw on it"}
+                </button>
+              )}
+              {canEdit && showDraft && draft && (
+                <>
+                  <button type="button" className="h-9 rounded-md border px-2 font-semibold" onClick={() => { setDraft(null); show(null); }}>Discard</button>
+                  <button type="button" className="flex h-9 items-center gap-1 rounded-md bg-primary px-2 font-semibold text-primary-foreground disabled:opacity-60" disabled={save.isPending} onClick={() => save.mutate(draft)}>
+                    {save.isPending && <Loader2 className="h-3.5 w-3.5 animate-spin" />} Save play
+                  </button>
+                </>
+              )}
+            </div>
+          </div>
+        </div>
       ) : (
-        <div className="grid min-h-0 flex-1 gap-4 overflow-y-auto p-3 pad:overflow-hidden pad:p-5 pad:landscape:grid-cols-[minmax(0,1fr)_18rem] pad:landscape:grid-rows-1 pad:portrait:grid-rows-[minmax(0,1fr)_auto]">
+        <div className="grid min-h-0 flex-1 gap-4 overflow-hidden p-3 pad:p-5 pad:landscape:grid-cols-[minmax(0,1fr)_18rem] pad:landscape:grid-rows-1 pad:portrait:grid-rows-[minmax(0,1fr)_auto]">
           <div className="flex min-h-0 items-center justify-center">
             <div className="aspect-[584/470] max-h-full w-full max-w-[min(100%,calc((100dvh-12rem)*584/470))] pad:aspect-auto pad:h-full pad:max-w-none">
               <PlayDiagram viewBox={COURT_WITH_BENCH_VIEWBOX} data={play.data} groupLayout={play.groupLayout} names={namesBySpot} tokenScale={1.25} big {...view} positions={{ ...view.positions, ...moved }} tokenProps={dragProps}>
