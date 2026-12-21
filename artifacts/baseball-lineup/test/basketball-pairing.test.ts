@@ -1,7 +1,8 @@
 import assert from "node:assert/strict";
 import { buildRotation, DEFAULT_BASKETBALL_SETTINGS, type BasketballPlayer } from "../src/lib/basketball-rotation.ts";
 import { pairingProblems } from "../src/lib/basketball-pairing.ts";
-import { fixOrderForRules, orderViolations } from "../src/lib/basketball-pairing-fix.ts";
+import { fixFivesForRules, fixOrderForRules, orderViolations } from "../src/lib/basketball-pairing-fix.ts";
+import { fivesOrder, homeSpots } from "../src/lib/basketball-fives.ts";
 
 const guards: BasketballPlayer[] = ["g1", "g2", "g3", "g4"].map((id) => ({ id, name: id, role: "guard", position: null }));
 const fronts: BasketballPlayer[] = ["f1", "f2", "f3", "f4", "f5"].map((id) => ({ id, name: id, role: "front" }));
@@ -46,6 +47,25 @@ const order = players.map((p) => p.id);
   const fixed = fixOrderForRules({ players, settings, order, pairing }, 200);
   assert.ok(fixed.after > 0, "can't be met: some breaks remain");
   assert.ok(fixed.after <= fixed.before);
+}
+
+// The coach's two fives, 2 at a time: "Fix order for rules" trades players of the same group, so everyone stays at a
+// spot of theirs, and the plan it leaves breaks fewer rules than before (here none).
+{
+  const A = ["a1", "a2", "a3", "a4", "a5"];
+  const B = ["b1", "b2", "b3", "b4", "b5"];
+  const players = [...A, ...B].map((id) => ({ id, name: id, role: (Number(id[1]) <= 2 ? "guard" : "front") as "guard" | "front" }));
+  const settings = { halfMinutes: 20, shiftMinutes: 2.5, guardSpots: 2, frontSpots: 3, flexShifts: 0, subSize: 2, groupLayout: "guards-front" as const };
+  const fives = { first: A, second: B, extras: [] };
+  const input = { players, settings, pairing: { neverTogether: [["a1", "a2"]] as [string, string][], atLeastOne: [] } };
+  const fixed = fixFivesForRules(fives, input);
+  assert.ok(fixed.before > 0, "a1 and a2 start together");
+  assert.equal(fixed.after, 0, "every shift follows the rule");
+  const guards = [...fixed.fives.first.slice(0, 2), ...fixed.fives.second.slice(0, 2)].sort();
+  assert.deepEqual(guards, ["a1", "a2", "b1", "b2"], "guards still play 1 and 2");
+  assert.equal(orderViolations({ ...input, order: fivesOrder(fixed.fives), homes: homeSpots(fixed.fives) }), 0);
+  // Nothing to fix: the same fives back.
+  assert.equal(fixFivesForRules(fixed.fives, input).fives, fixed.fives);
 }
 
 console.log("basketball-pairing: all checks passed");

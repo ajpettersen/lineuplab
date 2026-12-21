@@ -3,13 +3,15 @@ import { Wrench } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import type { RotationInput } from "@/lib/basketball-rotation";
 import { hasPairingRules } from "@/lib/basketball-pairing";
-import { fixOrderForRules, orderViolations } from "@/lib/basketball-pairing-fix";
+import { fixFivesForRules, fixOrderForRules, orderViolations } from "@/lib/basketball-pairing-fix";
+import type { Fives } from "@/lib/basketball-fives";
 
 /**
  * Set Lineup / Bench Sheet: when this starting order breaks a pairing rule,
- * offer to find one that doesn't (and say so plainly if none exists).
+ * offer to find one that doesn't (and say so plainly if none exists). With the
+ * coach's two fives (`fives`), players trade places in those instead.
  */
-export function FixOrderForRules({ input, onOrder, disabled }: { input: RotationInput; onOrder: (order: string[]) => void; disabled?: boolean }) {
+export function FixOrderForRules({ input, onOrder, fives, onFives, disabled }: { input: RotationInput; onOrder: (order: string[]) => void; fives?: Fives; onFives?: (fives: Fives) => void; disabled?: boolean }) {
   const [result, setResult] = useState<string | null>(null);
   const breaks = useMemo(() => (hasPairingRules(input.pairing) ? orderViolations(input) : 0), [input]);
   if (!hasPairingRules(input.pairing) || (breaks === 0 && !result)) return null;
@@ -23,8 +25,11 @@ export function FixOrderForRules({ input, onOrder, disabled }: { input: Rotation
           className="gap-1"
           disabled={disabled}
           onClick={() => {
-            const fixed = fixOrderForRules(input);
-            if (fixed.after < fixed.before) onOrder(fixed.order);
+            const fixed = fives && onFives ? fixFivesForRules(fives, input) : fixOrderForRules(input);
+            if (fixed.after < fixed.before) {
+              if ("fives" in fixed) onFives?.(fixed.fives);
+              else onOrder(fixed.order);
+            }
             setResult(
               fixed.after === 0
                 ? "Reordered: every shift now follows your pairing rules."

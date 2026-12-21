@@ -220,13 +220,11 @@ function SetLineupDialog({
 
   const present = players.filter((p) => !absent.has(p.id));
   const queues = groupedQueues(players, setup.settings, order, [...absent]);
-  // Season priority: who's behind gets the starts and the extra time (with "why" notes).
   const absentList = useMemo(() => [...absent], [absent]);
   const prioritySettings = useMemo(
     () => ({ ...setup.settings, subSize: subSize || 2, shiftMinutes: validShift ? shiftMinutes : setup.settings.shiftMinutes, ...flexSettings(flex, setup) }),
     [setup, subSize, shiftMinutes, validShift, flex],
   );
-  const priority = useSeasonPriority(players, prioritySettings, order, absentList);
   // The coach sets the two fives, at any subs at a time (that only decides how they rotate: five
   // at a time they trade places, 1–4 at a time the bench player at a spot goes in for the starter
   // at that spot). Until they change something, they follow the starting order; whoever is out
@@ -240,6 +238,10 @@ function SetLineupDialog({
     return fivesSet ? settleFives(fivesSet, present.map((p) => p.id)) : fivesFromOrder(players, setup.settings, order, absentList, spotsPicked);
     // eslint-disable-next-line react-hooks/exhaustive-deps -- `present` is players minus absentList
   }, [byFives, fivesSet, players, setup, order, absentList, spotsPicked]);
+  // Five at a time trades the fives, whoever is behind: no notes or rule fixes there.
+  // Season priority: who's behind gets the starts and the extra time (with "why" notes).
+  const fivesTurn = fives && subSize < 5 ? fives : null;
+  const priority = useSeasonPriority(players, prioritySettings, order, absentList, fivesTurn);
   const preview = useMemo(
     () =>
       fives && validShift
@@ -436,10 +438,12 @@ function SetLineupDialog({
                 <Shuffle className="h-4 w-4" /> Reshuffle
               </Button>
               <SeasonPriorityButton ready={priority.ready} onClick={() => { const next = priority.prioritize(); if (next) changeOrder(next); }} />
-              {!keepPlan && !byFives && (
+              {!keepPlan && (!byFives || (fivesTurn && subSize > 0)) && (
                 <FixOrderForRules
-                  input={{ players, settings: prioritySettings, order, absentIds: absentList, pairing: { neverTogether: setup.rules.neverTogether ?? [], atLeastOne: setup.rules.atLeastOne ?? [] } }}
+                  input={{ players, settings: prioritySettings, order: fivesTurn ? fivesOrder(fivesTurn) : order, homes: fivesTurn ? homeSpots(fivesTurn) : undefined, absentIds: absentList, pairing: { neverTogether: setup.rules.neverTogether ?? [], atLeastOne: setup.rules.atLeastOne ?? [] } }}
                   onOrder={setOrder}
+                  fives={fivesTurn ?? undefined}
+                  onFives={setFives}
                 />
               )}
             </div>
@@ -473,7 +477,7 @@ function SetLineupDialog({
                 {present.length === 5 ? "Only 5 here, so nobody subs." : `Only ${present.length} here, so ${present.length - 5} go in at a time and the rest stay on. Who stays changes each sub, so everyone plays about the same.`}
               </p>
             )}
-            {!fives && !keepPlan && <SeasonPriorityNotes notes={priority.notes} />}
+            {!keepPlan && (!fives || (fivesTurn && subSize > 0)) && <SeasonPriorityNotes notes={priority.notes} />}
           </div>
 
           <div className="grid gap-4 sm:grid-cols-2">

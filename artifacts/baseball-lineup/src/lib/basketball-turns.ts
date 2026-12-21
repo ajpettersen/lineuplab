@@ -38,7 +38,9 @@ export interface TurnsInput {
 const USUAL = [0, 3, 1, 4, 2];
 const SPOTS = [0, 1, 2, 3, 4];
 const EPS = 1e-6;
-const [SP, OP, XT] = [2, 1, 1]; // WIP: how much long stretches off and on count
+/** How much a long stretch off counts, by default and when that leaves the minutes uneven. A long stretch on: half. */
+const LONG = 4;
+const LONG_LIGHT = 2;
 
 /** The game up to some shift, one way it could go. */
 interface Way {
@@ -53,16 +55,19 @@ interface Way {
 /** Everyone should end with at least `low` minutes and at most `high`. */
 interface Aim { low: number; high: number }
 
-const found = new Map<string, string[][]>();
+/** By place in line, not by name: trading two players who play alike asks the same question again. */
+const found = new Map<string, number[][]>();
 
 /** The five at spots 1–5 for the current shift and each one after it. */
 export function planTurns(input: TurnsInput): string[][] {
-  const key = JSON.stringify(input);
+  const ids = [...input.on, ...input.bench];
+  const each = ids.map((id) => [input.homes[id] ?? 0, input.starters.includes(id), input.groupOf[id] ?? "", input.played?.[id] ?? 0, input.ago?.[id] ?? null, !!input.nextIn?.includes(id)]);
+  const key = JSON.stringify([input.on.length, each, input.spotGroups, !!input.ago, input.lengths, input.size]);
   const known = found.get(key);
-  if (known) return known;
+  if (known) return known.map((five) => five.map((i) => ids[i]));
   const plan = work(input);
   if (found.size >= 100) found.clear();
-  found.set(key, plan);
+  found.set(key, plan.map((five) => five.map((id) => ids.indexOf(id))));
   return plan;
 }
 
@@ -95,8 +100,12 @@ function work({ on, bench, homes, starters, spotGroups, groupOf, played = {}, ag
   // Straight round and round, nobody sits longer than this or stays on longer than that; more costs, more each time.
   const fairSit = Math.ceil((n - 5) / most);
   const fairStay = Math.ceil(5 / most);
-  const longSit = (k: number) => SP * Math.max(0, k - fairSit);
-  const longStay = (k: number) => OP * Math.max(0, k - fairStay);
+  /** The last look: nothing but minutes counts, and `strain` counts who still has to change instead of how soon. */
+  let minutesOnly = false;
+  let count = false;
+  let longCost = most === 1 ? LONG_LIGHT : LONG;
+  const longSit = (k: number) => longCost * Math.max(0, k - fairSit);
+  const longStay = (k: number) => (longCost / 2) * Math.max(0, k - fairStay);
   const better = (a: Way, b: Way) => spread(a) < spread(b) - EPS || (spread(a) <= spread(b) + EPS && a.cost < b.cost);
   // Written with plain loops and reused lists: this runs a few hundred thousand times for one plan.
   const mins: number[] = Array(n).fill(0);
@@ -112,6 +121,7 @@ function work({ on, bench, homes, starters, spotGroups, groupOf, played = {}, ag
     const left = total - gone[t];
     let far = 0;
     let tight = 0;
+    let waiting = 0;
     let cover = 0;
     let benched = 0;
     let onNow = 0;
@@ -137,11 +147,15 @@ function work({ on, bench, homes, starters, spotGroups, groupOf, played = {}, ag
       const spare = left - wait(t, j) - needs[j];
       if (spare < 0) far -= spare;
       tight += 1 / (1 + (spare > 0 ? spare : 0) / shift);
+      waiting++;
     }
     for (let j = 0; j < onNow; j++) {
       const spare = rooms[j] - wait(t, j);
       if (spare < 0) far -= spare;
-      if (rooms[j] < left) tight += 1 / (1 + (spare > 0 ? spare : 0) / shift);
+      if (rooms[j] < left) {
+        tight += 1 / (1 + (spare > 0 ? spare : 0) / shift);
+        waiting++;
+      }
     }
     // The ones with a spot need this much of what's left there; what they can't fill is for the extras.
     if (paired) {
@@ -150,12 +164,15 @@ function work({ on, bench, homes, starters, spotGroups, groupOf, played = {}, ag
         const need = Math.max(0, low - mins[a]) + Math.max(0, low - mins[b]);
         const room = Math.max(0, high - mins[a]) + Math.max(0, high - mins[b]);
         if (need > left) far += need - left;
-        if (need > 0) tight += 1 / (1 + Math.max(0, left - need) / shift);
+        if (need > 0) {
+          tight += 1 / (1 + Math.max(0, left - need) / shift);
+          waiting++;
+        }
         if (room < left) open += left - room;
       }
       if (open > cover) far += open - cover;
     }
-    return (far / shift) * 40 + tight * 3;
+    return (far / shift) * 40 + (count ? waiting : tight) * 3;
   };
   const paired = owners.every((own) => own.length === 2);
   /** From the end of shift t to the sub where the j-th in line can go. */
@@ -212,7 +229,7 @@ function work({ on, bench, homes, starters, spotGroups, groupOf, played = {}, ag
           }
           if (set.includes(0) && set.includes(1)) step += 2;
           if (set.includes(3) && set.includes(4)) step += 2;
-          for (const ins of fills(set, benched, way)) {
+          for (const ins of fills(set, benched, way, t === 1 ? due.filter((i) => home[i] < 0) : [])) {
             let cost = step;
             if (t === 1) for (const i of due) if (!ins.includes(i)) cost += 100;
             for (let k = 0; k < set.length; k++) {
@@ -223,7 +240,7 @@ function work({ on, bench, homes, starters, spotGroups, groupOf, played = {}, ag
               isOn[inn] = true;
               cost += off[inn][set[k]] - long[benched.indexOf(inn)];
             }
-            options.push({ way, set, ins, cost, rank: cost + uneven(t) * smooth + strain(t, aim) });
+            options.push({ way, set, ins, cost, rank: (minutesOnly ? 0 : cost) + uneven(t) * smooth + strain(t, aim) });
             for (let k = 0; k < set.length; k++) {
               const [out, inn] = [way.at[set[k]], ins[k]];
               mins[out] += lengths[t];
@@ -269,15 +286,17 @@ function work({ on, bench, homes, starters, spotGroups, groupOf, played = {}, ag
   };
 
   /**
-   * Who could go in at these spots, the likeliest few ways. A spot's own bench player goes in there, or an
-   * extra; a spot with nobody of its own on the bench is covered by an extra or one of the first five.
+   * Who could go in at these spots, the likeliest few ways. For a starter it's always the bench player at that
+   * spot; for the bench player, the starter again or an extra. A spot with nobody of its own on the bench is
+   * covered by an extra or one of the first five. Someone
+   * who hasn't played yet only goes in at their own spot (fewer than 10 here, they may cover others later).
    */
-  const fills = (set: number[], benched: number[], way: Way): number[][] => {
+  const fills = (set: number[], benched: number[], way: Way, late: number[]): number[][] => {
     let list: { ins: number[]; score: number }[] = [{ ins: [], score: 0 }];
     for (const spot of set) {
-      const own = benched.some((i) => home[i] === spot);
-      let can = benched.filter((i) => home[i] < 0 || (own ? home[i] === spot : first[i]));
-      if (can.length === 0) can = benched;
+      const own = benched.find((i) => home[i] === spot);
+      let can = own !== undefined && first[way.at[spot]] ? [own, ...late] : benched.filter((i) => home[i] < 0 || (own === undefined ? first[i] : home[i] === spot));
+      if (can.length === 0) can = benched.filter((i) => way.mins[i] > EPS || home[i] === spot);
       const next: typeof list = [];
       for (const x of list) for (const i of can) {
         if (!x.ins.includes(i)) next.push({ ins: [...x.ins, i], score: x.score + benched.indexOf(i) + off[i][spot] + (way.since[i] > way.since[way.at[spot]] ? 1 : 0) });
@@ -296,17 +315,40 @@ function work({ on, bench, homes, starters, spotGroups, groupOf, played = {}, ag
   // A quick look first. If that's not even enough, look much further (and from a few sides: aiming a little low
   // sometimes finds what aiming right misses), but not for long where it's nowhere near. Mid-game there are only
   // more quick looks: this runs while the coach is tapping, on a phone.
+  // Two quick looks from the start of a game, since the better of the two also has shorter stretches.
   let best = search(exact, 40, 0.6);
-  const tries: [Aim, number, number][] = [[around, 40, 0.6]];
-  if (ago) tries.push([below, 40, 0.6], [around, 40, 0.1], [around, 40, 2]);
-  else {
-    const [keep, smooth] = spread(best) >= shift * 2.5 ? [100, 0.6] : most === 1 ? [1000, 0.1] : [200, 0.3];
-    for (const x of [around, below, exact]) tries.push([x, keep, smooth]);
-  }
-  for (const [x, keep, smooth] of tries) {
-    if (spread(best) <= EPS && !(XT && keep === 40 && !ago)) break;
-    const w = search(x, keep, smooth);
+  const look = (aim: Aim, keep: number, smooth: number) => {
+    const w = search(aim, keep, smooth);
     if (better(w, best)) best = w;
+  };
+  const isUneven = () => spread(best) > EPS;
+  if (!ago || isUneven()) look(around, 40, 0.6);
+  if (ago) {
+    for (const [aim, smooth] of [[below, 0.6], [around, 0.1], [around, 2]] as [Aim, number][]) if (isUneven()) look(aim, 40, smooth);
+  } else if (isUneven()) {
+    const [keep, smooth] = spread(best) >= shift * 2.5 ? [100, 0.6] : most === 1 ? [1000, 0.1] : [200, 0.3];
+    if (most > 1) {
+      longCost = LONG_LIGHT;
+      for (const aim of [exact, around]) if (isUneven()) look(aim, 40, 0.6);
+    }
+    const deep = () => {
+      minutesOnly = count = false;
+      for (const aim of [around, below, exact]) if (isUneven()) look(aim, keep, smooth);
+    };
+    const minutes = (looks: [Aim, number, number][]) => {
+      minutesOnly = true;
+      count = most === 1;
+      for (const [aim, wide, smooth] of looks) if (isUneven()) look(aim, wide, smooth);
+    };
+    if (most === 1) {
+      deep();
+      minutes([[around, 300, 0], [exact, 1000, 0], [around, 1000, 0], [exact, 1000, 0.1]]);
+    } else {
+      // More choices each sub, so a wide look takes longer: the short one that only counts minutes goes first.
+      minutes([[exact, 100, 1], [around, 100, 1]]);
+      deep();
+      minutes([[exact, 400, 0.3]]);
+    }
   }
   const plan: string[][] = [];
   for (let w: Way | null = best; w; w = w.from) plan.unshift(w.at.map((i) => ids[i]));
