@@ -322,7 +322,7 @@ export function PlaysViewer({
   return (
     <div
       // Everything but the court display's bottom bar (h-14, h-16 on iPad). Outside a game: the whole screen.
-      className={standalone ? "fixed inset-0 z-40 flex flex-col bg-background pb-[env(safe-area-inset-bottom)]" : "fixed inset-x-0 bottom-[calc(3.5rem+1px+env(safe-area-inset-bottom))] [@media(orientation:landscape)_and_(max-height:579.98px)]:bottom-[calc(2.75rem+1px+env(safe-area-inset-bottom))] top-0 z-30 flex flex-col bg-background pad:bottom-[calc(4rem+1px+env(safe-area-inset-bottom))] low:bottom-[calc(3.5rem+1px+env(safe-area-inset-bottom))]"}
+      className={standalone ? "fixed inset-0 z-40 flex flex-col bg-background pb-[env(safe-area-inset-bottom)]" : "fixed inset-x-0 bottom-[calc(3.5rem+1px+var(--court-nav-pad,env(safe-area-inset-bottom)))] [@media(orientation:landscape)_and_(max-height:579.98px)]:bottom-[calc(2.75rem+1px+var(--court-nav-pad,env(safe-area-inset-bottom)))] top-0 z-30 flex flex-col bg-background pad:bottom-[calc(4rem+1px+var(--court-nav-pad,env(safe-area-inset-bottom)))] low:bottom-[calc(3.5rem+1px+var(--court-nav-pad,env(safe-area-inset-bottom)))]"}
       style={{ paddingTop: "env(safe-area-inset-top)" }}
       role="region"
       aria-label="Plays"
