@@ -591,7 +591,7 @@ function OutZone({ active, hint, bar }: { active: boolean; hint: React.ReactNode
       }`}
     >
       {active ? <><UserMinus className="h-5 w-5" /> Drop here to take out of the game</> : bar ? (
-        <div className="fixed inset-x-0 bottom-[calc(3.5rem+env(safe-area-inset-bottom))] phone:bottom-[calc(3.5rem+env(safe-area-inset-bottom)+var(--court-alerts-h,0px))] z-20 flex h-14 items-center gap-2 border-t bg-background px-2 pad:static pad:h-full pad:w-full pad:border-0 pad:bg-transparent pad:px-0">{bar}</div>
+        <div className="fixed inset-x-0 bottom-[calc(3.5rem+var(--court-nav-pad,env(safe-area-inset-bottom)))] phone:bottom-[calc(3.5rem+var(--court-nav-pad,env(safe-area-inset-bottom))+var(--court-alerts-h,0px))] z-20 flex h-14 items-center gap-2 border-t bg-background px-2 pad:static pad:h-full pad:w-full pad:border-0 pad:bg-transparent pad:px-0">{bar}</div>
       ) : hint}
     </div>
   );
@@ -2924,7 +2924,7 @@ export default function BasketballCourtDisplay({ framed = false }: { /** Already
             the lists' space, so starting a drag or a tap moves nothing. Score and foul notes stay at the bottom. */}
         {!pad && <PhoneOutZone active={dragging !== null} bar={selected && onIds.has(selected) ? courtBar() : null} />}
         {!pad && !(selected && onIds.has(selected)) && dragging === null && courtBar() && (
-          <div className="fixed inset-x-0 bottom-[calc(3.5rem+env(safe-area-inset-bottom)+var(--court-alerts-h,0px))] z-20 flex h-14 items-center gap-2 border-t bg-background px-2">{courtBar()}</div>
+          <div className="fixed inset-x-0 bottom-[calc(3.5rem+var(--court-nav-pad,env(safe-area-inset-bottom))+var(--court-alerts-h,0px))] z-20 flex h-14 items-center gap-2 border-t bg-background px-2">{courtBar()}</div>
         )}
       </main>
       <DragOverlay dropAnimation={null} modifiers={[underFinger]}>
@@ -2944,9 +2944,9 @@ export default function BasketballCourtDisplay({ framed = false }: { /** Already
           className={`pointer-events-none fixed inset-x-0 ${
             // Over the selected player's bar on a phone (3.5rem tall), so the bar's buttons stay readable.
             !pad && page === "court" && selected && onIds.has(selected) && dragging === null
-              ? "bottom-[calc(7.25rem+env(safe-area-inset-bottom)+var(--court-alerts-h,0px))]"
-              : "bottom-[calc(4rem+env(safe-area-inset-bottom))] phone:bottom-[calc(4rem+env(safe-area-inset-bottom)+var(--court-alerts-h,0px))]"
-          } z-30 flex justify-center pad:bottom-[calc(4.75rem+env(safe-area-inset-bottom))]`}
+              ? "bottom-[calc(7.25rem+var(--court-nav-pad,env(safe-area-inset-bottom))+var(--court-alerts-h,0px))]"
+              : "bottom-[calc(4rem+var(--court-nav-pad,env(safe-area-inset-bottom)))] phone:bottom-[calc(4rem+var(--court-nav-pad,env(safe-area-inset-bottom))+var(--court-alerts-h,0px))]"
+          } z-30 flex justify-center pad:bottom-[calc(4.75rem+var(--court-nav-pad,env(safe-area-inset-bottom)))]`}
           aria-live="polite"
         >
           <span className="max-w-[90%] truncate rounded-full bg-foreground px-3 py-1 text-sm text-background shadow-lg"><span className="font-bold">{sync.activity.name}</span>: {sync.activity.change}</span>
