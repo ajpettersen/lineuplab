@@ -203,6 +203,8 @@ const RulesPatchZ = z.object({
     .nullable()
     .optional(),
   upperHalf: z.array(z.string().regex(/^\d+$/)).max(40).nullable().optional(),
+  // The coach's fives: most shifts in a row on the bench (null = off).
+  maxSitShifts: z.number().int().min(1).max(30).nullable().optional(),
 });
 
 router.patch("/basketball-rotation/rules", async (req, res): Promise<void> => {

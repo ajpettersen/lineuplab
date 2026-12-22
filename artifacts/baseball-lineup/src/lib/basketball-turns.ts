@@ -32,6 +32,8 @@ export interface TurnsInput {
   lengths: number[];
   /** Subs at a time, 1–4. */
   size: number;
+  /** The team's limit: most shifts in a row anyone sits (none = no limit). It comes before even minutes. */
+  maxSit?: number;
 }
 
 /** The order the spots sub in when minutes don't call for another (spots 1–5 are 0–4 in this file). */
@@ -50,6 +52,8 @@ interface Way {
   changed: number[];
   since: number[];
   cost: number;
+  /** Shifts sat past the team's limit so far (each player, each shift over it). */
+  over: number;
   from: Way | null;
 }
 /** Everyone should end with at least `low` minutes and at most `high`. */
@@ -62,7 +66,7 @@ const found = new Map<string, number[][]>();
 export function planTurns(input: TurnsInput): string[][] {
   const ids = [...input.on, ...input.bench];
   const each = ids.map((id) => [input.homes[id] ?? 0, input.starters.includes(id), input.groupOf[id] ?? "", input.played?.[id] ?? 0, input.ago?.[id] ?? null, !!input.nextIn?.includes(id)]);
-  const key = JSON.stringify([input.on.length, each, input.spotGroups, !!input.ago, input.lengths, input.size]);
+  const key = JSON.stringify([input.on.length, each, input.spotGroups, !!input.ago, input.lengths, input.size, input.maxSit ?? null]);
   const known = found.get(key);
   if (known) return known.map((five) => five.map((i) => ids[i]));
   const plan = work(input);
@@ -71,7 +75,7 @@ export function planTurns(input: TurnsInput): string[][] {
   return plan;
 }
 
-function work({ on, bench, homes, starters, spotGroups, groupOf, played = {}, ago, nextIn = [], lengths, size }: TurnsInput): string[][] {
+function work({ on, bench, homes, starters, spotGroups, groupOf, played = {}, ago, nextIn = [], lengths, size, maxSit }: TurnsInput): string[][] {
   const ids = [...on, ...bench];
   const n = ids.length;
   const most = Math.min(Math.floor(size), 4, n - 5);
@@ -106,7 +110,11 @@ function work({ on, bench, homes, starters, spotGroups, groupOf, played = {}, ag
   let longCost = most === 1 ? LONG_LIGHT : LONG;
   const longSit = (k: number) => longCost * Math.max(0, k - fairSit);
   const longStay = (k: number) => (longCost / 2) * Math.max(0, k - fairStay);
-  const better = (a: Way, b: Way) => spread(a) < spread(b) - EPS || (spread(a) <= spread(b) + EPS && a.cost < b.cost);
+  // The team's limit on sitting in a row comes first, then even minutes, then the rest.
+  // Under round and round (fairSit, below) it can't be kept: as close as it gets is the limit then.
+  let limit = maxSit && maxSit > 0 ? Math.max(Math.floor(maxSit), Math.ceil((n - 5) / most)) : Infinity;
+  const better = (a: Way, b: Way) =>
+    a.over < b.over || (a.over === b.over && (spread(a) < spread(b) - EPS || (spread(a) <= spread(b) + EPS && a.cost < b.cost)));
   // Written with plain loops and reused lists: this runs a few hundred thousand times for one plan.
   const mins: number[] = Array(n).fill(0);
   const isOn: boolean[] = Array(n).fill(false);
@@ -193,17 +201,18 @@ function work({ on, bench, homes, starters, spotGroups, groupOf, played = {}, ag
    * Shift by shift, trying the ways on from each of the `keep` best so far. `smooth`: how much being even all
    * along counts, next to being able to end even.
    */
-  const search = (aim: Aim, keep: number, smooth: number, cap = Infinity): Way => {
+  const search = (aim: Aim, keep: number, smooth: number, cap = limit): Way => {
     let ways: Way[] = [{
       at: [...SPOTS],
       mins: start.map((m, i) => m + (i < 5 ? lengths[0] : 0)),
       changed: SPOTS.map((spot) => (ago ? -(ago[on[spot]] ?? 0) : USUAL.indexOf(spot) - 5)),
       since: everyone.map((i) => (ago ? -(ago[ids[i]] ?? 0) : i < 5 ? 0 : 5 - i)),
       cost: 0,
+      over: 0,
       from: null,
     }];
     for (let t = 1; t < lengths.length; t++) {
-      const options: { way: Way; set: number[]; ins: number[]; cost: number; rank: number }[] = [];
+      const options: { way: Way; set: number[]; ins: number[]; cost: number; past: number; rank: number }[] = [];
       for (const way of ways) {
         const usual = [...SPOTS].sort((a, b) => way.changed[a] - way.changed[b] || USUAL.indexOf(a) - USUAL.indexOf(b));
         const benched = everyone.filter((i) => !way.at.includes(i)).sort((a, b) => way.mins[a] - way.mins[b] || way.since[a] - way.since[b] || a - b);
@@ -242,9 +251,17 @@ function work({ on, bench, homes, starters, spotGroups, groupOf, played = {}, ag
               cost += off[inn][set[k]] - long[benched.indexOf(inn)];
             }
             // Over the cap on sitting in a row: this way only if nothing else is left.
+            // Past the team's limit counts toward the whole way; past a tighter cap only here.
             let over = 0;
-            if (cap < Infinity) for (let j = 0; j < benched.length; j++) if (sat[j] > cap && !ins.includes(benched[j])) over += sat[j] - cap;
-            options.push({ way, set, ins, cost, rank: (minutesOnly ? 0 : cost) + uneven(t) * smooth + strain(t, aim) + over * 1000 });
+            let past = 0;
+            if (cap < Infinity) {
+              for (let j = 0; j < benched.length; j++) {
+                if (ins.includes(benched[j])) continue;
+                if (sat[j] > cap) over += sat[j] - cap;
+                if (sat[j] > limit) past += sat[j] - limit;
+              }
+            }
+            options.push({ way, set, ins, cost, past, rank: (minutesOnly ? 0 : cost) + uneven(t) * smooth + strain(t, aim) + (way.over + over) * 1000 });
             for (let k = 0; k < set.length; k++) {
               const [out, inn] = [way.at[set[k]], ins[k]];
               mins[out] += lengths[t];
@@ -258,8 +275,8 @@ function work({ on, bench, homes, starters, spotGroups, groupOf, played = {}, ag
       options.sort((a, b) => a.rank - b.rank);
       const seen = new Set<string>();
       const next: Way[] = [];
-      for (const { way, set, ins, cost } of options) {
-        const w: Way = { at: [...way.at], mins: [...way.mins], changed: [...way.changed], since: [...way.since], cost, from: way };
+      for (const { way, set, ins, cost, past } of options) {
+        const w: Way = { at: [...way.at], mins: [...way.mins], changed: [...way.changed], since: [...way.since], cost, over: way.over + past, from: way };
         set.forEach((spot, k) => {
           w.since[w.at[spot]] = t;
           w.since[ins[k]] = t;
@@ -339,8 +356,8 @@ function work({ on, bench, homes, starters, spotGroups, groupOf, played = {}, ag
   // at worst on a Mac, and no less even at the end of a game in tries with players out and back).
   const wide = ago ? 20 : 40;
   let best = search(exact, wide, 0.6);
-  const look = (aim: Aim, keep: number, smooth: number) => {
-    const w = search(aim, keep, smooth);
+  const look = (aim: Aim, keep: number, smooth: number, cap = limit) => {
+    const w = search(aim, keep, smooth, cap);
     if (better(w, best)) best = w;
   };
   const isUneven = () => spread(best) > EPS;
@@ -370,6 +387,20 @@ function work({ on, bench, homes, starters, spotGroups, groupOf, played = {}, ag
       minutes([[exact, 400, 0.3]]);
     }
   }
+  // The team's limit: where it can't be kept, as close as it gets is the limit, and minutes as even as they get
+  // within that. Either way a tighter cap sometimes finds more even minutes than the limit itself: a look or two
+  // (not mid-game, where the coach is tapping).
+  if (limit < Infinity && !ago) {
+    const sits = longestSit(best);
+    if (sits > limit) {
+      limit = sits;
+      best = { ...best, over: 0 };
+    }
+    // (Even one under round and round: being pushed to change sooner sometimes lands on more even minutes.)
+    for (let cap = limit - 1, tries = 0; cap >= Math.max(1, fairSit - 1) && tries < 2 && isUneven(); cap--, tries++) {
+      for (const aim of [exact, around]) look(aim, wide, 0.6, cap);
+    }
+  }
   // Then, as even, nobody sitting longer in a row than needed: one shift less at a time, while a look finds it.
   // (Not mid-game: that runs while the coach is tapping.)
   if (!ago && most < n - 5) {
@@ -377,7 +408,7 @@ function work({ on, bench, homes, starters, spotGroups, groupOf, played = {}, ag
     minutesOnly = count = false;
     for (let cap = longestSit(best) - 1; cap >= fairSit; cap--) {
       const w = search(exact, 60, 0.6, cap);
-      if (!(spread(w) <= spread(best) + EPS && longestSit(w) <= cap)) break;
+      if (!(w.over <= best.over && spread(w) <= spread(best) + EPS && longestSit(w) <= cap)) break;
       best = w;
       cap = longestSit(best);
     }

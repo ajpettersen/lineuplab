@@ -82,6 +82,8 @@ export interface BasketballRules {
   handGameSec?: Record<string, number>;
   /** Player ids in the upper half (coaches only). */
   upperHalf?: string[];
+  /** The coach's fives: most shifts in a row anyone sits on the bench. Absent = off. */
+  maxSitShifts?: number;
 }
 
 export interface BasketballTimeoutRule {

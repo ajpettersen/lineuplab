@@ -170,7 +170,7 @@ function flexSettings(choice: FlexChoice, setup: BasketballSetup): { flexShifts:
 interface GameStatsRow { playerId: number; name: string; number: number | null; started: boolean; seconds: number; points?: number }
 
 /** A game's lineup saved as these two fives. */
-const fivesRuleWarning = (w: string) => w.startsWith("Pairing") || w.startsWith("Home spots");
+const fivesRuleWarning = (w: string) => w.startsWith("Pairing") || w.startsWith("Home spots") || w.startsWith("Bench limit");
 const withFives = (f: Fives) => ({ order: fivesOrder(f).map(Number), customShifts: fivesToShifts(f).map((shift) => shift.map(Number)) });
 
 /** Set Lineup / Edit Available: who's here, subs at a time, who starts. */

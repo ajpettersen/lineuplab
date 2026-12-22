@@ -46,6 +46,8 @@ export interface TeamRules {
   fairness?: FairnessRule;
   /** Players in the upper half; everyone else is the lower half. Only sent to coaches (partial access and up). */
   upperHalf?: string[];
+  /** The coach's fives: most shifts in a row anyone sits on the bench (missing = off). */
+  maxSitShifts?: number;
 }
 
 /** The team's fairness targets with the default filled in. */
@@ -149,6 +151,8 @@ export function normalizeSetup(raw: BasketballSetup): BasketballSetup {
       periods: raw.rules?.format?.periods === 4 ? 4 : 2,
       // Only when the team saved its own, so a game started before this doesn't look changed.
       ...(raw.rules?.bonus ? { bonus: bonusRule(raw.rules.bonus) } : {}),
+      // Likewise only when set, so a game started before it keeps its plan.
+      ...(Number.isInteger(raw.rules?.maxSitShifts) && raw.rules!.maxSitShifts! > 0 ? { maxSitShifts: raw.rules!.maxSitShifts } : {}),
     },
     players: Array.isArray(raw.players) ? raw.players : [],
     gameDay: { absentIds: Array.isArray(day.absentIds) ? day.absentIds : [], order: orderOf(day) },

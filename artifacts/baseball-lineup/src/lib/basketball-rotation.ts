@@ -125,6 +125,11 @@ export interface BasketballSettings {
    * Only there when the team saved its own; missing = 7 and 10 a half, 5 a quarter.
    */
   bonus?: BonusRule;
+  /**
+   * The coach's fives spot by spot: most shifts in a row anyone sits (Settings → Rotation). Only there when
+   * the team set one; missing = off. Minutes get less even only where the limit forces it.
+   */
+  maxSitShifts?: number;
 }
 
 /** Team fouls a period before the other team shoots free throws on every foul. */
@@ -498,7 +503,7 @@ export function spotsAhead(x: {
   homes: Record<string, CourtSpot>;
   starters: string[];
   players: BasketballPlayer[];
-  settings: Pick<BasketballSettings, "groupLayout" | "guardSpots" | "frontSpots" | "subSize">;
+  settings: Pick<BasketballSettings, "groupLayout" | "guardSpots" | "frontSpots" | "subSize" | "maxSitShifts">;
   lengths: number[];
   played?: Record<string, number>;
   ago?: Record<string, number>;
@@ -519,6 +524,7 @@ export function spotsAhead(x: {
     ...(x.nextIn?.length ? { nextIn: x.nextIn } : {}),
     lengths: x.lengths,
     size: Math.floor(x.settings.subSize ?? 2),
+    ...(x.settings.maxSitShifts ? { maxSit: x.settings.maxSitShifts } : {}),
   });
 }
 
@@ -852,6 +858,22 @@ export function buildRotation(input: RotationInput): RotationResult {
       longestSitFrom,
     };
   }).sort((a, b) => b.minutes - a.minutes || byName(a.name, b.name));
+
+  // The team's bench limit (the coach's fives): say when the plan can't keep to it (never silently).
+  const sitLimit = settings.maxSitShifts;
+  if (input.homes && !custom && sitLimit && sitLimit > 0) {
+    let worst = { shifts: 0, id: "" };
+    for (const p of present) {
+      let run = 0;
+      for (let shift = 0; shift < firstFlex; shift++) {
+        run = onCourtByShift[shift].has(p.id) ? 0 : run + 1;
+        if (run > worst.shifts) worst = { shifts: run, id: p.id };
+      }
+    }
+    if (worst.shifts > sitLimit) {
+      warnings.push(`Bench limit: ${name.get(worst.id) ?? worst.id} sits ${worst.shifts} shifts in a row, more than your limit of ${sitLimit}. That's as short as it gets with ${present.length} here and ${subSize} at a time; more at a time or a higher limit would fix it.`);
+    }
+  }
 
   const longestSit = Math.max(0, ...minutes.map(m => m.longestSit));
   if (longestSit > 3 * settings.shiftMinutes + 1e-9) {
