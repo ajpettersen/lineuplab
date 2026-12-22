@@ -2,6 +2,7 @@ import { useTileTap } from "@/components/basketball/use-tile-tap";
 import { useEffect, useState, type ReactNode } from "react";
 import { createPortal } from "react-dom";
 import { DndContext, DragOverlay, MouseSensor, TouchSensor, pointerWithin, useDraggable, useDroppable, useSensor, useSensors } from "@dnd-kit/core";
+import { FitName } from "@/components/basketball/fit-name";
 import { SpotSelect } from "@/components/basketball/spot-select";
 import { SPOT_CODES, type CourtSpot } from "@/lib/basketball-rotation";
 
@@ -42,7 +43,7 @@ function Tile({ id, label, movable, picked, target, dimmed, dragging, onTap, tou
   return (
     <li
       ref={drop.setNodeRef}
-      className={`flex h-[52px] min-w-0 items-center gap-1.5 rounded-lg border-[1.5px] bg-background px-1.5 sm:gap-2 sm:px-2 ${
+      className={`flex min-h-[52px] min-w-0 items-center gap-1 rounded-lg border-[1.5px] bg-background px-1.5 sm:gap-2 sm:px-2 [@media(max-height:500px)]:min-h-11 ${
         picked ? "border-primary ring-2 ring-primary/40" : over ? "border-primary ring-2 ring-primary" : target ? "border-dashed border-primary" : "border-border"
       } ${dragging || dimmed ? "opacity-40" : ""}`}
     >
@@ -56,22 +57,28 @@ function Tile({ id, label, movable, picked, target, dimmed, dragging, onTap, tou
           aria-pressed={picked}
           aria-disabled={dimmed || undefined}
           aria-label={label}
-          className="flex h-full min-w-0 flex-1 cursor-grab touch-manipulation select-none items-center gap-1.5 text-left [-webkit-touch-callout:none] sm:gap-2"
+          className="flex min-w-0 flex-1 cursor-grab touch-manipulation select-none items-center gap-1.5 self-stretch py-0.5 text-left [-webkit-touch-callout:none] sm:gap-2"
         >
           {body}
         </button>
       ) : (
-        <span className="flex h-full min-w-0 flex-1 items-center gap-1.5 sm:gap-2">{body}</span>
+        <span className="flex min-w-0 flex-1 items-center gap-1.5 self-stretch py-0.5 sm:gap-2">{body}</span>
       )}
       {after}
     </li>
   );
 }
 
-const Name = ({ name, note }: { name: string; note?: string }) => (
+// The whole name, never cut: it wraps, or is a little smaller. Phones: OUT or STAYS goes under it, not beside it.
+const Name = ({ name, note, mark }: { name: string; note?: string; mark?: ReactNode }) => (
   <>
-    <span className="block truncate text-[15px] font-bold leading-tight sm:text-base">{name}</span>
-    {note && <span className="block truncate text-[11px] leading-tight text-muted-foreground sm:text-xs">{note}</span>}
+    <FitName text={name} sizes={[15, 14, 13, 12]} shorten={false} className="block w-full break-words font-bold leading-tight" />
+    {(note || mark) && (
+      <span className="flex flex-wrap items-center gap-x-1.5 text-[11px] leading-tight text-muted-foreground sm:text-xs">
+        {note && <span className="whitespace-nowrap">{note}</span>}
+        {mark && <span className="leading-none sm:hidden">{mark}</span>}
+      </span>
+    )}
   </>
 );
 
@@ -190,21 +197,22 @@ export function LineupColumns({ starters, bench, canTrade, onTrade, tradeHint, l
             <h4 className="eyebrow">Starting five</h4>
             <span className="hidden truncate text-xs text-muted-foreground sm:inline">Spots 1 to 5</span>
           </div>
-          <ol className="space-y-1.5">
+          <ol className="space-y-1.5 [@media(max-height:500px)]:space-y-1">
             {starters.map((t, k) => {
               const spot = (k + 1) as CourtSpot;
               const badge = (
-                <span className={`flex h-9 w-9 shrink-0 flex-col items-center justify-center rounded-md font-display text-base font-bold leading-none ${t ? "bg-primary text-primary-foreground" : "bg-muted text-muted-foreground"}`} aria-hidden="true">
+                <span className={`flex h-9 w-7 shrink-0 flex-col items-center justify-center rounded-md font-display sm:w-9 text-base font-bold leading-none ${t ? "bg-primary text-primary-foreground" : "bg-muted text-muted-foreground"}`} aria-hidden="true">
                   {spot}
                   <span className="text-[9px] font-medium tracking-wide opacity-85">{SPOT_CODES[spot]}</span>
                 </span>
               );
               if (!t)
                 return (
-                  <li key={`open-${spot}`} className="flex h-[52px] items-center gap-2 rounded-lg border-[1.5px] border-dashed px-2 text-sm text-muted-foreground">
+                  <li key={`open-${spot}`} className="flex min-h-[52px] items-center gap-2 rounded-lg border-[1.5px] border-dashed [@media(max-height:500px)]:min-h-11 px-2 text-sm text-muted-foreground">
                     {badge} Open
                   </li>
                 );
+              const mark = t.mark === "out" ? <span className={OUT}>OUT</span> : t.mark === "stays" ? <span className={STAYS}>STAYS</span> : undefined;
               return (
                 <Tile
                   key={t.id}
@@ -212,9 +220,9 @@ export function LineupColumns({ starters, bench, canTrade, onTrade, tradeHint, l
                   label={`${t.name}, starting at ${spot} ${SPOT_CODES[spot]}${t.mark === "out" ? ", out at the first sub" : ""}. Tap, then tap another player to trade places, or hold and drag.`}
                   {...state(t.id)}
                   lead={badge}
-                  after={t.mark === "out" ? <span className={OUT}>OUT</span> : t.mark === "stays" ? <span className={STAYS}>STAYS</span> : undefined}
+                  after={mark && <span className="hidden sm:inline">{mark}</span>}
                 >
-                  <Name name={t.name} note={t.note} />
+                  <Name name={t.name} note={t.note} mark={mark} />
                 </Tile>
               );
             })}
@@ -228,7 +236,7 @@ export function LineupColumns({ starters, bench, canTrade, onTrade, tradeHint, l
           {bench.length === 0 ? (
             <p className="rounded-lg border border-dashed p-3 text-sm text-muted-foreground">Nobody on the bench.</p>
           ) : (
-            <ol className="space-y-1.5">
+            <ol className="space-y-1.5 [@media(max-height:500px)]:space-y-1">
               {bench.map((t, k) => (
                 <Tile
                   key={t.id}
@@ -242,7 +250,7 @@ export function LineupColumns({ starters, bench, canTrade, onTrade, tradeHint, l
                   }
                   after={
                     t.spot && t.onSpot && !locked ? (
-                      <SpotSelect spot={t.spot} name={t.name} onChange={t.onSpot} className="border-emerald-500/60" />
+                      <SpotSelect spot={t.spot} name={t.name} onChange={t.onSpot} className="border-emerald-500/60 max-sm:w-14 max-sm:appearance-none max-sm:px-0 max-sm:text-center max-sm:text-sm max-[359px]:w-11" />
                     ) : t.inSpot ? (
                       <span className={IN}>
                         IN<span className="hidden min-[380px]:inline"> · {t.inSpot} {SPOT_CODES[t.inSpot]}</span>

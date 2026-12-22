@@ -42,7 +42,15 @@ for (let n = 5; n <= 13; n++) {
 }
 // A full plan of the coach's own isn't mistaken for two fives.
 assert.equal(savedFives([ten.first, ten.second, ten.first, ten.second] as string[][], 5, [], hereOf(10)), null);
+// Saved the same way for any subs at a time; one list at 1–4 is an older save (only the starters' spots).
+for (const size of [1, 2, 3, 4, 5]) assert.deepEqual(savedFives(fivesToShifts(ten), size, fivesOrder(ten), hereOf(10)), ten);
+// A coach's own two-shift sheet at 1–4 stays that: its order doesn't start with those players in that order.
+assert.equal(savedFives([ten.first, ten.second] as string[][], 2, [..."acegibdfhj"], hereOf(10)), null);
 assert.equal(savedFives([ten.first, ten.second] as string[][], 2, [], hereOf(10)), null);
+assert.equal(savedFives([ten.first] as string[][], 2, [], hereOf(10)), null);
+// Two or more open spots survive the server, which drops repeats in a list.
+const two: Fives = { first: [..."abcde"], second: ["f", null, "g", null, "h"], extras: [] };
+assert.deepEqual(savedFives(fivesToShifts(two).map((l) => [...new Set(l)]), 2, fivesOrder(two), hereOf(8)), two);
 
 // The rotation is the two fives, over and over, at their spots (through the flex length).
 const plan = buildRotation(input(ten, 10));
@@ -51,10 +59,11 @@ const shifts = spotsByShift(plan, roster(10));
 assert.equal(shifts.size, 8);
 for (const [k, spots] of shifts) assert.deepEqual([1, 2, 3, 4, 5].map((x) => spots.get(x as 1)), k % 2 ? ten.second : ten.first);
 
-// Nine here: the second five keeps its spots and the first-five player who stays on takes the open one.
+// Nine here, five at a time: spot by spot (AJ, 2026-12-21). Each of the bench four goes in at their own spot, and
+// the player at the spot nobody on the bench has (h, moved up for c) stays on.
 const nine = spotsByShift(buildRotation(input(out, 9, { players: roster(10), absentIds: ["c"] })), roster(10));
 assert.deepEqual([1, 2, 4, 5].map((x) => nine.get(1)!.get(x as 1)), ["f", "g", "i", "j"]);
-assert.equal(nine.get(1)!.get(3), "e"); // the window slides by the four who sat
+assert.equal(nine.get(1)!.get(3), "h");
 
 // On the court display: same fives, same spots.
 let s = startClock(startState(input(ten, 10)), 0);

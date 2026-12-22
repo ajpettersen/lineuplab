@@ -9,6 +9,7 @@
 
 import { buildRotation, groupedQueues, type RotationInput } from "./basketball-rotation.ts";
 import { hasPairingRules, violationCount } from "./basketball-pairing.ts";
+import { fivesOrder, homeSpots, tradeFives, type Fives } from "./basketball-fives.ts";
 
 function seeded(seed: number): () => number {
   let x = seed >>> 0 || 1;
@@ -59,4 +60,35 @@ export function fixOrderForRules(input: RotationInput, tries = 800): { order: st
     if (v < best.v || (v === best.v && m < best.m)) best = { gs, v, m };
   }
   return { order: flatten(best.gs), before, after: best.v };
+}
+
+/**
+ * The same for the coach's two fives (Set Lineup, 1–4 at a time): trade places between two players of the same
+ * group, so nobody ends up at a spot that isn't theirs, until the plan breaks no rule or as few as it can.
+ */
+export function fixFivesForRules(fives: Fives, input: RotationInput, tries = 400): { fives: Fives; before: number; after: number } {
+  const breaks = (f: Fives) => orderViolations({ ...input, order: fivesOrder(f), homes: homeSpots(f) });
+  const before = breaks(fives);
+  if (before === 0) return { fives, before, after: before };
+  const ids = fivesOrder(fives);
+  const groups = groupedQueues(input.players, input.settings, ids, input.absentIds ?? []).map((q) => q.players.map((p) => p.id).filter((id) => ids.includes(id))).filter((g) => g.length > 1);
+  if (groups.length === 0) return { fives, before, after: before };
+  const moved = (f: Fives) => {
+    const now = [...f.first, ...f.second, ...f.extras];
+    return [...fives.first, ...fives.second, ...fives.extras].filter((id, i) => id !== now[i]).length;
+  };
+  const random = seeded(ids.length * 7919 + before);
+  let best = { fives, v: before, m: 0 };
+  let cur = best;
+  for (let t = 0; t < tries && best.v > 0; t++) {
+    const g = groups[Math.floor(random() * groups.length)];
+    const a = Math.floor(random() * g.length);
+    const b = (a + 1 + Math.floor(random() * (g.length - 1))) % g.length;
+    const next = tradeFives(cur.fives, g[a], g[b]);
+    const v = breaks(next);
+    const m = moved(next);
+    if (v < cur.v || (v === cur.v && random() < 0.3)) cur = { fives: next, v, m };
+    if (v < best.v || (v === best.v && m < best.m)) best = { fives: next, v, m };
+  }
+  return { fives: best.fives, before, after: best.v };
 }

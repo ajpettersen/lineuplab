@@ -1,7 +1,7 @@
-import type { BasketballPlayer, BasketballRole, BasketballSettings, BonusRule, CourtSpot, HomePosition, RotationInput } from "@/lib/basketball-rotation";
+import { buildRotation, type BasketballPlayer, type BasketballRole, type BasketballSettings, type BonusRule, type CourtSpot, type HomePosition, type RotationInput, type RotationResult } from "@/lib/basketball-rotation";
 import { bonusRule, type TimeoutRule } from "@/lib/basketball-live";
 import { createStampBook } from "@/lib/lineup-stamp";
-import { fivesOrder, homeSpots, savedFives, savedStarterSpots, type Fives } from "@/lib/basketball-fives";
+import { fivesFromOrder, fivesOrder, fivesToShifts, homeSpots, savedFives, savedStarterSpots, type Fives } from "@/lib/basketball-fives";
 import { DEFAULT_FAIRNESS, type FairnessRule } from "@/lib/basketball-fairness";
 import { DEFAULT_REBALANCE_RULES, type RebalanceRules } from "@/lib/basketball-rebalance";
 import { createSaveLine } from "@/lib/save-line";
@@ -46,6 +46,8 @@ export interface TeamRules {
   fairness?: FairnessRule;
   /** Players in the upper half; everyone else is the lower half. Only sent to coaches (partial access and up). */
   upperHalf?: string[];
+  /** The coach's fives: most shifts in a row anyone sits on the bench (missing = off). */
+  maxSitShifts?: number;
 }
 
 /** The team's fairness targets with the default filled in. */
@@ -107,7 +109,7 @@ export interface GameLineup {
   flexShifts?: number | null;
   /**
    * The coach's own plan: per planned shift, player ids at spots 1–5. Just two
-   * lists with five at a time = the coach's two fives (lib/basketball-fives.ts).
+   * lists = the coach's first and second five (lib/basketball-fives.ts).
    * Null = generated.
    */
   customShifts?: number[][] | null;
@@ -149,6 +151,8 @@ export function normalizeSetup(raw: BasketballSetup): BasketballSetup {
       periods: raw.rules?.format?.periods === 4 ? 4 : 2,
       // Only when the team saved its own, so a game started before this doesn't look changed.
       ...(raw.rules?.bonus ? { bonus: bonusRule(raw.rules.bonus) } : {}),
+      // Likewise only when set, so a game started before it keeps its plan.
+      ...(Number.isInteger(raw.rules?.maxSitShifts) && raw.rules!.maxSitShifts! > 0 ? { maxSitShifts: raw.rules!.maxSitShifts } : {}),
     },
     players: Array.isArray(raw.players) ? raw.players : [],
     gameDay: { absentIds: Array.isArray(day.absentIds) ? day.absentIds : [], order: orderOf(day) },
@@ -262,9 +266,34 @@ export function gameFives(setup: BasketballSetup, lineup: GameLineup | null | un
   return savedFives(lineup.customShifts.map((shift) => shift.map(String)), lineup.subSize, lineup.order.map(String), here);
 }
 
-/** The spots the coach gave this game's starters (1–4 subs at a time), or null. */
+/** The spots the coach gave this game's starters (older saves, 1–4 subs at a time), or null. */
 export function gameStarterSpots(lineup: GameLineup | null | undefined): Record<string, CourtSpot> | null {
   return lineup?.customShifts ? savedStarterSpots(lineup.customShifts.map((shift) => shift.map(String)), lineup.subSize) : null;
+}
+
+/**
+ * The first and second five to show in Set Lineup, whatever the subs at a time:
+ * the saved ones, else worked out from the starting order (same starters, same
+ * spots as the game has now). Null for the coach's own plan or with fewer than
+ * 5 here.
+ */
+export function fivesForGame(setup: BasketballSetup, lineup: GameLineup | null | undefined): Fives | null {
+  const saved = gameFives(setup, lineup);
+  if (saved) return saved;
+  const day = lineup ?? setup.gameDay;
+  if (hasOwnPlan(setup, lineup) || setup.players.filter((p) => !day.absentIds.includes(p.id)).length < 5) return null;
+  return fivesFromOrder(rotationPlayers(setup), setup.settings, day.order.map(String), day.absentIds.map(String), gameStarterSpots(lineup));
+}
+
+/** How the fives go into a game's lineup (Set Lineup's save), for any subs at a time. */
+export function savedAsFives(f: Fives): Pick<GameLineup, "order" | "customShifts"> {
+  return { order: fivesOrder(f).map(Number), customShifts: fivesToShifts(f).map((shift) => shift.map(Number)) };
+}
+
+/** What to save when only the subs at a time changes: the fives stay exactly as they are. */
+export function withSubSize(setup: BasketballSetup, lineup: GameLineup, subSize: number): Partial<GameLineup> {
+  const fives = fivesForGame(setup, lineup);
+  return { subSize, ...(fives ? savedAsFives(fives) : {}) };
 }
 
 /** True when the game follows a full shift-by-shift plan of the coach's own. */
@@ -297,6 +326,14 @@ export function gameRotationInput(setup: BasketballSetup, lineup: GameLineup | n
     pairing: { neverTogether: setup.rules?.neverTogether ?? [], atLeastOne: setup.rules?.atLeastOne ?? [] },
     customShifts: lineup?.customShifts && hasOwnPlan(setup, lineup) ? lineup.customShifts.map((shift) => shift.map(String)) : null,
   };
+}
+
+/**
+ * A game's plan: shifts, planned minutes and warnings. Set Lineup's preview
+ * uses this too, with the lineup as it would be saved, so the two always match.
+ */
+export function gamePlan(setup: BasketballSetup, lineup: GameLineup | null): RotationResult {
+  return buildRotation(gameRotationInput(setup, lineup));
 }
 
 export async function fetchBasketballSetup(): Promise<BasketballSetup> {

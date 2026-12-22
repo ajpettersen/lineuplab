@@ -21,6 +21,7 @@ export type BasketballRole = string;
 
 import { hasPairingRules, pairingProblems, type PairingRules } from "./basketball-pairing.ts";
 import { anyOwnHome, asCourtSpot, coachPins, outOfRangeNote, ownOutOfRange, placeFive, type Placement, type PlacementPlayer } from "./basketball-placement.ts";
+import { planTurns } from "./basketball-turns.ts";
 
 export interface PositionGroup {
   key: BasketballRole;
@@ -124,6 +125,11 @@ export interface BasketballSettings {
    * Only there when the team saved its own; missing = 7 and 10 a half, 5 a quarter.
    */
   bonus?: BonusRule;
+  /**
+   * The coach's fives spot by spot: most shifts in a row anyone sits (Settings → Rotation). Only there when
+   * the team set one; missing = off. Minutes get less even only where the limit forces it.
+   */
+  maxSitShifts?: number;
 }
 
 /** Team fouls a period before the other team shoots free throws on every foul. */
@@ -243,12 +249,14 @@ export interface RotationInput {
   flexIds?: string[] | null;
   /**
    * The coach's own fives (lib/basketball-fives.ts): where each player plays.
-   * Then there are no position groups: `order` is one queue, five at a time.
+   * Then there are no position groups: `order` is one queue. Five at a time
+   * the fives trade places; 1–4 at a time the second five comes in a few spots
+   * at a time (see spotsAhead and tradeSpots).
    */
   homes?: Record<string, CourtSpot> | null;
   /**
-   * 1–4 subs at a time: spots the coach gave the starters (any of 1–5, whatever
-   * their group). The groups still sub the same way; they go back to these.
+   * Older saves, 1–4 subs at a time: spots the coach gave the starters (any of 1–5,
+   * whatever their group). The groups still sub the same way; they go back to these.
    */
   starterSpots?: Record<string, CourtSpot> | null;
 }
@@ -310,6 +318,8 @@ export interface RotationResult {
   custom: boolean;
   /** Where each player plays, when the coach set the fives. */
   homes: Record<string, CourtSpot> | null;
+  /** The coach's fives, 1–4 at a time: who is at each spot, by planned shift. */
+  spotPlan?: Map<number, Map<CourtSpot, string>> | null;
 }
 
 /** One group covering all five spots, used for a coach's own plan. */
@@ -460,6 +470,102 @@ const nameList = (ps: { name: string }[]) =>
   ps.length <= 2 ? ps.map(p => p.name).join(" and ") : `${ps.slice(0, -1).map(p => p.name).join(", ")} and ${ps[ps.length - 1].name}`;
 
 /**
+ * The order the spots sub in, 1–4 at a time with the coach's fives, when minutes
+ * don't call for another (lib/basketball-turns.ts). Neither the two guards
+ * (1, 2) nor the two bigs (4, 5) are next to each other, around the circle too.
+ */
+export const SPOT_TURNS: CourtSpot[] = [1, 4, 2, 5, 3];
+
+/**
+ * Do the coach's fives sub spot by spot, laid out ahead (spotsAhead)? Always at 1–4 at a time, and at five at a
+ * time with fewer than 10 here, when the bench can't go in as a five. With 10 or more the two fives trade places.
+ */
+export function subsBySpot(subSize: number | undefined, here: number): boolean {
+  return Math.floor(subSize ?? 2) < MAX_SUB_SIZE || here < 10;
+}
+
+/** The coach's fives as one queue when they sub spot by spot: the starters by turn, then the second five by turn, then the extras. */
+export function turnOrder(order: string[], homes: Record<string, CourtSpot>): string[] {
+  const turn = (id: string) => (homes[id] ? SPOT_TURNS.indexOf(homes[id]) : SPOT_TURNS.length);
+  const byTurn = (ids: string[]) => [...ids].sort((a, b) => turn(a) - turn(b));
+  return [...byTurn(order.slice(0, 5)), ...byTurn(order.slice(5))];
+}
+
+/**
+ * The coach's fives 1–4 at a time: the five at spots 1–5 for this shift and each
+ * one after, so everyone ends within a shift of each other where that can be
+ * done (lib/basketball-turns.ts). The sheet and the live game both ask here.
+ * `on` is the five on court at spots 1–5, `lengths` the minutes of each shift.
+ */
+export function spotsAhead(x: {
+  on: string[];
+  bench: string[];
+  homes: Record<string, CourtSpot>;
+  starters: string[];
+  players: BasketballPlayer[];
+  settings: Pick<BasketballSettings, "groupLayout" | "guardSpots" | "frontSpots" | "subSize" | "maxSitShifts">;
+  lengths: number[];
+  played?: Record<string, number>;
+  ago?: Record<string, number>;
+  nextIn?: string[];
+}): string[][] {
+  const groups = groupsFor(x.settings);
+  const byId = new Map(x.players.map((p) => [p.id, p]));
+  const ids = [...x.on, ...x.bench];
+  return planTurns({
+    on: x.on,
+    bench: x.bench,
+    homes: Object.fromEntries(ids.flatMap((id) => (x.homes[id] ? [[id, x.homes[id]]] : []))),
+    starters: x.starters,
+    spotGroups: [1, 2, 3, 4, 5].map((spot) => groups.find((g) => g.spots.includes(spot as CourtSpot))?.key ?? ""),
+    groupOf: Object.fromEntries(ids.flatMap((id) => { const p = byId.get(id); return p ? [[id, roleIn(x.settings.groupLayout, p)]] : []; })),
+    ...(x.played ? { played: x.played } : {}),
+    ...(x.ago ? { ago: x.ago } : {}),
+    ...(x.nextIn?.length ? { nextIn: x.nextIn } : {}),
+    lengths: x.lengths,
+    size: Math.floor(x.settings.subSize ?? 2),
+    ...(x.settings.maxSitShifts ? { maxSit: x.settings.maxSitShifts } : {}),
+  });
+}
+
+/**
+ * Who goes in for whom, spot by spot: the player whose own spot it is, else
+ * one from the same group (a guard for a guard), else whoever is next.
+ * `at` is where the players coming out are standing.
+ */
+export function tradeSpots(
+  comingOut: string[],
+  ins: string[],
+  at: (id: string) => CourtSpot | undefined,
+  homes: Record<string, CourtSpot>,
+  players: BasketballPlayer[],
+  settings: Pick<BasketballSettings, "groupLayout" | "guardSpots" | "frontSpots">,
+): { in: string; out: string }[] {
+  const groups = groupsFor(settings);
+  const groupAt = (spot: CourtSpot | undefined) => groups.find((g) => spot && g.spots.includes(spot))?.key;
+  const byId = new Map(players.map((p) => [p.id, p]));
+  const groupOf = (id: string) => {
+    const p = byId.get(id);
+    return homes[id] ? groupAt(homes[id]) : p && roleIn(settings.groupLayout, p);
+  };
+  // By spot, so the plan and the court display always agree.
+  const outs = [...comingOut].sort((a, b) => (at(a) ?? 9) - (at(b) ?? 9));
+  const left = [...ins];
+  const inFor = new Map<string, string>();
+  const match = (ok: (id: string, spot: CourtSpot | undefined) => boolean) => {
+    for (const out of outs) {
+      if (inFor.has(out)) continue;
+      const i = left.findIndex((id) => ok(id, at(out)));
+      if (i >= 0) inFor.set(out, left.splice(i, 1)[0]);
+    }
+  };
+  match((id, spot) => !!spot && homes[id] === spot);
+  match((id, spot) => !!spot && groupOf(id) === groupAt(spot));
+  match(() => true);
+  return outs.flatMap((out) => (inFor.has(out) ? [{ in: inFor.get(out)!, out }] : []));
+}
+
+/**
  * The starting queues by group, after moving players from a group with extras
  * into a group that's short (with a warning). Shared by the sheet and the live game.
  */
@@ -478,7 +584,12 @@ export function startingQueues(input: RotationInput): {
   const order = input.order ?? [...(input.guardOrder ?? []), ...(input.frontOrder ?? [])];
   if (input.homes) {
     if (present.length < 5) warnings.push(`Only ${present.length} players here for 5 spots, so the team plays short-handed.`);
-    return { groups: [CUSTOM_GROUP], queues: [ordered(present, order)], spots: [Math.min(5, present.length)], present, playingAs: new Map(), warnings };
+    let queue = ordered(present, order);
+    if (subsBySpot(input.settings.subSize, queue.length)) {
+      const byId = new Map(queue.map(p => [p.id, p]));
+      queue = turnOrder(queue.map(p => p.id), input.homes).map(id => byId.get(id)!);
+    }
+    return { groups: [CUSTOM_GROUP], queues: [queue], spots: [Math.min(5, present.length)], present, playingAs: new Map(), warnings };
   }
   const queues = groups.map(g => ordered(present.filter(p => p.role === g.key), order));
   const here = queues.map(q => q.length);
@@ -612,6 +723,19 @@ export function buildRotation(input: RotationInput): RotationResult {
     starts.push(starts[shift - 1].map((s, i) => s + split[i]));
   }
 
+  // The coach's fives, spot by spot (subsBySpot): whoever comes in takes the spot of whoever they're in for, and which
+  // spots sub next goes by everyone's minutes.
+  let ahead: string[][] | null = null;
+  const queue = queues[0];
+  if (!custom && input.homes && subSize >= MIN_SUB_SIZE && subSize <= MAX_SUB_SIZE && subsBySpot(subSize, queue.length) && queue.length > 5) {
+    const placed = stickySpots([{ ids: queue.slice(0, 5).map(p => p.id), spots: CUSTOM_GROUP.spots }], present, null, input.homes);
+    const on = [...placed].sort((a, b) => (a.spot ?? 9) - (b.spot ?? 9)).map(x => x.id);
+    ahead = spotsAhead({
+      on, bench: queue.slice(5).map(p => p.id), homes: input.homes, starters: on, players: present, settings,
+      lengths: slots.slice(0, firstFlex).map(x => x.minutes),
+    });
+  }
+
   // The coach's closing group, if picked ahead of time.
   const flexPick = (before: Set<string> | undefined): RotationRow["pick"] => {
     const here = new Set(present.map(p => p.id));
@@ -632,6 +756,7 @@ export function buildRotation(input: RotationInput): RotationResult {
     const presentIds = new Set(present.map(p => p.id));
     const byGroup = custom
       ? [(input.customShifts![Math.min(shift, input.customShifts!.length - 1)] ?? []).filter(id => presentIds.has(id))]
+      : ahead && !flex ? [ahead[shift]]
       : queues.map((q, i) => windowAt(q, spots[i], starts[shift][i]));
     const on = new Set(byGroup.flat());
     onCourtByShift.push(on);
@@ -650,6 +775,8 @@ export function buildRotation(input: RotationInput): RotationResult {
     });
     previous = on;
   }
+
+  const spotPlan: RotationResult["spotPlan"] = ahead && new Map(ahead.map((five, shift) => [shift, new Map(five.map((id, k) => [(k + 1) as CourtSpot, id]))]));
 
   const lengthOf = (shift: number) => slots[shift].minutes;
   const describe = (shift: number) =>
@@ -681,7 +808,11 @@ export function buildRotation(input: RotationInput): RotationResult {
     let before: Map<string, CourtSpot> | null = null;
     for (const row of halves.flatMap(h => h.rows)) {
       if (row.flex) continue;
-      const placed = courtPlacement(groups.map((g, i) => ({ ids: row.groups[i]?.ids ?? [], spots: g.spots })), present, before, gameHomes);
+      // The fives 1–4 at a time: where the spot-by-spot plan stands them (spotPlan), not a fresh placement.
+      const planned = spotPlan?.get(row.shift);
+      const placed: { spots: { spot: CourtSpot | null; id: string }[] } | null = planned
+        ? { spots: [...planned].map(([spot, id]) => ({ spot, id })) }
+        : courtPlacement(groups.map((g, i) => ({ ids: row.groups[i]?.ids ?? [], spots: g.spots })), present, before, gameHomes);
       if (!placed) break;
       before = new Map(placed.spots.flatMap(x => (x.spot ? [[x.id, x.spot] as [string, CourtSpot]] : [])));
       // By the home spot saved with the player, wherever the standing came from (the two fives place
@@ -728,6 +859,22 @@ export function buildRotation(input: RotationInput): RotationResult {
     };
   }).sort((a, b) => b.minutes - a.minutes || byName(a.name, b.name));
 
+  // The team's bench limit (the coach's fives): say when the plan can't keep to it (never silently).
+  const sitLimit = settings.maxSitShifts;
+  if (input.homes && !custom && sitLimit && sitLimit > 0) {
+    let worst = { shifts: 0, id: "" };
+    for (const p of present) {
+      let run = 0;
+      for (let shift = 0; shift < firstFlex; shift++) {
+        run = onCourtByShift[shift].has(p.id) ? 0 : run + 1;
+        if (run > worst.shifts) worst = { shifts: run, id: p.id };
+      }
+    }
+    if (worst.shifts > sitLimit) {
+      warnings.push(`Bench limit: ${name.get(worst.id) ?? worst.id} sits ${worst.shifts} shifts in a row, more than your limit of ${sitLimit}. That's as short as it gets with ${present.length} here and ${subSize} at a time; more at a time or a higher limit would fix it.`);
+    }
+  }
+
   const longestSit = Math.max(0, ...minutes.map(m => m.longestSit));
   if (longestSit > 3 * settings.shiftMinutes + 1e-9) {
     warnings.push(`Some players sit ${formatClock(longestSit)} in a row. Shorter shifts or more subs at a time spread the minutes more evenly.`);
@@ -757,6 +904,7 @@ export function buildRotation(input: RotationInput): RotationResult {
     queues: custom ? {} : Object.fromEntries(groups.map((g, i) => [g.key, queues[i].map(p => p.id)])),
     custom,
     homes: input.homes ?? input.starterSpots ?? null,
+    spotPlan,
   };
 }
 
@@ -957,6 +1105,7 @@ export function reorderGroup(
  * on keep their spot (used by the game grid and the printed sheets).
  */
 export function spotsByShift(result: RotationResult, players: BasketballPlayer[]): Map<number, Map<CourtSpot, string>> {
+  if (result.spotPlan) return result.spotPlan;
   const map = new Map<number, Map<CourtSpot, string>>();
   let previous: Map<string, CourtSpot> | null = null;
   for (const row of result.halves.flatMap(h => h.rows)) {

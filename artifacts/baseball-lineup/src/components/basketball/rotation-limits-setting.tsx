@@ -14,7 +14,7 @@ import type { BonusRule } from "@/lib/basketball-rotation";
 type MinuteKey = "maxOnSec" | "maxBenchSec" | "minShareGapSec";
 const FIELDS: { key: MinuteKey; label: string; help: string; min: number; max: number }[] = [
   { key: "maxOnSec", label: "Max minutes on court in a row", help: "Then they get a rest.", min: 1, max: 40 },
-  { key: "maxBenchSec", label: "Max minutes on the bench in a row", help: "Then they go back in.", min: 1, max: 40 },
+  { key: "maxBenchSec", label: "Rebalance: most minutes on the bench in a row", help: "Then they go back in. Only for Rebalance; the plan uses Most shifts in a row on the bench above.", min: 1, max: 40 },
   { key: "minShareGapSec", label: "Minimum minutes: equal share minus", help: "e.g. 4 = nobody ends more than 4 min under an even split.", min: 0, max: 40 },
 ];
 
@@ -63,6 +63,7 @@ export function RotationLimitsSetting({ disabled }: { disabled: boolean }) {
     <GameFormatSetting disabled={disabled} />
     <BonusSetting disabled={disabled} />
     <PairingRulesSetting disabled={disabled} />
+    <SitLimitSetting disabled={disabled} />
     <div className="space-y-3">
       <div>
         <Label className="text-sm font-medium">Rotation limits</Label>
@@ -272,3 +273,40 @@ function BonusSetting({ disabled }: { disabled: boolean }) {
     </div>
   );
 }
+
+/** Settings → Rotation: with the coach's two fives, the most shifts in a row anyone sits. Off by default. */
+function SitLimitSetting({ disabled }: { disabled: boolean }) {
+  const qc = useQueryClient();
+  const { toast } = useToast();
+  const { data } = useQuery({ queryKey: BASKETBALL_SETUP_KEY, queryFn: fetchBasketballSetup, select: normalizeSetup });
+  const saved = data?.rules.maxSitShifts ?? null;
+  const save = useMutation({
+    mutationFn: (maxSitShifts: number | null) => saveTeamRules({ maxSitShifts }),
+    onSuccess: () => void qc.invalidateQueries({ queryKey: BASKETBALL_SETUP_KEY }),
+    onError: (err) => {
+      toastError(toast, "Couldn't save the bench limit", err);
+      void qc.invalidateQueries({ queryKey: BASKETBALL_SETUP_KEY });
+    },
+  });
+  return (
+    <div className="space-y-2">
+      <Label htmlFor="sit-limit" className="text-sm font-medium">Most shifts in a row on the bench</Label>
+      <p className="text-xs text-muted-foreground">
+        With your two fives, nobody sits longer than this in a row. Minutes get less even only when it has to. New lineups use it; games already started keep their plan.
+      </p>
+      <select
+        id="sit-limit"
+        className="h-10 w-32 rounded-md border border-input bg-background px-3 text-sm disabled:opacity-60"
+        disabled={disabled || !data || save.isPending}
+        value={saved === null ? "" : String(saved)}
+        onChange={(e) => save.mutate(e.target.value === "" ? null : Number(e.target.value))}
+      >
+        <option value="">Off</option>
+        {[...new Set([...SIT_LIMITS, ...(saved ? [saved] : [])])].sort((a, b) => a - b).map((n) => (
+          <option key={n} value={n}>{n} {n === 1 ? "shift" : "shifts"}</option>
+        ))}
+      </select>
+    </div>
+  );
+}
+const SIT_LIMITS = [1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 12, 15];
