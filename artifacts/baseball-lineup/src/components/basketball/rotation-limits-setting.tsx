@@ -14,7 +14,7 @@ import type { BonusRule } from "@/lib/basketball-rotation";
 type MinuteKey = "maxOnSec" | "maxBenchSec" | "minShareGapSec";
 const FIELDS: { key: MinuteKey; label: string; help: string; min: number; max: number }[] = [
   { key: "maxOnSec", label: "Max minutes on court in a row", help: "Then they get a rest.", min: 1, max: 40 },
-  { key: "maxBenchSec", label: "Max minutes on the bench in a row", help: "Then they go back in.", min: 1, max: 40 },
+  { key: "maxBenchSec", label: "Rebalance: most minutes on the bench in a row", help: "Then they go back in. Only for Rebalance; the plan uses Most shifts in a row on the bench above.", min: 1, max: 40 },
   { key: "minShareGapSec", label: "Minimum minutes: equal share minus", help: "e.g. 4 = nobody ends more than 4 min under an even split.", min: 0, max: 40 },
 ];
 
