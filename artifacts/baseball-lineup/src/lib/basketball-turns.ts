@@ -193,7 +193,7 @@ function work({ on, bench, homes, starters, spotGroups, groupOf, played = {}, ag
    * Shift by shift, trying the ways on from each of the `keep` best so far. `smooth`: how much being even all
    * along counts, next to being able to end even.
    */
-  const search = (aim: Aim, keep: number, smooth: number): Way => {
+  const search = (aim: Aim, keep: number, smooth: number, cap = Infinity): Way => {
     let ways: Way[] = [{
       at: [...SPOTS],
       mins: start.map((m, i) => m + (i < 5 ? lengths[0] : 0)),
@@ -217,7 +217,8 @@ function work({ on, bench, homes, starters, spotGroups, groupOf, played = {}, ag
           mins[i] += lengths[t];
           isOn[i] = true;
         }
-        const long = benched.map((i) => longSit(t - (ago ? way.since[i] : Math.max(0, way.since[i])) + 1));
+        const sat = benched.map((i) => t - (ago ? way.since[i] : Math.max(0, way.since[i])) + 1);
+        const long = sat.map(longSit);
         // Whoever stays on: this shift would be their (t - since + 1)th.
         const stay = way.at.map((i) => longStay(t - way.since[i] + 1));
         const waiting = long.reduce((a: number, b) => a + b, 0) + stay.reduce((a: number, b) => a + b, 0);
@@ -240,7 +241,10 @@ function work({ on, bench, homes, starters, spotGroups, groupOf, played = {}, ag
               isOn[inn] = true;
               cost += off[inn][set[k]] - long[benched.indexOf(inn)];
             }
-            options.push({ way, set, ins, cost, rank: (minutesOnly ? 0 : cost) + uneven(t) * smooth + strain(t, aim) });
+            // Over the cap on sitting in a row: this way only if nothing else is left.
+            let over = 0;
+            if (cap < Infinity) for (let j = 0; j < benched.length; j++) if (sat[j] > cap && !ins.includes(benched[j])) over += sat[j] - cap;
+            options.push({ way, set, ins, cost, rank: (minutesOnly ? 0 : cost) + uneven(t) * smooth + strain(t, aim) + over * 1000 });
             for (let k = 0; k < set.length; k++) {
               const [out, inn] = [way.at[set[k]], ins[k]];
               mins[out] += lengths[t];
@@ -272,6 +276,21 @@ function work({ on, bench, homes, starters, spotGroups, groupOf, played = {}, ag
       ways = next;
     }
     return ways.reduce((best, w) => (better(w, best) ? w : best));
+  };
+
+  /** The most shifts in a row anyone sits in this way, from the start of the game. */
+  const longestSit = (w: Way) => {
+    const fives: number[][] = [];
+    for (let x: Way | null = w; x; x = x.from) fives.unshift(x.at);
+    let most = 0;
+    for (let i = 0; i < n; i++) {
+      let run = 0;
+      for (const five of fives) {
+        run = five.includes(i) ? 0 : run + 1;
+        if (run > most) most = run;
+      }
+    }
+    return most;
   };
 
   /** Two ways that only differ by which spot (or which extra) is which go on the same from here: one is enough. */
@@ -313,19 +332,20 @@ function work({ on, bench, homes, starters, spotGroups, groupOf, played = {}, ag
   const exact: Aim = { low: level, high: even ? level : level + shift };
   const around: Aim = even ? { low: level, high: level + shift } : { low: share - shift / 2, high: share + shift / 2 };
   // A quick look first. If that's not even enough, look much further (and from a few sides: aiming a little low
-  // sometimes finds what aiming right misses), but not for long where it's nowhere near. Mid-game there are only
-  // more quick looks: this runs while the coach is tapping, on a phone.
+  // sometimes finds what aiming right misses), but not for long where it's nowhere near. Mid-game only the
+  // first two.
   // Two quick looks from the start of a game, since the better of the two also has shorter stretches.
-  let best = search(exact, 40, 0.6);
+  // Mid-game this runs while the coach is tapping, on a phone: two narrower looks only (about a tenth of a second
+  // at worst on a Mac, and no less even at the end of a game in tries with players out and back).
+  const wide = ago ? 20 : 40;
+  let best = search(exact, wide, 0.6);
   const look = (aim: Aim, keep: number, smooth: number) => {
     const w = search(aim, keep, smooth);
     if (better(w, best)) best = w;
   };
   const isUneven = () => spread(best) > EPS;
-  if (!ago || isUneven()) look(around, 40, 0.6);
-  if (ago) {
-    for (const [aim, smooth] of [[below, 0.6], [around, 0.1], [around, 2]] as [Aim, number][]) if (isUneven()) look(aim, 40, smooth);
-  } else if (isUneven()) {
+  if (!ago || isUneven()) look(around, wide, 0.6);
+  if (!ago && isUneven()) {
     const [keep, smooth] = spread(best) >= shift * 2.5 ? [100, 0.6] : most === 1 ? [1000, 0.1] : [200, 0.3];
     if (most > 1) {
       longCost = LONG_LIGHT;
@@ -349,6 +369,19 @@ function work({ on, bench, homes, starters, spotGroups, groupOf, played = {}, ag
       deep();
       minutes([[exact, 400, 0.3]]);
     }
+  }
+  // Then, as even, nobody sitting longer in a row than needed: one shift less at a time, while a look finds it.
+  // (Not mid-game: that runs while the coach is tapping.)
+  if (!ago && most < n - 5) {
+    const was = { minutesOnly, count };
+    minutesOnly = count = false;
+    for (let cap = longestSit(best) - 1; cap >= fairSit; cap--) {
+      const w = search(exact, 60, 0.6, cap);
+      if (!(spread(w) <= spread(best) + EPS && longestSit(w) <= cap)) break;
+      best = w;
+      cap = longestSit(best);
+    }
+    ({ minutesOnly, count } = was);
   }
   const plan: string[][] = [];
   for (let w: Way | null = best; w; w = w.from) plan.unshift(w.at.map((i) => ids[i]));
