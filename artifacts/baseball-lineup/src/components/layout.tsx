@@ -462,13 +462,12 @@ export function Layout({ children }: { children: React.ReactNode }) {
             "linear-gradient(135deg, var(--brand-d) 0%, var(--brand-l) 55%, var(--brand) 100%)",
         }}
       >
-        {/* Safe-area spacer: when the app runs as an installed PWA on
-            iOS the system status bar (clock + battery) sits on top of
-            our gradient (we declared `apple-mobile-web-app-status-bar-style:
-            black-translucent` in index.html so the bar is transparent).
-            This empty strip pushes the actual nav content below the
-            status bar while the gradient extends up underneath it.
-            Falls back to 0 height in normal mobile browsers and desktop. */}
+        {/* Safe-area spacer: keeps the nav clear of anything the system
+            draws over the top of the page (an iPad or a phone on its side,
+            or a home-screen icon added back when index.html asked for the
+            see-through `black-translucent` status bar). With today's solid
+            black status bar the page starts below it and this is 0 high,
+            as in normal browsers and on desktop. */}
         <div style={{ height: "env(safe-area-inset-top, 0px)" }} aria-hidden />
         <div
           className="relative flex h-14 md:h-16 items-center gap-3 md:gap-4 pl-[max(0.75rem,env(safe-area-inset-left))] pr-[max(0.75rem,env(safe-area-inset-right))] md:pl-[max(1.5rem,env(safe-area-inset-left))] md:pr-[max(1.5rem,env(safe-area-inset-right))]"
