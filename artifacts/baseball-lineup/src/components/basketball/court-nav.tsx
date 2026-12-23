@@ -27,8 +27,10 @@ const PAGES: { page: CourtPage; label: string; icon: React.ReactNode }[] = [
  */
 export function CourtNav({ page, onPage, stats = true }: { page: CourtPage; onPage: (page: CourtPage) => void; stats?: boolean }) {
   const pages = PAGES.filter((p) => stats || p.page !== "stats");
-  // An iOS home-screen app whose page stops short of the screen (lib/standalone-viewport) already ends above
-  // the home indicator: padding for it there only lifts the tabs further off the edge.
+  // With the solid status bar (index.html) the page reaches the bottom edge and the tabs keep the
+  // home-indicator padding inside the bar. Guard: an iOS home-screen app whose page still stops short of the
+  // screen (an icon added with the old see-through bar; lib/standalone-viewport) already ends above the
+  // home indicator, so padding for it there would only lift the tabs further off the edge.
   const short = useStandaloneShortfall() > 0;
   // Bars that sit just above the tabs (lib/court-lists, the sub and scorer bars) follow the same padding.
   useEffect(() => {

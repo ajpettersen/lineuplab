@@ -1,13 +1,18 @@
 import { useEffect, useState } from "react";
 
 /**
- * iOS home-screen apps (standalone, `viewport-fit=cover`, the see-through
- * `black-translucent` status bar) sometimes get a page area that stops short of
- * the bottom of the screen, by about the status bar's height (WebKit bug 313800:
- * 812 of 874 px on an iPhone 16 Pro, iOS 26.3.1; also after the keyboard opens or
- * the phone turns, iOS 17 to 27). Nothing can be drawn below it, so a bar pinned to
- * the bottom floats that high, and the home-indicator padding (34 px) on top of it
- * left a band of empty space under the court display's tabs.
+ * iOS home-screen apps with `viewport-fit=cover` and the see-through
+ * `black-translucent` status bar get a page area that stops short of the bottom
+ * of the screen by the status bar's height (WebKit bugs 254868 / 301994: 812 of
+ * 874 px on iOS 26; also after the keyboard opens or the phone turns). Nothing
+ * can be drawn below it, so a bar pinned to the bottom floats that high.
+ *
+ * index.html now asks for a solid black status bar, which gives the page the
+ * whole screen below it, so this normally finds no shortfall. It stays as a
+ * guard: icons added before the change keep the see-through bar until they are
+ * added again, and iOS has made the page short in other ways before. When the
+ * page is short, the court display's tabs drop the home-indicator padding
+ * (it would only lift them further off the edge).
  */
 export type ViewportFacts = {
   standalone: boolean;

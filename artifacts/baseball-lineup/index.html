@@ -55,7 +55,11 @@
          below are what iOS Safari uses to render the installed app. -->
     <meta name="theme-color" content="#0a2552" />
     <meta name="apple-mobile-web-app-capable" content="yes" />
-    <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent" />
+    <!-- A solid black status bar, not black-translucent: with the see-through bar iOS 26
+         ends a home-screen app's page 62 pt above the bottom of the screen (WebKit bugs
+         254868 / 301994), so bars pinned to the bottom float above a strip nothing can draw in.
+         iOS keeps the style chosen when the icon was added: re-add the icon to pick this up. -->
+    <meta name="apple-mobile-web-app-status-bar-style" content="black" />
     <meta name="apple-mobile-web-app-title" content="Lineup Lab" />
     <link rel="apple-touch-icon" href="/icon.png" />
     <link rel="preconnect" href="https://fonts.googleapis.com">
